@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# review-loop.sh — persistent CI + PR-comment watch for /github:review-pr.
+# review-loop.sh — CI + PR-comment polling loop for /github:review-pr.
 #
-# Emits one tagged stdout line per new event (consumed by the Monitor tool as
-# per-turn notifications). Designed to run under `Monitor(persistent: true)`.
+# Emits one tagged stdout line per new event for the caller to consume while
+# the polling loop is running.
 #
 # Output format:
 #   [ci] <name>: <bucket>                  — CI check reaching a terminal bucket
@@ -15,7 +15,7 @@
 #   bash review-loop.sh --pr <n> --repo <owner>/<repo> [--interval <sec>]
 #
 # Env vars (PR / REPO / INTERVAL) take precedence over flags so the skill can
-# pass them through Monitor's env.
+# pass them through the caller's environment.
 
 set -u
 

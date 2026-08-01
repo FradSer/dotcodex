@@ -195,7 +195,7 @@ re-ran red), do not auto-merge — re-check the gate, and if escalate items now 
 back to the explicit question.
 
 **On a successful auto-merge**, proceed to "After a successful merge" hygiene exactly as the
-explicit-choice path would. `TaskStop` the Monitor.
+explicit-choice path would. Stop the Bash poller.
 
 `--delete-branch` removes **both** remote and local head — safe only in the main worktree when
 no open PR still bases on that head. In a linked worktree (`/github:resolve-issues`), omit it:
@@ -273,7 +273,7 @@ until the comment is posted. Never rewrite the body first and backfill the link 
      send a `PushNotification` then run `gh pr merge --merge` directly (no question). If any
      `escalate` item is open, suspend auto-merge and fall back to the explicit question.
 5. After a successful merge: head cleanup + sync `main`/`develop` (see above).
-6. `TaskStop` the Monitor.
+6. Stop the Bash poller.
 
 Steps 1–3 are idempotent: re-running `gh pr edit` with the same title/body is a no-op, and the
 marker lookup patches the existing summary rather than duplicating it (which also recovers

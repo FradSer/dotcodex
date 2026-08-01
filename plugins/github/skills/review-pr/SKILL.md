@@ -21,17 +21,17 @@ Read the PR number or URL from the user's request. Inspect PR metadata, the Git 
 3. Resolve `REPO=<owner>/<repo>` from the PR metadata above (fallback: `git remote get-url origin` parsed into `owner/repo`).
 4. Read PR size from `additions+deletions` and pick `INTERVAL` (seconds) from the size table in `references/review-loop.md`: 180 / 300 / 480 for small / medium / large; floor 60s, cap 7200s (~2h).
 
-## Phase 2: Monitor CI and reviewer feedback
+## Phase 2: Poll CI and reviewer feedback
 
-**Goal**: One background watch streaming CI + comment events across turns.
+**Goal**: Run one Bash polling loop for CI and comment events.
 
-**Action**: Use an available Codex monitoring or scheduled-task capability to poll CI and new comments. If none is available, report the current PR status and ask the user to request another review cycle. Do not run an unbounded foreground polling loop. The bundled `scripts/review-loop.sh` is retained as a reference implementation and requires a compatible monitor runner.
+**Action**: Run the bundled `scripts/review-loop.sh` directly with Bash, using the selected `PR`, `REPO`, and `INTERVAL` values. Read each tagged line from the loop and react to it in Phase 3. Stop the loop when the Phase 4 conditions hold or the ~2-hour cap is reached.
 
 **CRITICAL: Do NOT skip the watch based on a launch-time snapshot.** "This repo has no CI workflow, so the watch would spin idly" is a **false** inference and not a valid reason to skip: CI is only one of the two things watched. Third-party auto-review services (GitHub Copilot code review, CodeRabbit, Greptile, Codex, Sourcery, and similar), org-level bots, and human reviewers post comments on no fixed schedule and are invisible in a launch-time snapshot — a repo with zero workflows can still accumulate a full review thread minutes after the PR opens. An empty `.github/workflows/` proves nothing about who will comment.
 
 The only valid skip is an explicit user opt-out ("just baseline review, don't watch"). If CI and reviewers both appear absent AND the user still wants coverage, launch the watch anyway; it costs nothing and emits nothing until something changes.
 
-## Phase 3: React to Each Monitor Event
+## Phase 3: React to Each Polling Event
 
 **Goal**: Fix what is actionable, reject the noise, escalate the ambiguous. Full rules, prompt template, verdict format, and reply/hide/resolve lifecycle in `references/review-loop.md`.
 
@@ -43,7 +43,7 @@ The only valid skip is an explicit user opt-out ("just baseline review, don't wa
 
 ## Phase 4: Stop Conditions
 
-Stop monitoring when either condition holds — full conditions are in `references/review-loop.md`:
+Stop polling when either condition holds — full conditions are in `references/review-loop.md`:
 - **Normal stop (all three)**: every `[ci]` check terminal + passing; every comment reflected on with resolved ones hidden + threads resolved (only `escalate` items remain visible); user signals done.
 - **Hard cap (overrides the above)**: ~2h wall-clock reached OR user explicitly opts out — surface the unsettled state first (which of CI/comments is still open), then stop. Do NOT keep polling because CI is red or comments remain; the cap exists so a stuck PR cannot hold the watch open forever.
 
@@ -62,11 +62,11 @@ Stop monitoring when either condition holds — full conditions are in `referenc
 6. Merge only after an explicit user choice of merge method. With explicit auto-merge opt-in, merge only once CI is green and every non-escalated comment is triaged; any open escalation restores the explicit decision requirement.
 7. Never force long-lived branch updates; `--delete-branch` only when stack-safe AND in the main worktree.
 
-End monitoring after closeout completes.
+End polling after closeout completes.
 
 ## References
 
-- **Review Loop**: `references/review-loop.md` - Monitor script, size→INTERVAL table, triage agent prompt, verdict format, lifecycle/stop conditions
+- **Review Loop**: `references/review-loop.md` - Bash polling script, size→INTERVAL table, triage agent prompt, verdict format, lifecycle/stop conditions
 - **Closeout**: `references/closeout.md` - Summary comment, body rewrite, merge decision, post-merge hygiene constraints
 - **Commit Standards**: `references/commit-standards.md` - Commit message format for the /git:commit-and-push rounds
 - **Repository Templates**: `references/repository-templates.md` - Contributing guidelines conformance for fixes

@@ -1,9 +1,7 @@
-# Review Loop: Monitor, Triage, Auto-Fix
+# Review Loop: Poll, Triage, Auto-Fix
 
-Monitoring uses the **Monitor tool** — a single persistent background watch that emits
-one tagged stdout line per new event for BOTH CI checks and PR comments. Each line
-arrives as a notification across turns, so react to events instead of blocking on a
-manual `while true` loop.
+Monitoring uses the bundled Bash polling script. It emits one tagged stdout line per new
+event for BOTH CI checks and PR comments. Read each line as it appears and react to it.
 
 ## Poll interval by PR size
 
@@ -23,9 +21,9 @@ to the PR's size and pass it as `INTERVAL` (in seconds) to the script below.
 
 Read size via `gh pr view <PR> --repo <REPO> --json additions,deletions` and pick the row.
 
-## One Monitor for CI and Comments
+## One Bash Poller for CI and Comments
 
-Launch one Monitor with `persistent: true` (PR reviews arrive on no fixed schedule).
+Launch the Bash poller directly (PR reviews arrive on no fixed schedule).
 The command below emits:
 
 - `[ci] <name>: <bucket>` once per check reaching a terminal bucket (pass/fail/cancel/skipping)
@@ -41,11 +39,11 @@ Every `[comment]` line carries two IDs so the closeout steps never need a second
   not a comment id — it does not feed the replies endpoint.)
 
 The script lives at `${CLAUDE_PLUGIN_ROOT}/skills/review-pr/scripts/review-loop.sh` (executable, `#!/usr/bin/env bash`). The skill runs in the PR's repository cwd, not the plugin dir, so the bare path `scripts/review-loop.sh` does NOT resolve — always address the script by its absolute plugin path.
-Run it via the Monitor tool — it reads `PR`, `REPO`, and `INTERVAL` from env
-(or `--pr`/`--repo`/`--interval` flags) and emits the tagged lines above.
+Run it directly with Bash — it reads `PR`, `REPO`, and `INTERVAL` from env (or
+`--pr`/`--repo`/`--interval` flags) and emits the tagged lines above.
 
 ```bash
-# From the skill, launch under a persistent Monitor:
+# From the skill, launch the polling loop directly:
 PR=<pr-number> REPO=<owner>/<repo> INTERVAL=<sec> \
   bash ${CLAUDE_PLUGIN_ROOT}/skills/review-pr/scripts/review-loop.sh
 ```
@@ -61,9 +59,8 @@ Behavior notes:
 - `|| true` / `2>/dev/null` on every API call keeps one transient failure from killing
   the watch; `INTERVAL` is floored at 60s.
 
-Run via the Monitor tool with `persistent: true` and a specific `description`
-(e.g. `"CI + new comments on PR #<n> (5m poll)"`). Stop it with TaskStop when done — never
-leave it running once the PR is settled.
+Keep the Bash process running while reviewing its output. Stop it when the PR is settled or
+the ~2-hour cap is reached; never leave it running after closeout.
 
 ## You do not have to adopt review comments
 
@@ -79,8 +76,8 @@ temporarily empty. Other agents may post more comments later.
 
 ## Reacting to Events
 
-Each emitted line is a notification. The Monitor keeps running while you act, so apply
-fixes, push, and let the same watch re-emit the resulting CI lines.
+Each emitted line is a polling result. Keep the Bash loop running while you act, so apply
+fixes, push, and let the same loop re-emit the resulting CI lines.
 
 ### `[ci]` failure
 
@@ -257,11 +254,11 @@ body + author + file context, and let the user decide. Do NOT reply to or guess 
 
 ## Lifecycle
 
-- The Monitor runs across turns; you keep working and react as lines arrive.
-- A pushed fix triggers a fresh CI run that the same Monitor re-emits — no need to relaunch it.
+- The Bash poller keeps running while you work and react as lines arrive.
+- A pushed fix triggers a fresh CI run that the same poller re-emits — no need to relaunch it.
 - A temporarily empty comment queue is NOT a stop signal — other agents may post more
-  comments later. Keep the watch running.
-- Stop with **TaskStop** when EITHER holds:
+  comments later. Keep the poller running.
+- Stop the Bash process when EITHER holds:
   - **Normal stop (all three must hold)**:
     1. Every `[ci]` check is terminal AND passing.
     2. Every review comment received so far has been reflected on (triaged, replied to,
@@ -273,4 +270,4 @@ body + author + file context, and let the user decide. Do NOT reply to or guess 
     of #1/#2 is still open), then stop — do NOT keep polling just because CI is still red
     or comments remain. The cap exists so a stuck PR (red CI the skill correctly won't
     auto-fix) cannot hold the watch open forever.
-- If the user wants ongoing review coverage, leave it persistent and stop on their signal.
+- If the user wants ongoing review coverage, leave the poller running and stop on their signal.
