@@ -163,7 +163,8 @@ Be terse. One line per comment, verdict first.
 
 **After the triage agent returns:**
 1. Parse verdicts — apply ONLY `fix` verdicts
-2. Reply to each `reject` comment explaining why it was declined
+2. Reply to each `reject` comment using its matching mechanism: inline comments in the
+   inline thread, issue-level comments as a new PR comment, and no direct reply for reviews
 3. Send PushNotification for each `escalate` verdict with comment body + author + file context
 4. Commit and push all `fix` changes together in one round
 5. **Close out resolved comments** — for each comment that is now fully addressed (a `fix`
@@ -172,28 +173,29 @@ Be terse. One line per comment, verdict first.
    comments stay visible. See "Closing out resolved comments" below for the exact commands.
    `escalate` comments stay open until the user decides.
 
-Apply the validated fixes, commit and push them via the `/git:commit-and-push` skill (Skill tool), then acknowledge each. **The reply endpoint depends on comment type** — the `/pulls/$PR/comments/<id>/replies` endpoint ONLY accepts inline review-comment ids; using it for an issue-level comment or a review summary hits the wrong resource and fails:
+Apply the validated fixes, commit and push them via the `/git:commit-and-push` skill (Skill tool), then acknowledge each. **Match the reply mechanism to the emitted comment type.** For every `inline` event, the response MUST be posted in that inline review thread with `/pulls/$PR/comments/<id>/replies`; do not replace it with a top-level `gh pr comment`. The endpoint ONLY accepts inline review-comment ids:
 
 ```bash
 # Reply to an accepted/rejected INLINE review comment (id=<n> from the emitted line).
 gh api repos/$REPO/pulls/$PR/comments/<comment-id>/replies -f body="Fixed in <commit-sha>."     # accepted
 gh api repos/$REPO/pulls/$PR/comments/<comment-id>/replies -f body="<rejection reason>"        # rejected
 
-# Reply to an ISSUE-LEVEL comment — there is no reply endpoint; post a new PR
+# Reply to an ISSUE-LEVEL comment — there is no thread-reply endpoint; post a new PR
 # issue comment (the `id=<n>` from the emitted line can be referenced in the body
 # but is not used in the URL).
 gh pr comment "$PR" --repo "$REPO" --body="Re: <rejection reason or fix summary>"
 
 # REVIEW SUMMARIES have no reply endpoint at all — skip the reply. If a summary
-# raises a point worth addressing, reply to its inline sub-comments (handled as
-# inline above) or post a single summary issue comment via `gh pr comment`.
+# raises a point worth addressing, handle its inline sub-comments (handled as inline
+# above); do not attempt to reply to the summary itself.
 ```
 
 ### Closing out resolved comments
 
 When a comment is fully addressed (fixed-and-pushed, or rejected with a reply), hide and
-resolve it so the PR review only shows what is still open. Both use GraphQL via `gh api graphql`,
-keyed on the comment's `node_id` (GitHub's `node_id`, NOT the REST numeric id).
+resolve it so the PR review only shows what is still open. For inline comments, reply in
+the thread first, then resolve the thread and minimize the comment. Both use GraphQL via
+`gh api graphql`, keyed on the comment's `node_id` (GitHub's `node_id`, NOT the REST numeric id).
 
 **Minimize (hide) a comment** — works on issue-level AND inline review comments:
 
@@ -238,7 +240,8 @@ gh api graphql -f query="mutation { resolveReviewThread(input: {threadId: \"$THR
 
 Order per comment: for inline comments, reply first, then resolve the thread, then minimize
 the comment (minimize-after-resolve is fine; minimizing a comment does not resolve its thread).
-For issue-level comments, reply then minimize (no thread to resolve). Do NOT hide or resolve
+For issue-level comments, post the top-level PR comment reply, then minimize (no thread to
+resolve). Review summaries have no reply or closeout endpoint. Do NOT hide or resolve
 `escalate` comments — they stay open for the user.
 
 ### `[comment]` ambiguous — PushNotification and report
