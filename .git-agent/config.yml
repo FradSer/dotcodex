@@ -1,0 +1,7 @@
+scopes:
+    - name: plg
+      description: core plugin management, registry, and shared configuration under plugins/; does not cover specific skill implementations
+    - name: git
+      description: Git and GitHub integration skills in plugins/git/ and plugins/github/; does not cover general plugin infrastructure
+    - name: lark
+      description: Lark suite integration skills including approval, base, drive, im, and mail in plugins/lark/; does not cover other plugins
