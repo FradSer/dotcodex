@@ -1,0 +1,31 @@
+{
+  "name": "lark",
+  "version": "1.0.0",
+  "description": "Lark and Feishu workflows through the lark-cli skill suite.",
+  "author": {
+    "name": "Frad LEE",
+    "email": "fradser@gmail.com"
+  },
+  "license": "MIT",
+  "keywords": [
+    "lark",
+    "feishu",
+    "lark-cli",
+    "productivity",
+    "documents"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Lark",
+    "shortDescription": "Lark and Feishu workflows through lark-cli.",
+    "longDescription": "Use the copied Lark skill suite for Feishu documents, spreadsheets, drive, calendar, messaging, tasks, meetings, wiki, and related workflows.",
+    "developerName": "Frad LEE",
+    "category": "Productivity",
+    "capabilities": [],
+    "defaultPrompt": [
+      "Help me use Lark for this task.",
+      "Work with a Feishu document using lark-cli.",
+      "Check the correct Lark workflow for this request."
+    ]
+  }
+}
