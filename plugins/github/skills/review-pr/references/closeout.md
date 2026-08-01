@@ -1,7 +1,7 @@
 # Closeout: Summary, Body Rewrite, and Merge
 
 Once the PR is merge-ready (all `[ci]` checks terminal and passing, every comment either
-fixed, rejected-with-reply, or escalated-and-decided, and resolved comments hidden + their
+fixed, already-satisfied-with-evidence, rejected-with-reply, or escalated-and-decided, and resolved comments hidden + their
 threads resolved), write a summary of the work **as the user**, refresh the PR metadata
 so the PR itself — not scattered review comments — becomes the record of what changed and why,
 then ask the user whether to merge.
@@ -17,7 +17,8 @@ The user asked for two things in the closeout comment. Both are required:
    (each `fix` round, summarized by commit). Not a git-log dump: group related commits and
    say what each group accomplished and why.
 2. **What review surfaced and what was done about it** — for each comment batch, the
-   outcome: adopted (with the fix), rejected (with the one-line reason), or escalated
+   outcome: adopted (with the fix), acknowledged as already satisfied (with evidence), rejected
+   (with the one-line reason), or escalated
    (and how it was resolved). This is the audit trail a reader needs to trust the merge.
 
 Write it in the user's voice and first person ("I changed…", "Review flagged…, I fixed…").
@@ -42,6 +43,7 @@ Summary of the review cycle on this PR.
 
 ## Review findings and resolution
 - <Adopted> @<reviewer> on <path>:<line> — <what the comment was> → fixed in <sha>.
+- <Acknowledged> @<reviewer> on <path>:<line> — <what the comment was> → already satisfied: <evidence>.
 - <Rejected> @<reviewer> on <path>:<line> — <comment> → declined: <one-line reason>.
 - <Escalated> @<reviewer> — <comment> → resolved by <decision>.
 
@@ -102,7 +104,7 @@ gh pr edit "$PR" --repo "$REPO" \
 - <logical change 2>
 
 ## Review cycle
-<N> comments triaged over <R> rounds, <M> adopted, <K> rejected; all CI green.
+<N> comments triaged over <R> rounds, <M> adopted, <A> acknowledged, <K> rejected; all CI green.
 Full breakdown: <paste $SUMMARY_URL here, e.g. https://github.com/owner/repo/pull/4#issuecomment-4930992385>
 
 ## Verification
@@ -169,8 +171,8 @@ is an opt-out from the *prompt*, not from the *readiness gate*.
 
 **Pre-merge gate (ALL must hold, same as the explicit-choice path):**
 1. Every `[ci]` check is terminal AND passing.
-2. Every non-escalate comment is reflected on: `fix` pushed, `reject` replied, resolved ones
-   hidden + threads resolved. Only `escalate` items may remain visible.
+2. Every non-escalate comment is reflected on: `fix` pushed, `ack` or `reject` replied, resolved
+   ones hidden + threads resolved. Only `escalate` items may remain visible.
 3. No open `escalate` comments. ← this is the hard switch
 
 **If any `escalate` comment is still open, the auto-merge opt-in is suspended for this closeout.**

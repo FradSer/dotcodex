@@ -132,6 +132,8 @@ while true; do
   api_ok=true
 
   # --- Issue-level comments (?since= is inclusive; dedup by node_id).
+  # Replies created by this workflow carry a hidden marker and are skipped, so
+  # posting a response cannot feed the same response back into the triage loop.
   # `--paginate` walks every page: poll 1 seeds `since` to the PR creation time,
   # so the whole comment history is in scope and a PR with >30 comments (GitHub's
   # default page size) would otherwise have its tail silently dropped before
@@ -140,7 +142,7 @@ while true; do
   # for the /comments/<id>/replies endpoint) are both carried on the emitted
   # line so the closeout steps can key on either without a second API fetch.
   if issue_comments=$(gh api --paginate "repos/$REPO/issues/$PR/comments?since=$since" \
-      --jq '.[] | "\(.node_id)\t[comment] issue node=\(.node_id) id=\(.id) @\(.user.login): \(.body | gsub("\n";" "))"' 2>/dev/null); then
+      --jq '.[] | select((.body // "") | contains("<!-- review-pr:response -->") | not) | "\(.node_id)\t[comment] issue node=\(.node_id) id=\(.id) @\(.user.login): \(.body | gsub("\n";" "))"' 2>/dev/null); then
     while IFS=$'\t' read -r id line; do
       emit_comment "$id" "$line"
     done <<<"$issue_comments"
@@ -148,9 +150,10 @@ while true; do
     api_ok=false
   fi
 
-  # --- Inline review comments.
+  # --- Inline review comments. Workflow replies use the same marker filter as
+  # issue-level replies above; reviewer follow-ups remain visible to the caller.
   if inline_comments=$(gh api --paginate "repos/$REPO/pulls/$PR/comments?since=$since" \
-      --jq '.[] | "\(.node_id)\t[comment] inline node=\(.node_id) id=\(.id) @\(.user.login) \(.path):\(.line // .original_line): \(.body | gsub("\n";" "))"' 2>/dev/null); then
+      --jq '.[] | select((.body // "") | contains("<!-- review-pr:response -->") | not) | "\(.node_id)\t[comment] inline node=\(.node_id) id=\(.id) @\(.user.login) \(.path):\(.line // .original_line): \(.body | gsub("\n";" "))"' 2>/dev/null); then
     while IFS=$'\t' read -r id line; do
       emit_comment "$id" "$line"
     done <<<"$inline_comments"

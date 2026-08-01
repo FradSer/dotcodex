@@ -36,15 +36,15 @@ The only valid skip is an explicit user opt-out ("just baseline review, don't wa
 **Goal**: Fix what is actionable, reject the noise, escalate the ambiguous. Full rules, prompt template, verdict format, and reply/hide/resolve lifecycle in `references/review-loop.md`.
 
 - `[ci] <name>: fail|cancel` → fetch logs (`gh run view <run-id> --log-failed`), apply verified fixes, then commit and push. Stop and report authentication, permission, missing-secret, flaky, or infrastructure failures.
-- `[comment]` batch → independently and skeptically triage each comment. Apply only `fix` verdicts. Reply using the matching GitHub comment mechanism: inline review comments MUST receive an inline thread reply via `/pulls/$PR/comments/<id>/replies`; issue-level comments receive a new PR comment; review summaries are not directly replyable. Then hide or resolve only fully addressed comments. Leave escalations open and report them to the user.
-- Ambiguous feedback (design disagreement, scope change, unclear intent) → report it; do not guess, reply, hide, or resolve it.
+- `[comment]` batch → independently and skeptically triage each comment, then respond according to the verified outcome. `fix` means implement, verify, push, and reply with the real commit and checks; `ack` means the request is already satisfied, so reply with concrete evidence; `reject` means reply with the specific reason; `escalate` means notify the user and leave the decision open. Match the GitHub mechanism: inline review comments MUST receive an inline thread reply via `/pulls/$PR/comments/<id>/replies`; issue-level comments receive a new PR comment; review summaries have no direct reply endpoint, so address their inline children or post a top-level comment for standalone actionable feedback. Never hide or resolve a comment instead of replying, and never claim a fix before it is verified.
+- Ambiguous feedback (design disagreement, scope change, unclear intent) → report it and leave it open. A factual acknowledgement that a decision is pending is allowed only when it does not guess or commit the user; otherwise wait for the user's decision before replying, hiding, or resolving it.
 
 **CRITICAL mindset**: Comments are mostly from other agents (linters, code-review bots) and human reviewers — suggestions to *consider*, not orders. Default to skepticism; verify each claim against the diff and adopt only what is demonstrably correct and safe. Rejecting a comment is the normal outcome for noise and false positives.
 
 ## Phase 4: Stop Conditions
 
 Stop polling when either condition holds — full conditions are in `references/review-loop.md`:
-- **Normal stop (all three)**: every `[ci]` check terminal + passing; every comment reflected on with resolved ones hidden + threads resolved (only `escalate` items remain visible); user signals done.
+- **Normal stop (all three)**: every `[ci]` check terminal + passing; every actionable comment reflected on with resolved ones hidden + threads resolved (only unresolved `escalate` items, plus non-actionable review summaries/status updates, remain visible); user signals done.
 - **Hard cap (overrides the above)**: ~2h wall-clock reached OR user explicitly opts out — surface the unsettled state first (which of CI/comments is still open), then stop. Do NOT keep polling because CI is red or comments remain; the cap exists so a stuck PR cannot hold the watch open forever.
 
 **CRITICAL: a temporarily empty comment queue is NOT a stop signal** — other agents may post more comments later.

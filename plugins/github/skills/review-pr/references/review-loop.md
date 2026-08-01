@@ -35,8 +35,9 @@ Every `[comment]` line carries two IDs so the closeout steps never need a second
 - `node=<id>` — the comment's GraphQL `node_id`, used by `minimizeComment` (hide) and to match
   review threads for `resolveReviewThread`.
 - `id=<n>` — the REST numeric id, used by the `/pulls/$PR/comments/<id>/replies` endpoint to
-  reply to accepted/rejected inline comments. (For review summaries, `id` is the review's id,
-  not a comment id — it does not feed the replies endpoint.)
+  reply to inline comments after any accepted, already-satisfied, or rejected outcome. (For
+  review summaries, `id` is the review's id, not a comment id — it does not feed the replies
+  endpoint.)
 
 The script lives at `${CLAUDE_PLUGIN_ROOT}/skills/review-pr/scripts/review-loop.sh` (executable, `#!/usr/bin/env bash`). The skill runs in the PR's repository cwd, not the plugin dir, so the bare path `scripts/review-loop.sh` does NOT resolve — always address the script by its absolute plugin path.
 Run it directly with Bash — it reads `PR`, `REPO`, and `INTERVAL` from env (or
@@ -73,6 +74,13 @@ and expected outcome for noise, false positives, or context misunderstandings.
 The watch ends only when **every** comment received so far has been reflected on (triaged,
 replied to, or fixed) and none remain worth adopting — not merely when the comment queue is
 temporarily empty. Other agents may post more comments later.
+
+Every new non-summary comment is a response obligation, not just a log event. Read the full
+thread and current diff before replying, then make the reply describe what actually happened.
+Do not use a canned "fixed" response, hide a comment silently, or reply before a claimed fix
+has been verified and pushed. Replies created by this workflow begin with the hidden marker
+`<!-- review-pr:response -->`; the poller ignores that marker so its own replies do not start
+another review cycle.
 
 ## Reacting to Events
 
@@ -128,7 +136,8 @@ Context:
 - Comments to evaluate: <paste all [comment] lines from this batch>
 
 For EACH comment, return one of:
-- `fix` — the claim is verified correct AND the suggested fix is safe to apply
+- `fix` — the claim is verified correct, requires a code or test change, AND the change is safe to apply
+- `ack` — the concern is already addressed or the requested behavior already exists; no change is needed
 - `reject <reason>` — the claim is wrong, overzealous, or the fix would be harmful
 - `escalate` — design disagreement, scope change, or needs human judgment
 
@@ -154,42 +163,57 @@ Be terse. One line per comment, verdict first.
 **Verdict format (one line per comment):**
 ```
 <comment-id or file:line>: fix
+<comment-id or file:line>: ack
 <comment-id or file:line>: reject <one-line reason>
 <comment-id or file:line>: escalate
 ```
 
 **After the triage agent returns:**
-1. Parse verdicts — apply ONLY `fix` verdicts
-2. Reply to each `reject` comment using its matching mechanism: inline comments in the
-   inline thread, issue-level comments as a new PR comment, and no direct reply for reviews
-3. Send PushNotification for each `escalate` verdict with comment body + author + file context
-4. Commit and push all `fix` changes together in one round
-5. **Close out resolved comments** — for each comment that is now fully addressed (a `fix`
-   that you applied and pushed, OR a `reject` you replied to with a reason), hide it as
-   `OUTDATED` and resolve its thread. This keeps the PR review clean: only genuinely open
+1. Parse verdicts and prepare all `fix` changes; do not change code for `ack`, `reject`, or
+   `escalate`.
+2. Apply, verify, commit, and push all `fix` changes together in one round. Only after the
+   push succeeds, reply to each `fix` comment with the actual commit SHA and checks run.
+3. Reply to each `ack` comment with the concrete file/line, test, or behavior that proves the
+   request is already satisfied. Reply to each `reject` comment with the verified reason and
+   relevant context. Use the matching mechanism below for both.
+4. Send PushNotification for each `escalate` verdict with comment body + author + file context.
+   Leave it open; do not invent a decision. If a factual pending-decision acknowledgement is
+   safe, post it without implying acceptance.
+5. **Close out resolved comments** — only after the matching reply succeeds, hide and resolve
+   each `fix`, `ack`, or `reject` comment. This keeps the PR review clean: only genuinely open
    comments stay visible. See "Closing out resolved comments" below for the exact commands.
    `escalate` comments stay open until the user decides.
 
-Apply the validated fixes, commit and push them via the `/git:commit-and-push` skill (Skill tool), then acknowledge each. **Match the reply mechanism to the emitted comment type.** For every `inline` event, the response MUST be posted in that inline review thread with `/pulls/$PR/comments/<id>/replies`; do not replace it with a top-level `gh pr comment`. The endpoint ONLY accepts inline review-comment ids:
+Apply the validated fixes, commit and push them via the `/git:commit-and-push` skill (Skill tool). **Match the reply mechanism to the emitted comment type.** For every `inline` event, the response MUST be posted in that inline review thread with `/pulls/$PR/comments/<id>/replies`; do not replace it with a top-level `gh pr comment`. The endpoint ONLY accepts inline review-comment ids. Every response body must start with the hidden marker `<!-- review-pr:response -->`:
 
 ```bash
-# Reply to an accepted/rejected INLINE review comment (id=<n> from the emitted line).
-gh api repos/$REPO/pulls/$PR/comments/<comment-id>/replies -f body="Fixed in <commit-sha>."     # accepted
-gh api repos/$REPO/pulls/$PR/comments/<comment-id>/replies -f body="<rejection reason>"        # rejected
+# Reply to an accepted, already-satisfied, or rejected INLINE review comment
+# (id=<n> from the emitted line). Use the real outcome and evidence.
+REPLY_BODY=$'<!-- review-pr:response -->\nFixed in <commit-sha>; verified with <checks>.'
+gh api repos/$REPO/pulls/$PR/comments/<comment-id>/replies -f body="$REPLY_BODY"
+
+REPLY_BODY=$'<!-- review-pr:response -->\nAlready satisfied: <file/line, test, or behavior that proves it>.'
+gh api repos/$REPO/pulls/$PR/comments/<comment-id>/replies -f body="$REPLY_BODY"
+
+REPLY_BODY=$'<!-- review-pr:response -->\nDeclined: <specific verified reason>.'
+gh api repos/$REPO/pulls/$PR/comments/<comment-id>/replies -f body="$REPLY_BODY"
 
 # Reply to an ISSUE-LEVEL comment — there is no thread-reply endpoint; post a new PR
 # issue comment (the `id=<n>` from the emitted line can be referenced in the body
 # but is not used in the URL).
-gh pr comment "$PR" --repo "$REPO" --body="Re: <rejection reason or fix summary>"
+gh pr comment "$PR" --repo "$REPO" --body="$REPLY_BODY"
 
-# REVIEW SUMMARIES have no reply endpoint at all — skip the reply. If a summary
-# raises a point worth addressing, handle its inline sub-comments (handled as inline
-# above); do not attempt to reply to the summary itself.
+# REVIEW SUMMARIES have no direct reply endpoint. Do not pretend a top-level comment is
+# a thread reply: handle their inline sub-comments above, or use a new issue-level comment
+# with the response marker and a reference to the review author/id when the summary itself
+# contains standalone actionable feedback. Pure approvals, summaries, and status updates
+# need no response.
 ```
 
 ### Closing out resolved comments
 
-When a comment is fully addressed (fixed-and-pushed, or rejected with a reply), hide and
+When a comment is fully addressed (fixed-and-pushed, already satisfied with an evidence-based
+reply, or rejected with a reply), hide and
 resolve it so the PR review only shows what is still open. For inline comments, reply in
 the thread first, then resolve the thread and minimize the comment. Both use GraphQL via
 `gh api graphql`, keyed on the comment's `node_id` (GitHub's `node_id`, NOT the REST numeric id).
@@ -238,8 +262,9 @@ gh api graphql -f query="mutation { resolveReviewThread(input: {threadId: \"$THR
 Order per comment: for inline comments, reply first, then resolve the thread, then minimize
 the comment (minimize-after-resolve is fine; minimizing a comment does not resolve its thread).
 For issue-level comments, post the top-level PR comment reply, then minimize (no thread to
-resolve). Review summaries have no reply or closeout endpoint. Do NOT hide or resolve
-`escalate` comments — they stay open for the user.
+resolve). Review summaries have no direct reply or closeout endpoint; close out their inline
+children or the standalone issue-level response, not the summary object itself. Do NOT hide or
+resolve `escalate` comments — they stay open for the user.
 
 ### `[comment]` ambiguous — PushNotification and report
 
@@ -250,7 +275,10 @@ Examples: "Why not use X instead of Y?", "This feels over-engineered",
 "Can we also handle Z?", "I'm not sure this is the right approach".
 
 For these: send a **PushNotification** (the user may have stepped away), report the comment
-body + author + file context, and let the user decide. Do NOT reply to or guess at these.
+body + author + file context, and let the user decide. Do not guess or make a substantive
+commitment. A short factual reply that the decision is pending is allowed only when it is safe;
+otherwise leave the comment open. After the user decides, reply with the decision, apply any
+approved fix, and close out the comment if it is fully addressed.
 
 ## Lifecycle
 
@@ -263,7 +291,8 @@ body + author + file context, and let the user decide. Do NOT reply to or guess 
     1. Every `[ci]` check is terminal AND passing.
     2. Every review comment received so far has been reflected on (triaged, replied to,
        or fixed) AND every fully-resolved one is hidden + its thread resolved. The only
-       comments left visible on the PR are unresolved `escalate` items awaiting the user.
+       comments left visible on the PR are unresolved `escalate` items awaiting the user, plus
+       non-actionable review summaries/status updates that do not need a direct reply.
     3. The user signals they are done with live coverage.
   - **Hard cap (overrides the above)**: the ~2-hour max wall-clock is reached, OR the
     user explicitly opts out. Surface the unsettled state to the user first (state which
