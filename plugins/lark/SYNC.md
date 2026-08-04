@@ -7,16 +7,16 @@
 
 ## Sync Strategy
 
-Uses `git sparse-checkout` to clone only the `skills/` directory from upstream `main`, then mirrors all contents into this directory (excluding `SKILL.md` at the root level, which is a local addition; `SYNC.md` lives at the plugin root, outside the synced tree). Directories removed upstream (e.g. `lark-whiteboard-cli`, merged into `lark-whiteboard`) are deleted locally to match.
+Uses `git sparse-checkout` to clone only the `skills/` directory from upstream `main`, then mirrors all contents into `skills/lark/` (excluding `SKILL.md` at the root level, which is a local addition; `SYNC.md` lives at the plugin root, outside the synced tree). Directories removed upstream (e.g. `lark-whiteboard-cli`, merged into `lark-whiteboard`) are deleted locally to match.
 
 ### Nested SKILL.md denest (required)
 
-Upstream ships every sub-skill as `lark-*/SKILL.md`. Claude Code / Cursor auto-discover any directory that contains a file named `SKILL.md`, so leaving those nested files would register ~27 extra skills alongside the router.
+Upstream ships every sub-skill as `lark-*/SKILL.md`. Codex auto-discovers any directory that contains a file named `SKILL.md`, so leaving those nested files would register ~27 extra skills alongside the router.
 
-After each sync, `office/scripts/denest-lark-skills.py` (invoked by `sync-lark.sh`):
+After each sync, `tools/skill-sync/denest.py` (invoked by `plugins/lark/scripts/sync-lark.sh`):
 
 1. Renames `lark-*/SKILL.md` → `lark-*/<dirname>.md` (e.g. `lark-doc/lark-doc.md`)
-2. Rewrites relative links (`…/lark-foo/lark-foo.md` → `…/lark-foo/lark-foo.md`, `../SKILL.md` → `../<dirname>.md`)
+2. Rewrites relative links (`…/lark-foo/SKILL.md` → `…/lark-foo/lark-foo.md`, `../SKILL.md` → `../<dirname>.md`)
 
 Only the root `SKILL.md` remains discoverable. `--check` denests a temp copy of upstream before diffing so local transforms do not look like drift.
 
@@ -28,38 +28,64 @@ Only the root `SKILL.md` remains discoverable. `--check` denests a temp copy of 
 
 The following files are maintained locally and are NOT overwritten by sync:
 
-- `SKILL.md` -- Top-level router skill (local orchestration layer). Its Sub-skill Index table is regenerated from sub-skill frontmatter by `office/scripts/gen-lark-index.py` (see below) — do not hand-edit the table rows; edit the description in each `lark-*/<dirname>.md` and rerun the script.
-- `../SYNC.md` -- Sync metadata and strategy (plugin root, outside this tree)
+- `skills/lark/SKILL.md` — Router skill (local orchestration layer). Its Sub-skill Index table is regenerated from sub-skill frontmatter by `tools/skill-sync/gen-index.py` (see below) — do not hand-edit the table rows; edit the description in each `lark-*/<dirname>.md` and rerun the script.
+- `SYNC.md` — This file (plugin root, outside the synced tree)
 
 ## Running Sync
 
 ```bash
 # Check for updates (dry-run)
-bash office/scripts/sync-lark.sh --check
+bash plugins/lark/scripts/sync-lark.sh --check
 
 # Sync with backup
-bash office/scripts/sync-lark.sh
+bash plugins/lark/scripts/sync-lark.sh
 
 # Force sync, skip confirmation
-bash office/scripts/sync-lark.sh --force
-
-# Re-run denest only (e.g. after a partial sync)
-python3 office/scripts/denest-lark-skills.py
-python3 office/scripts/denest-lark-skills.py --check
+bash plugins/lark/scripts/sync-lark.sh --force
 ```
 
 ## Regenerating the SKILL.md Index Table
 
 After every sync (or whenever a sub-skill's `description` frontmatter
-changes), regenerate the Sub-skill Index table in `SKILL.md` so it matches
-the real sub-directories:
+changes), regenerate the Sub-skill Index table in `skills/lark/SKILL.md` so
+it matches the real sub-directories:
 
 ```bash
 # Rewrite the index table from sub-skill frontmatter
-python3 office/scripts/gen-lark-index.py
+python3 tools/skill-sync/gen-index.py \
+    --skills plugins/lark/skills/lark \
+    --router plugins/lark/skills/lark/SKILL.md \
+    --hoist lark-shared \
+    --display "lark-shared=Shared Config & Auth" \
+    --display "lark-doc=Documents" \
+    --display "lark-markdown=Markdown" \
+    --display "lark-sheets=Spreadsheets" \
+    --display "lark-base=Multidimensional Tables" \
+    --display "lark-calendar=Calendar" \
+    --display "lark-im=Instant Messaging" \
+    --display "lark-mail=Email" \
+    --display "lark-task=Tasks" \
+    --display "lark-okr=OKR" \
+    --display "lark-drive=Drive" \
+    --display "lark-wiki=Wiki" \
+    --display "lark-slides=Slides" \
+    --display "lark-apps=Web Apps (Miaoda)" \
+    --display "lark-whiteboard=Whiteboard" \
+    --display "lark-approval=Approval" \
+    --display "lark-attendance=Attendance" \
+    --display "lark-contact=Contact" \
+    --display "lark-vc=Video Conference" \
+    --display "lark-vc-agent=VC Agent (live)" \
+    --display "lark-minutes=Minutes" \
+    --display "lark-note=Note" \
+    --display "lark-event=Event Subscription" \
+    --display "lark-openapi-explorer=OpenAPI Explorer" \
+    --display "lark-skill-maker=Skill Maker" \
+    --display "lark-workflow-meeting-summary=Workflow: Meeting Summary" \
+    --display "lark-workflow-standup-report=Workflow: Standup Report"
 
 # Dry-run: exit 1 if the table is stale, 0 if in sync
-python3 office/scripts/gen-lark-index.py --check
+# (add --check to the same command)
 ```
 
 The script reads `name` / `version` / `description` from each
