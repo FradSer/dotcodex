@@ -7,7 +7,7 @@
 
 ## Sync Strategy
 
-Uses `git sparse-checkout` to clone only the `skills/` directory from upstream `main`, then mirrors all contents into this directory (excluding `SKILL.md` and `SYNC.md` at the root level, which are local additions). Directories removed upstream (e.g. `lark-whiteboard-cli`, merged into `lark-whiteboard`) are deleted locally to match.
+Uses `git sparse-checkout` to clone only the `skills/` directory from upstream `main`, then mirrors all contents into this directory (excluding `SKILL.md` at the root level, which is a local addition; `SYNC.md` lives at the plugin root, outside the synced tree). Directories removed upstream (e.g. `lark-whiteboard-cli`, merged into `lark-whiteboard`) are deleted locally to match.
 
 ### Nested SKILL.md denest (required)
 
@@ -29,7 +29,7 @@ Only the root `SKILL.md` remains discoverable. `--check` denests a temp copy of 
 The following files are maintained locally and are NOT overwritten by sync:
 
 - `SKILL.md` -- Top-level router skill (local orchestration layer). Its Sub-skill Index table is regenerated from sub-skill frontmatter by `office/scripts/gen-lark-index.py` (see below) — do not hand-edit the table rows; edit the description in each `lark-*/<dirname>.md` and rerun the script.
-- `SYNC.md` -- This file
+- `../SYNC.md` -- Sync metadata and strategy (plugin root, outside this tree)
 
 ## Running Sync
 
