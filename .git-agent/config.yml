@@ -2,6 +2,16 @@ scopes:
     - name: plg
       description: core plugin management, registry, and shared configuration under plugins/; does not cover specific skill implementations
     - name: git
-      description: Git and GitHub integration skills in plugins/git/ and plugins/github/; does not cover general plugin infrastructure
+      description: Git integration skills in plugins/git/; does not cover GitHub or general plugin infrastructure
+    - name: github
+      description: GitHub issue and pull-request workflow skills in plugins/github/; does not cover local Git workflows
     - name: lark
       description: Lark suite integration skills including approval, base, drive, im, and mail in plugins/lark/; does not cover other plugins
+    - name: interfaces
+      description: interface design and accessibility guidance in plugins/interfaces/; does not cover other plugins
+    - name: gh
+      description: GitHub issue and pull-request management skills in plugins/github/; does not cover local Git operations
+    - name: ui
+      description: interface design, accessibility, and ref-packs in plugins/interfaces/; does not cover logic or functional plugins
+    - name: tool
+      description: shared sync and denesting utility scripts in tools/; does not cover plugin-specific logic
