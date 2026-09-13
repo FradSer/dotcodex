@@ -1,1 +1,1 @@
-../../references/examples.md
+../../../references/examples.md

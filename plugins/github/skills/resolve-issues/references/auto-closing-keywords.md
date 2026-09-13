@@ -1,1 +1,1 @@
-../../references/auto-closing-keywords.md
+../../../references/auto-closing-keywords.md

@@ -1,1 +1,1 @@
-../../references/repository-templates.md
+../../../references/repository-templates.md

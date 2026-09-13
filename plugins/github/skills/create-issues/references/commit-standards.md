@@ -1,1 +1,1 @@
-../../references/commit-standards.md
+../../../references/commit-standards.md

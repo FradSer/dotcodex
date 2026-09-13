@@ -1,13 +1,20 @@
 {
   "name": "github",
-  "version": "0.7.0",
+  "version": "0.7.0+codex.20260913121800",
   "description": "GitHub issue and pull-request workflows with quality gates.",
   "author": {
     "name": "Frad LEE",
     "email": "fradser@gmail.com"
   },
   "license": "MIT",
-  "keywords": ["github", "issues", "pull-requests", "quality-gates", "tdd", "worktrees"],
+  "keywords": [
+    "github",
+    "issues",
+    "pull-requests",
+    "quality-gates",
+    "tdd",
+    "worktrees"
+  ],
   "skills": "./skills/",
   "interface": {
     "displayName": "GitHub",
@@ -16,6 +23,10 @@
     "developerName": "Frad LEE",
     "category": "Productivity",
     "capabilities": [],
-    "defaultPrompt": ["Create a GitHub issue for this bug.", "Create a pull request after validating this branch.", "Review pull request #123 and summarize actionable feedback."]
+    "defaultPrompt": [
+      "Create a GitHub issue for this bug.",
+      "Create a pull request after validating this branch.",
+      "Review pull request #123 and summarize actionable feedback."
+    ]
   }
 }

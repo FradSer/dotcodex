@@ -1,1 +1,1 @@
-../../references/quality-validation.md
+../../../references/quality-validation.md
