@@ -1,0 +1,83 @@
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+MARKETPLACE = ROOT / ".agents/plugins/marketplace.json"
+
+
+class RepositoryQualityTests(unittest.TestCase):
+    def test_marketplace_matches_plugin_manifests(self) -> None:
+        marketplace = json.loads(MARKETPLACE.read_text(encoding="utf-8"))
+        entries = {entry["name"]: entry for entry in marketplace["plugins"]}
+        manifests = {
+            path.parents[1].name: json.loads(path.read_text(encoding="utf-8"))
+            for path in (ROOT / "plugins").glob("*/.codex-plugin/plugin.json")
+        }
+
+        self.assertEqual(set(entries), set(manifests))
+        self.assertEqual(len(entries), len(marketplace["plugins"]))
+        for name, manifest in manifests.items():
+            self.assertEqual(name, manifest["name"])
+            self.assertEqual(entries[name]["category"], manifest["interface"]["category"])
+
+    def test_plugin_manifests_have_required_metadata(self) -> None:
+        semver = re.compile(
+            r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
+            r"(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$"
+        )
+        required_interface = {
+            "displayName",
+            "shortDescription",
+            "longDescription",
+            "developerName",
+            "category",
+            "capabilities",
+            "defaultPrompt",
+        }
+        for path in (ROOT / "plugins").glob("*/.codex-plugin/plugin.json"):
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+            with self.subTest(plugin=manifest.get("name")):
+                self.assertRegex(manifest["version"], semver)
+                self.assertTrue(manifest["description"])
+                self.assertTrue(manifest["author"]["name"])
+                self.assertTrue(required_interface <= manifest["interface"].keys())
+                self.assertLessEqual(len(manifest["interface"]["defaultPrompt"]), 3)
+                skills = path.parents[1] / manifest["skills"]
+                self.assertTrue(skills.is_dir())
+                self.assertTrue(any(skills.rglob("SKILL.md")))
+
+    def test_all_symbolic_links_resolve_within_the_repository(self) -> None:
+        for path in ROOT.rglob("*"):
+            if not path.is_symlink():
+                continue
+            with self.subTest(path=path.relative_to(ROOT)):
+                self.assertTrue(path.exists(), f"broken symbolic link: {path.relative_to(ROOT)}")
+                self.assertTrue(path.resolve().is_relative_to(ROOT))
+
+    def test_no_repository_junk_is_tracked(self) -> None:
+        tracked = subprocess.run(
+            ["git", "ls-files"],
+            cwd=ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.splitlines()
+        forbidden = {".DS_Store", ".pyc"}
+        offenders = [
+            path
+            for path in tracked
+            if Path(path).name in forbidden
+            or "__pycache__" in Path(path).parts
+            or ".backup" in Path(path).parts
+        ]
+        self.assertEqual([], offenders)
+
+
+if __name__ == "__main__":
+    unittest.main()
