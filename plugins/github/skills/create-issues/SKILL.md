@@ -1,64 +1,53 @@
 ---
 name: create-issues
-description: Create GitHub issues for bugs, requirements, epics, or pull-request follow-ups with useful acceptance criteria, labels, and TDD-oriented scope.
+description: Draft or create a scoped GitHub issue for a bug, requirement, epic, or follow-up when requested.
 ---
 
 # Create GitHub Issues
 
-Use this workflow when the user asks to create or file a GitHub issue. Treat the user's request as the issue description.
+Use this skill when the user asks to draft or create an issue. Resolve the mode from the request:
 
-## Context
+- **Preparation / review mode** is read-only. Inspect context, draft the title/body/labels, and report the exact evidence. Do not create an issue, label, comment, assignment, project link, or commit.
+- **Explicit execution mode** may write the requested issue and requested metadata. Do not ask again for authorization already supplied. Do not broaden the issue into unrelated repository work.
 
-Run `git status`, `git branch --show-current`, `gh issue list --state open --limit 10`, and `gh auth status` before writing to GitHub. Report a clear remediation step if GitHub CLI authentication or a GitHub remote is unavailable.
+Do not claim an issue, label, or related write succeeded unless the command returned its real URL or result.
 
-## Requirements Summary
+## Preparation / review mode
 
-Follow TDD principles, conventional commits, and protected branch workflows. Use proper labels, auto-closing keywords, and atomic commits. See `references/requirements.md` for complete standards.
+Inspect the real repository and CLI state:
 
-## Phase 1: Repository Analysis
+```bash
+git status --short --branch
+git branch --show-current
+git remote get-url origin
+gh auth status
+gh issue list --state open --limit 10
+gh issue create --help
+```
 
-**Goal**: Assess repository state, detect templates, and determine issue scope and type.
+Read applicable repository instructions, contribution guidance, issue forms, and templates. Discover templates from the filesystem or gh issue list; do not assume the create subcommand has a template-list flag. Record duplicates and related issues without assuming that a similar title is a duplicate. Draft acceptance criteria from the user’s request and label suggestions separately from labels actually present.
 
-**Actions**:
-1. Analyze current branch from context (main/develop vs PR branch)
-2. Review open issues to identify duplicates or related work
-3. Check for contributing guidelines (`CONTRIBUTING.md`) and follow its requirements
-4. Detect issue templates in `.github/ISSUE_TEMPLATE/` directory
-5. If templates exist: select appropriate template using `gh issue create --list`
-6. Determine issue type (epic, PR-scoped, or review) from the user's request.
-7. Apply branch-based decision logic from `references/decision-logic.md`
+## Explicit execution mode
 
-See `references/repository-templates.md` for template detection and compliance details.
+1. Confirm the repository, target issue type, title, body, and exact metadata from the request. If required input is missing or ambiguous, ask one focused question; do not invent acceptance criteria, priority, assignee, milestone, project, or issue links.
+2. Verify gh auth status and the remote before writing. Re-check gh issue create --help when using optional flags. Use --body-file for multiline content and preserve required template headings.
+3. Create labels only when the user explicitly requested label creation or repository policy requires it. Label creation is a separate GitHub write; report its real result. Do not hide errors with || true.
+4. Create the issue only after the requested body is complete:
 
-## Phase 2: Issue Creation
+   ```text
+   gh issue create --title "<title>" --body-file "<file>" [requested metadata]
+   ```
 
-**Goal**: Create GitHub issue with proper structure, labels, and links.
+   Use --repo <owner>/<repo> when the target is not unambiguously the current remote. Never use browser mode or an implicit fork.
+5. Report the URL and number printed by gh, the exact metadata accepted, and any failed or skipped writes. A drafted body is not a created issue.
 
-**Actions**:
-1. Create or verify required priority labels exist (see `references/decision-logic.md` for commands)
-2. Draft issue following structure requirements in `references/issue-structure.md`
-3. Apply appropriate labels (priority, type) using `--label`
-   - Assign owners using `--assignee`
-   - Link milestones using `--milestone` or projects using `--project` if requested
-4. Add auto-closing keywords if PR-scoped issue (NOT for epics)
-   - **CRITICAL: auto-closing keywords only fire when the PR merges into the repository's default branch.** If the issue will be resolved by a PR targeting a non-default branch, warn the user that the issue will NOT close automatically and must be closed manually — see `references/auto-closing-keywords.md` for the full rule and keyword table.
-5. Link to related issues or epics if applicable
+Issue references in later pull requests must use Closes, Fixes, or Resolves only when the PR is intended to resolve the issue and targets the repository default branch; otherwise use Refs and report the manual-close requirement.
 
-## Phase 3: Documentation and Handoff
+Supporting guidance:
 
-**Goal**: Document decisions and communicate follow-up actions.
-
-**Actions**:
-1. Document branch strategy decision and rationale
-2. Report created issue number and URL to user
-3. If on PR branch and blocking: add detailed comment to PR instead of creating issue
-4. Share next steps (create PR, assign to team member, etc.)
-
-## References
-
-- **Requirements**: `references/requirements.md` - Full TDD and commit standards
-- **Decision Logic**: `references/decision-logic.md` - Branch-based decisions and issue types
-- **Issue Structure**: `references/issue-structure.md` - Title, labels, body, auto-closing
-- **Auto-Closing Keywords**: `references/auto-closing-keywords.md` - Default-branch limitation and keyword table
-- **Repository Templates**: `references/repository-templates.md` - Contributing guidelines and issue templates
-- **Examples**: `references/examples.md` - Commit message examples
+- [requirements](references/requirements.md)
+- [decision-logic](references/decision-logic.md)
+- [issue-structure](references/issue-structure.md)
+- [repository-templates](../../references/repository-templates.md)
+- [auto-closing-keywords](../../references/auto-closing-keywords.md)
+- [examples](../../references/examples.md)

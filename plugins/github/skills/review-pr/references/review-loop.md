@@ -1,302 +1,36 @@
-# Review Loop: Poll, Triage, Auto-Fix
+# Review loop
 
-Monitoring uses the bundled Bash polling script. It emits one tagged stdout line per new
-event for BOTH CI checks and PR comments. Read each line as it appears and react to it.
+The bundled Bash poller is read-only. It reports terminal check buckets and new issue-level, inline, and review-summary comments. It does not reply, hide, resolve, commit, push, edit, or merge.
 
-## Poll interval by PR size
+## Scope and duration
 
-Review comments on a PR typically come from **other agents** (automated linters, code-review
-bots) and human reviewers. They arrive on no fixed schedule, so pick a poll interval matched
-to the PR's size and pass it as `INTERVAL` (in seconds) to the script below.
+Normalize the PR to a number and resolve REPO from PR metadata. Select an interval from the observed PR size:
 
-| PR size | Lines changed (additions+deletions) | INTERVAL |
-|---|---|---|
-| Small | < 200 | 180 (3 min) |
-| Medium | 200–1000 | 300 (5 min, recommended default) |
-| Large | > 1000 | 480 (8 min) |
+| additions + deletions | interval |
+| --- | --- |
+| under 200 | 180 seconds |
+| 200–1000 | 300 seconds |
+| over 1000 | 480 seconds |
 
-- Never poll faster than once per minute.
-- Cap the total watch at ~2 hours (7200 s). After that, surface to the user that the PR is
-  still unsettled rather than polling indefinitely.
-
-Read size via `gh pr view <PR> --repo <REPO> --json additions,deletions` and pick the row.
-
-## One Bash Poller for CI and Comments
-
-Launch the Bash poller directly (PR reviews arrive on no fixed schedule).
-The command below emits:
-
-- `[ci] <name>: <bucket>` once per check reaching a terminal bucket (pass/fail/cancel/skipping)
-- `[comment] issue node=<id> id=<n> @<user>: <body>` for new issue-level comments
-- `[comment] inline node=<id> id=<n> @<user> <path>:<line>: <body>` for new inline review comments
-- `[comment] review node=<id> id=<n> @<user> [<STATE>]: <body>` for new review summaries (approve / request-changes / comment)
-
-Every `[comment]` line carries two IDs so the closeout steps never need a second API fetch:
-- `node=<id>` — the comment's GraphQL `node_id`, used by `minimizeComment` (hide) and to match
-  review threads for `resolveReviewThread`.
-- `id=<n>` — the REST numeric id, used by the `/pulls/$PR/comments/<id>/replies` endpoint to
-  reply to inline comments after any accepted, already-satisfied, or rejected outcome. (For
-  review summaries, `id` is the review's id, not a comment id — it does not feed the replies
-  endpoint.)
-
-The script lives at `${CLAUDE_PLUGIN_ROOT}/skills/review-pr/scripts/review-loop.sh` (executable, `#!/usr/bin/env bash`). The skill runs in the PR's repository cwd, not the plugin dir, so the bare path `scripts/review-loop.sh` does NOT resolve — always address the script by its absolute plugin path.
-Run it directly with Bash — it reads `PR`, `REPO`, and `INTERVAL` from env (or
-`--pr`/`--repo`/`--interval` flags) and emits the tagged lines above.
+Never pass an interval under 60 seconds. Pass a maximum duration (default 7200 seconds) and stop at the cap or the user’s signal:
 
 ```bash
-# From the skill, launch the polling loop directly:
-PR=<pr-number> REPO=<owner>/<repo> INTERVAL=<sec> \
-  bash ${CLAUDE_PLUGIN_ROOT}/skills/review-pr/scripts/review-loop.sh
+PR=<number> REPO=<owner>/<repo> INTERVAL=<seconds> MAX_SECONDS=<seconds> \
+  bash <installed-skill-directory>/scripts/review-loop.sh
 ```
 
-Behavior notes:
-- `since` is seeded to the PR's **creation time** (not launch time), so comments posted
-  before the skill started are surfaced on poll 1. It advances to `now` after each poll.
-- Comments dedup client-side by `node_id` (GitHub's `?since=` is inclusive, so a comment
-  posted in the boundary second could otherwise re-emit).
-- Reviews are fetched without a `submitted_at` filter and deduped by `node_id` — the old
-  client-side `submitted_at > since` string compare dropped reviews posted in the launch
-  second.
-- `|| true` / `2>/dev/null` on every API call keeps one transient failure from killing
-  the watch; `INTERVAL` is floored at 60s.
+The script requires `gh`, `jq` and `uv`. Every GitHub command is bounded by the remaining watch duration; exit 124 reports an expired deadline. A transient API failure is reported and keeps the previous comment cursor so the window is retried. Report persistent failures instead of claiming the stream is complete.
 
-Keep the Bash process running while reviewing its output. Stop it when the PR is settled or
-the ~2-hour cap is reached; never leave it running after closeout.
+## Event handling
 
-## You do not have to adopt review comments
+- ci pass/fail/cancel/skipping: report the check and link. A terminal bucket is not proof that all checks pass.
+- comment: read the full thread and current diff before triage.
+- review summary: inspect actionable child comments; an approval summary needs no invented reply.
 
-**CRITICAL**: Comments arriving on the PR are mostly from **other agents** and human
-reviewers, not from you. They are suggestions to *consider*, not orders to apply. Default
-to skepticism: verify each claim against the diff, and adopt only the comments that are
-demonstrably correct and safe. Rejecting a comment (with a one-line reason) is the correct
-and expected outcome for noise, false positives, or context misunderstandings.
+Review-only mode reports findings and stops. For explicit response/fix mode, verify each comment skeptically, then adopt only safe and demonstrably correct changes. Inline replies use the inline reply endpoint; issue-level replies use a new PR comment. Hide or resolve only after the response succeeds. Keep ambiguous design or scope decisions open for the user.
 
-The watch ends only when **every** comment received so far has been reflected on (triaged,
-replied to, or fixed) and none remain worth adopting — not merely when the comment queue is
-temporarily empty. Other agents may post more comments later.
+Do not spawn a second agent merely because comments arrived. Delegate only when the current runtime exposes an agent tool and the user requested parallel review.
 
-Every new non-summary comment is a response obligation, not just a log event. Read the full
-thread and current diff before replying, then make the reply describe what actually happened.
-Do not use a canned "fixed" response, hide a comment silently, or reply before a claimed fix
-has been verified and pushed. Replies created by this workflow begin with the hidden marker
-`<!-- review-pr:response -->`; the poller ignores that marker so its own replies do not start
-another review cycle.
+## Stop conditions
 
-## Reacting to Events
-
-Each emitted line is a polling result. Keep the Bash loop running while you act, so apply
-fixes, push, and let the same loop re-emit the resulting CI lines.
-
-### `[ci]` failure
-
-```bash
-gh run view <run-id> --log-failed          # failed step logs
-gh run list --branch <branch> --json status,conclusion,name,databaseId
-```
-
-| Failure Type | Signal | Action |
-|---|---|---|
-| Lint error | `eslint`, `ruff`, `biome` non-zero | Run formatter/linter, commit, push |
-| Type error | `tsc`, `mypy` non-zero | Read error, apply type fix, push |
-| Test failure | `jest`, `pytest` output `FAIL` | Fix code or update test, push |
-| Build error | `npm run build`, `cargo build` fails | Fix import/config, push |
-| Format drift | `prettier --check`, `black --check` fails | Run formatter, commit, push |
-
-Stop and report (do NOT auto-fix) for: permission/auth (`403`, `401`, `token expired`),
-missing secret (`secret not found`, `env var missing`), flaky test (passes on retry),
-infrastructure (`timeout`, `OOM`, `runner unavailable`).
-
-### `[comment]` batch — spawn independent triage agent
-
-**CRITICAL: Never evaluate comments in the main conversation.** The main loop authored the PR and is biased — it will either defensively reject criticism or over-correct to please reviewers. Both failure modes are harmful. Instead, spawn an **independent review-triage agent** with a clean context.
-
-**Why independent evaluation:**
-- The PR author context rationalizes ("this is intentional") or capitulates ("the reviewer must be right")
-- A fresh agent reads the diff and comment without sunk-cost bias
-- The comments mostly come from **other agents** (linters, code-review bots) and human reviewers — they can be wrong, overzealous, or misunderstand context. Only ~40-60% of automated review comments are actually valid in practice
-- The triage agent's job is to be a **skeptical gatekeeper**, not a fix applicator. Not adopting a comment is a normal, correct outcome.
-
-**Triage agent prompt template:**
-
-```
-You are a skeptical code reviewer evaluating PR comments on behalf of the PR author.
-You did NOT write this code. You have no attachment to it.
-
-The comments below come from OTHER agents (automated linters, code-review bots) and
-human reviewers. They are suggestions to CONSIDER, not orders to apply. Default to
-skepticism — most automated review comments are noise, false positives, or context
-misunderstandings. You do NOT have to adopt them.
-
-Your job: for each comment below, independently verify whether it is correct and
-worth applying. Rejecting a comment (with a one-line reason) is the expected outcome
-for anything that is wrong, overzealous, or would harm the code.
-
-Context:
-- PR diff: <paste relevant diff sections via `git diff main...HEAD -- <files>`>
-- Comments to evaluate: <paste all [comment] lines from this batch>
-
-For EACH comment, return one of:
-- `fix` — the claim is verified correct, requires a code or test change, AND the change is safe to apply
-- `ack` — the concern is already addressed or the requested behavior already exists; no change is needed
-- `reject <reason>` — the claim is wrong, overzealous, or the fix would be harmful
-- `escalate` — design disagreement, scope change, or needs human judgment
-
-Evaluation criteria (ALL must be true for `fix`):
-1. Points to a specific file/line or names a concrete change
-2. The claim is actually correct when you read the diff (verify it!)
-3. The fix does not change behavior or API surface
-4. The fix would not introduce worse problems than it solves
-5. Consistent with the surrounding code style and project conventions
-
-Common reasons to REJECT:
-- Comment says "use const not let" but the variable IS reassigned
-- Comment says "add a test" for internal implementation detail
-- Comment says "remove this comment" but it explains non-obvious logic
-- Comment enforces a style preference that conflicts with project conventions
-- Comment misunderstands the code's purpose or context
-- Comment is a generic linter false-positive (unused variable that IS used downstream)
-- Comment is from an automated bot applying a generic rule that does not fit this code
-
-Be terse. One line per comment, verdict first.
-```
-
-**Verdict format (one line per comment):**
-```
-<comment-id or file:line>: fix
-<comment-id or file:line>: ack
-<comment-id or file:line>: reject <one-line reason>
-<comment-id or file:line>: escalate
-```
-
-**After the triage agent returns:**
-1. Parse verdicts and prepare all `fix` changes; do not change code for `ack`, `reject`, or
-   `escalate`.
-2. Apply, verify, commit, and push all `fix` changes together in one round. Only after the
-   push succeeds, reply to each `fix` comment with the actual commit SHA and checks run.
-3. Reply to each `ack` comment with the concrete file/line, test, or behavior that proves the
-   request is already satisfied. Reply to each `reject` comment with the verified reason and
-   relevant context. Use the matching mechanism below for both.
-4. Send PushNotification for each `escalate` verdict with comment body + author + file context.
-   Leave it open; do not invent a decision. If a factual pending-decision acknowledgement is
-   safe, post it without implying acceptance.
-5. **Close out resolved comments** — only after the matching reply succeeds, hide and resolve
-   each `fix`, `ack`, or `reject` comment. This keeps the PR review clean: only genuinely open
-   comments stay visible. See "Closing out resolved comments" below for the exact commands.
-   `escalate` comments stay open until the user decides.
-
-Apply the validated fixes, commit and push them via the `/git:commit-and-push` skill (Skill tool). **Match the reply mechanism to the emitted comment type.** For every `inline` event, the response MUST be posted in that inline review thread with `/pulls/$PR/comments/<id>/replies`; do not replace it with a top-level `gh pr comment`. The endpoint ONLY accepts inline review-comment ids. Every response body must start with the hidden marker `<!-- review-pr:response -->`:
-
-```bash
-# Reply to an accepted, already-satisfied, or rejected INLINE review comment
-# (id=<n> from the emitted line). Use the real outcome and evidence.
-REPLY_BODY=$'<!-- review-pr:response -->\nFixed in <commit-sha>; verified with <checks>.'
-gh api repos/$REPO/pulls/$PR/comments/<comment-id>/replies -f body="$REPLY_BODY"
-
-REPLY_BODY=$'<!-- review-pr:response -->\nAlready satisfied: <file/line, test, or behavior that proves it>.'
-gh api repos/$REPO/pulls/$PR/comments/<comment-id>/replies -f body="$REPLY_BODY"
-
-REPLY_BODY=$'<!-- review-pr:response -->\nDeclined: <specific verified reason>.'
-gh api repos/$REPO/pulls/$PR/comments/<comment-id>/replies -f body="$REPLY_BODY"
-
-# Reply to an ISSUE-LEVEL comment — there is no thread-reply endpoint; post a new PR
-# issue comment (the `id=<n>` from the emitted line can be referenced in the body
-# but is not used in the URL).
-gh pr comment "$PR" --repo "$REPO" --body="$REPLY_BODY"
-
-# REVIEW SUMMARIES have no direct reply endpoint. Do not pretend a top-level comment is
-# a thread reply: handle their inline sub-comments above, or use a new issue-level comment
-# with the response marker and a reference to the review author/id when the summary itself
-# contains standalone actionable feedback. Pure approvals, summaries, and status updates
-# need no response.
-```
-
-### Closing out resolved comments
-
-When a comment is fully addressed (fixed-and-pushed, already satisfied with an evidence-based
-reply, or rejected with a reply), hide and
-resolve it so the PR review only shows what is still open. For inline comments, reply in
-the thread first, then resolve the thread and minimize the comment. Both use GraphQL via
-`gh api graphql`, keyed on the comment's `node_id` (GitHub's `node_id`, NOT the REST numeric id).
-
-**Minimize (hide) a comment** — works on issue-level AND inline review comments:
-
-```bash
-# $NODE_ID = the comment's node_id (from .node_id in the REST responses above)
-gh api graphql -f query="mutation { minimizeComment(input: {subjectId: \"$NODE_ID\", classifier: OUTDATED}) { minimizedComment { isMinimized } } }"
-```
-
-**Resolve an inline review comment's thread** — inline comments only; issue-level comments
-have no thread. Resolving requires the **thread node ID**, which is NOT the comment node_id.
-Resolve only the thread containing each *top-level* inline comment you addressed (skip reply
-comments — their thread is the parent's). Look up the thread IDs once per PR, then resolve:
-
-```bash
-# 1. Fetch every review thread with its node ID, line, path, and the first comment's
-#    GraphQL `id` — which equals the REST `node_id` you just triaged on, so you can match
-#    each thread to the comment node_ids from the [comment] batch. Loop on the cursor:
-#    `first:100` alone would truncate at 100 threads (bot-heavy PRs can exceed that),
-#    leaving addressed comments beyond the first page unresolvable.
-threads=""
-cursor=""
-while :; do
-  page=$(gh api graphql -f query='query($pr:Int!, $owner:String!, $name:String!, $c:String!) {
-    repository(owner:$owner, name:$name) {
-      pullRequest(number:$pr) {
-        reviewThreads(first:100, after:$c) {
-          nodes { id isResolved line path comments(first:1) { nodes { id fullDatabaseId } } }
-          pageInfo { hasNextPage endCursor }
-        }
-      }
-    }
-  }' -F owner="${REPO%/*}" -F name="${REPO#*/}" -F pr="$PR" -F c="$cursor" 2>/dev/null || true)
-  [ -z "$page" ] && break
-  threads="$threads$(printf '%s' "$page" | jq -c '.data.repository.pullRequest.reviewThreads.nodes[]')"
-  has_next=$(printf '%s' "$page" | jq -r '.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage')
-  [ "$has_next" = "true" ] && cursor=$(printf '%s' "$page" | jq -r '.data.repository.pullRequest.reviewThreads.pageInfo.endCursor') || break
-done
-# `threads` now holds one JSON thread object per line; match by comments[0].id (== node_id).
-# 2. For each thread whose first comment you fully addressed, resolve it:
-gh api graphql -f query="mutation { resolveReviewThread(input: {threadId: \"$THREAD_ID\"}) { thread { isResolved } } }"
-```
-
-Order per comment: for inline comments, reply first, then resolve the thread, then minimize
-the comment (minimize-after-resolve is fine; minimizing a comment does not resolve its thread).
-For issue-level comments, post the top-level PR comment reply, then minimize (no thread to
-resolve). Review summaries have no direct reply or closeout endpoint; close out their inline
-children or the standalone issue-level response, not the summary object itself. Do NOT hide or
-resolve `escalate` comments — they stay open for the user.
-
-### `[comment]` ambiguous — PushNotification and report
-
-Ambiguous when ANY are true: questions a design decision; requests a scope change or new
-feature; unclear intent; needs business context not in the diff; multiple valid readings.
-
-Examples: "Why not use X instead of Y?", "This feels over-engineered",
-"Can we also handle Z?", "I'm not sure this is the right approach".
-
-For these: send a **PushNotification** (the user may have stepped away), report the comment
-body + author + file context, and let the user decide. Do not guess or make a substantive
-commitment. A short factual reply that the decision is pending is allowed only when it is safe;
-otherwise leave the comment open. After the user decides, reply with the decision, apply any
-approved fix, and close out the comment if it is fully addressed.
-
-## Lifecycle
-
-- The Bash poller keeps running while you work and react as lines arrive.
-- A pushed fix triggers a fresh CI run that the same poller re-emits — no need to relaunch it.
-- A temporarily empty comment queue is NOT a stop signal — other agents may post more
-  comments later. Keep the poller running.
-- Stop the Bash process when EITHER holds:
-  - **Normal stop (all three must hold)**:
-    1. Every `[ci]` check is terminal AND passing.
-    2. Every review comment received so far has been reflected on (triaged, replied to,
-       or fixed) AND every fully-resolved one is hidden + its thread resolved. The only
-       comments left visible on the PR are unresolved `escalate` items awaiting the user, plus
-       non-actionable review summaries/status updates that do not need a direct reply.
-    3. The user signals they are done with live coverage.
-  - **Hard cap (overrides the above)**: the ~2-hour max wall-clock is reached, OR the
-    user explicitly opts out. Surface the unsettled state to the user first (state which
-    of #1/#2 is still open), then stop — do NOT keep polling just because CI is still red
-    or comments remain. The cap exists so a stuck PR (red CI the skill correctly won't
-    auto-fix) cannot hold the watch open forever.
-- If the user wants ongoing review coverage, leave the poller running and stop on their signal.
+Normal stop requires the user’s stop signal and a report of the current CI/comment state. The hard cap always stops the poller; surface unsettled checks or comments. An empty poll is not evidence that the PR is settled.

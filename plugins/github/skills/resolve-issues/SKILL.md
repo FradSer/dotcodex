@@ -1,66 +1,48 @@
 ---
 name: resolve-issues
-description: Resolve a GitHub issue in an isolated worktree using test-driven development, then route pull-request creation through the quality-gated create-pr workflow.
+description: Resolve a requested GitHub issue with scoped TDD work and evidence, then hand off PR creation only when requested.
 ---
 
 # Resolve GitHub Issues
 
-Use this workflow when the user asks to resolve a GitHub issue or fix a specific ticket.
+Use this skill when the user asks to resolve a specific issue. Resolve the mode first:
 
-## Context
+- **Preparation / review mode** is read-only. Inspect the issue, repository, worktrees, and proposed plan; do not edit files, create worktrees, commit, push, create a PR, or comment.
+- **Explicit execution mode** may implement the requested issue locally. Do not ask again for authorization already supplied. Pushing, PR creation, comments, labels, and merge remain separate actions unless the user explicitly included them.
 
-Before changing the repository, inspect Git status, branch, existing worktrees, open issues, and GitHub CLI authentication.
+Do not claim the issue, a test, a commit, or a remote action is complete without the observed result.
 
-## Requirements Summary
+## Preparation / review mode
 
-Use isolated worktrees to avoid disrupting main development. Follow TDD cycle (red → green → refactor) with agent support. Reference issues in commits using auto-closing keywords. See `references/requirements.md` for protected PR workflow and commit standards.
+Inspect:
 
-## Phase 1: Issue Selection and Worktree Setup
+```bash
+git status --short --branch
+git worktree list
+git remote -v
+gh auth status
+gh issue view <number> --comments
+```
 
-**Goal**: Select target issue and prepare isolated development environment.
+Confirm the issue’s acceptance criteria, dependencies, repository instructions, and existing worktrees. Report whether the issue is actionable, already addressed, blocked, or ambiguous. Do not select a “highest priority” issue when the user did not identify one.
 
-**Actions**:
-1. Review open issues and select the requested or highest-priority actionable issue.
-2. Check existing worktrees to determine if reuse is possible
-3. Create an isolated worktree with a descriptive name (for example, `fix-456-auth-redirect`).
-4. Rename the auto-generated branch to match conventions: run `git branch -m <type>/<issue>-<description>` (see `references/workflow-details.md` for naming)
-5. Verify issue acceptance criteria and dependencies
+## Explicit implementation mode
 
-## Phase 2: TDD Implementation
+1. Resolve the issue number and repository from the request and observed remote. If either is ambiguous, ask one focused question.
+2. Use an isolated worktree when the change can affect the user’s current work. Prefer the current Codex worktree capability when available; otherwise use git worktree add <explicit-path> -b <type>/<issue>-<description> <base>. Verify the path and branch before editing. Do not remove a worktree containing changes.
+3. Follow the repository’s test convention and the red → green → refactor cycle:
+   - write a failing regression for the acceptance behavior;
+   - implement the smallest fix;
+   - refactor while keeping the regression green;
+   - run applicable repository-declared checks and record their actual results.
+4. Inspect the complete diff and git diff --check. Keep unrelated user changes out of the worktree and do not weaken or bypass tests.
+5. Stop after local implementation and verification unless the user also requested commit, push, PR creation, comments, or merge. If a PR is requested, hand off to create-pr with the exact issue reference, base, branch, checks, and remaining limitations; do not call gh pr create here.
+6. Report changed files, acceptance evidence, commands/results, unrun checks, and every external step still awaiting explicit authorization. Never claim the issue is resolved on GitHub until the linked PR is actually merged or the issue state is observed.
 
-**Goal**: Implement fix using test-driven development with agent collaboration.
+Supporting guidance:
 
-**Actions**:
-1. Plan implementation approach and assess architectural impact
-2. Write failing tests that verify issue is resolved (RED phase)
-3. Implement minimal code to make tests pass (GREEN phase)
-4. Refactor while keeping tests green (REFACTOR phase)
-5. Run quality validation commands to keep the TDD cycle honest (see `references/workflow-details.md` for project-specific checks). The `create-pr` workflow re-runs the full gate in Phase 3 and is the authoritative pre-PR check.
-
-## Phase 3: PR Creation and Cleanup
-
-**Goal**: Hand PR creation to `create-pr` so the quality gate and the review loop run. Cleanup happens only after the merge, which may be many turns later.
-
-**Actions**:
-1. Push branch to remote with `git push -u origin <branch-name>`
-2. **Do not call `gh pr create` here.** Continue with the `create-pr` workflow and pass the issue reference, for example `Closes #456`. It owns quality/security validation, auto-closing-keyword linkage, and review handoff.
-   - Append `--draft` to the arguments if the fix requires further feedback before review
-   - Append `--no-monitor` only when the user explicitly opts out of the review loop
-3. The `create-pr` and `review-pr` workflows own the PR after handoff. Do not wait inline, re-report the URL, or run Phase 4 speculatively.
-
-## Phase 4: Post-Merge Cleanup (later turn)
-
-**Trigger**: The PR from Phase 3 has actually merged. Verify with `gh pr view <PR#> --json state -q .state` returning `MERGED`; never assume.
-
-**Actions**:
-1. Confirm the worktree is still on the issue branch before removal. If it drifted to `main` or `develop`, stop because removal could delete a long-lived branch.
-2. Remove the merged issue worktree and branch with `git worktree remove`; if there are uncommitted changes, obtain explicit confirmation before discarding anything.
-3. Document resolution and any follow-up tasks
-
-## References
-
-- **Requirements**: `references/requirements.md` - Worktree setup, TDD, and commit standards
-- **PR Creation Handoff**: `references/pr-creation-handoff.md` - Why PRs delegate to /github:create-pr
-- **Workflow Details**: `references/workflow-details.md` - Issue selection, TDD cycle, agent collaboration
-- **Quality Validation**: `references/quality-validation.md` - Node.js/Python validation commands (shared)
-- **Examples**: `references/examples.md` - Commit message examples
+- [requirements](references/requirements.md)
+- [workflow-details](references/workflow-details.md)
+- [pr-creation-handoff](../../references/pr-creation-handoff.md)
+- [quality-validation](../../references/quality-validation.md)
+- [examples](../../references/examples.md)

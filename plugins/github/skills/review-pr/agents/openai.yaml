@@ -1,0 +1,6 @@
+interface:
+  display_name: Review GitHub Pull Request
+  short_description: Review a GitHub pull request.
+  default_prompt: "$github:review-pr Review the requested pull request."
+policy:
+  allow_implicit_invocation: false

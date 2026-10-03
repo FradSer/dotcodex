@@ -8,8 +8,7 @@
 
 ## Labels
 
-- Priority: `priority:high`, `priority:medium`, `priority:low`
-- Type: `bug`, `feature`, `enhancement`, `documentation`
+Inspect the repository's existing labels. Use a priority or type label only when requested or required by its template; do not create a default taxonomy.
 
 ## Body Template
 
@@ -79,12 +78,12 @@ body:
 
 ## Auto-Closing Keywords
 
-Auto-closing keywords (`Closes`/`Fixes`/`Resolves #N`) only close the linked issue when the PR merges into the default branch — see `references/auto-closing-keywords.md` for the limitation, keyword table, and rules.
+Auto-closing keywords (`Closes`/`Fixes`/`Resolves #N`) only close the linked issue when the PR merges into the default branch — see [auto-closing guidance](../../../references/auto-closing-keywords.md) for the limitation, keyword table, and rules.
 
 ## Template Compliance
 
 When project has issue templates:
-1. List: `gh issue create --list`
+1. Inspect `.github/ISSUE_TEMPLATE/` and applicable contribution guidance; use `gh issue create --help` to confirm supported template flags.
 2. Select appropriate template
 3. Fill all required fields
 4. Maintain template structure

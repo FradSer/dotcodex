@@ -1,54 +1,35 @@
-# PR Structure Requirements
+# Pull-request structure
 
 ## Title
 
-- Maximum 70 characters
-- Imperative mood, no emojis
-- Pattern: `type(scope): description` (e.g., `feat(auth): add oauth support`)
+- Keep it under 70 characters when the repository convention permits.
+- Use the repository’s actual convention and an imperative summary.
+- Do not invent a scope or issue number.
 
-## Body Template
+## Body
+
+Use the repository template when one exists. Otherwise include:
 
 ```markdown
-## Summary
-Brief description of changes and business impact
+## What
+<what changed, grounded in the diff>
+
+## Why
+<the user or issue motivation>
 
 ## Changes
-- Key modification 1
-- Key modification 2
+- <logical change>
 
 ## Related Issues
-Fixes #123
+<Closes/Fixes/Resolves or Refs only when justified by the observed base branch>
 
-## Testing
-- [ ] Unit tests added/updated
-- [ ] All tests pass
-- [ ] Manual testing completed
-
-## Checklist
-- [ ] No sensitive data exposed
-- [ ] Linting and type checking passed
-- [ ] Documentation updated (if applicable)
-- [ ] Breaking changes documented (if applicable)
+## Verification
+- <exact command>: <observed result>
+- <unrun, pending, or unavailable check, with reason>
 ```
 
-## Automated Labeling
+Never pre-check a box for an unrun test, CI job, security scan, or manual check. Never write “all checks pass” from a local subset.
 
-| Label | Trigger Files |
-|-------|---------------|
-| `testing` | `*.test.*`, `*.spec.*`, `__tests__/*` |
-| `documentation` | `*.md`, `docs/*` |
-| `dependencies` | `package.json`, `requirements.txt`, `Cargo.toml` |
+## Metadata
 
-## Best Practices
-
-1. Keep PRs small (<200 lines diff when possible) - Validate this rule with `git diff --stat | tail -1` before creating
-2. One logical change per PR
-3. Self-review before requesting review
-4. Include tests for new functionality
-
-## Template Compliance
-
-When project has a PR template:
-1. Read from `.github/PULL_REQUEST_TEMPLATE.md`
-2. Preserve all section headers
-3. Fill all sections (use "N/A" if not applicable)
+Resolve the base from observed repository state and the request. Apply reviewers, assignees, labels, milestone, project and draft preference only when requested or required by repository policy. Report metadata that GitHub accepted; do not claim it from a constructed command.

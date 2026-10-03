@@ -1,31 +1,15 @@
-# Failure Resolution Process
+# Failure resolution
 
-When quality checks fail, follow this systematic process:
+Record each failure with the exact command, exit status, and relevant output. Separate local code failures from authentication, permission, missing-secret, flaky, timeout, and runner failures.
 
-## 1. Track the Failures
+For a verified local code or test failure in an explicitly requested implementation task:
 
-Track each failing check as a task (TaskCreate/TaskUpdate, or an inline checklist in your message):
-- List each failing check as a separate task
-- Include error messages and context
-- Prioritize critical failures first
+1. reproduce it;
+2. add or update a meaningful regression when the behavior changed;
+3. make the smallest fix;
+4. rerun the affected check;
+5. inspect the full diff and repeat only while the evidence shows a change-caused failure.
 
-## 2. Systematic Resolution
+In preparation or review mode, do not fix, commit, push, or rerun mutating workflows. Report the blocker and a safe next command.
 
-Fix issues one at a time:
-1. Address the issue
-2. Run validation after each fix
-3. Mark task completed immediately after resolution
-4. Move to next failure
-
-## 3. Re-run Quality Checks
-
-After all fixes:
-- Re-run all quality checks until all pass
-- Ensure no new issues were introduced
-- Validate commit messages follow standards
-
-## 4. Document Changes
-
-Document all fixes made:
-- Add comments explaining why fixes were needed
-- Update PR description with resolution details
+Stop and report authentication, permission, missing-secret, infrastructure, flaky, or unrelated failures. Do not weaken tests, bypass hooks, retry with a different provider, or claim a check passed because a later command was green. Report unrun checks explicitly.

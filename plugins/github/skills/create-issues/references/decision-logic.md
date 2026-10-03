@@ -1,27 +1,27 @@
-# Decision Logic
+# Issue decision logic
 
-## Branch-Based Decision Tree
+## Mode
 
-- **On main/develop**: Create issue directly.
-- **On PR branch**: Ask "Must this be fixed before merge?"
-  - **Yes**: Comment in PR with detailed context and reasoning, don't create issue.
-  - **No**: Create new issue for later with clear justification for scope separation.
+- Preparation, audit, draft, or review requests are read-only. Inspect and report; do not create labels, issues, comments, assignments, projects, or links.
+- An explicit issue-creation request authorizes the issue write already described by the user. Reuse that authorization for its normal body and requested metadata; do not ask for a second confirmation.
+- A request for an issue on a PR branch does not by itself authorize a PR comment. If the user says the item must block the PR, prepare the comment or ask whether they want it posted.
 
-## Issue Types
+## Branch context
 
-1. **Epic issues**: Multi-PR initiatives (no auto-close keywords).
-2. **PR-scoped issues**: Single PR resolution (use auto-close keywords — only fire on the default branch; see `references/auto-closing-keywords.md`).
-3. **Review issues**: Non-blocking feedback from PR reviews.
+- Resolve the current branch with git branch --show-current.
+- Resolve the repository default branch from gh repo view --json defaultBranchRef, or from explicit user input. Never infer it from a name such as main or develop.
+- An issue linked with Closes, Fixes, or Resolves is automatically closed only when the eventual PR merges into the observed default branch. Use Refs when that condition is not true.
 
-## Issue Creation Process
+## Issue type
 
-1. **Analyze context** from current repository state and existing issues.
-2. **Determine issue type** based on scope and complexity.
-3. **Create proper labels** if they don't exist:
-   ```bash
-   gh label create "priority:high" --description "High priority - this sprint" --color "d73a4a" || true
-   gh label create "priority:medium" --description "Medium priority - next sprint" --color "fbca04" || true
-   gh label create "priority:low" --description "Low priority - backlog" --color "0075ca" || true
-   ```
-4. **Create issue** with proper structure and labels.
-5. **Link related items** if applicable.
+Classify the requested work as a bug, feature, epic, or review follow-up. Do not invent priority, labels, ownership, milestones, projects, or acceptance criteria. State assumptions that remain unresolved.
+
+## Labels
+
+Inspect existing labels before suggesting or applying them:
+
+```bash
+gh label list --limit 100
+```
+
+Only run gh label create when the user explicitly requested creation or repository policy requires it. A failed label write is a surfaced failure; never hide it with || true.

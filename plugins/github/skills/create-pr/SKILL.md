@@ -1,89 +1,60 @@
 ---
 name: create-pr
-description: Create a GitHub pull request after validating the branch, tests, security checks, conventional commits, and issue links.
+description: Prepare or create a GitHub pull request after evidence-based branch and quality validation.
 ---
 
-# Create GitHub Pull Request
+# Create a GitHub Pull Request
 
-Use this workflow when the user asks to create or submit a pull request. Treat any user-provided issue reference, description, draft preference, or monitoring preference as input.
+Use this skill when the user asks to prepare or create a pull request. Resolve the mode from the request:
 
-## Context
+- **Preparation / review mode** is read-only. Inspect the branch, diff, checks, templates, and issue links; draft the PR title/body and report blockers. Do not commit, push, create, edit, comment, label, monitor, or merge.
+- **Explicit execution mode** may create the requested PR after validation and push the reviewed committed branch to its confirmed remote when needed for that PR. Reuse authorization already supplied; honor a preparation-only or no-push constraint. Do not add unrelated changes, optional labels, review responses or auto-merge.
 
-Before writing to GitHub, inspect `git status`, `git branch --show-current`, recent commits, `git diff --stat`, and `gh auth status`.
+Do not claim a PR, check, label, or remote write succeeded unless the command returned its real result.
 
-## Requirements Summary
+## Preparation / review mode
 
-Ensure repository readiness with clean state and authentication. Complete all quality checks (lint, test, build, security) before PR creation. Link related issues with auto-closing keywords and apply accurate labels. See `references/requirements.md` for complete checklist.
+Run the relevant read-only probes:
 
-## Phase 1: Validation and Analysis
+```bash
+git status --short --branch
+git branch --show-current
+git log -n 10 --oneline
+git diff --stat
+git diff --name-status
+git remote -v
+gh auth status
+gh pr create --help
+gh pr checks --help
+```
 
-**Goal**: Validate repository state, analyze changes, detect templates, and identify blockers.
+Read applicable repository instructions, contribution guidance, PR templates, code-owner rules, and the complete in-scope diff. Resolve the base branch from repository context or an explicit user value; never guess it. Preserve template headings and distinguish issue references that close an issue from Refs #N.
 
-**Actions**:
-1. Verify GitHub authentication from context
-2. Check branch status and unpushed commits
-3. Analyze commit history for conventional commit compliance
-4. Identify changed files and determine PR scope
-5. Check for contributing guidelines (`CONTRIBUTING.md`) and follow its requirements
-6. Detect PR templates (`.github/PULL_REQUEST_TEMPLATE.md` or root/docs locations)
-7. Detect potential blockers (merge conflicts, missing tests, etc.)
+Run only repository-declared checks that are justified by the change. Record each command and its real exit status/output. If a test, lint, build, security scan, or CI check is unavailable, unconfigured, skipped, or pending, say so. Do not turn a green local check into a CI claim.
 
-See `references/repository-templates.md` for template detection and compliance details.
+## Explicit execution mode
 
-## Phase 2: Quality and Security Checks
+1. Resolve the base branch, head branch, issue references and title/body from the request and observed repository state. Apply draft, reviewer, assignee, label or monitoring preferences only when requested. Ask only about unresolved values that affect the requested PR.
+2. Verify authentication, remote, branch state, and the actual gh pr create --help output. If the remote head is missing, the request to create this PR covers pushing its reviewed committed branch to the confirmed remote. Inspect the commits first and perform the scoped push explicitly. If the destination or included commits are ambiguous, report that specific decision; never force-push or let gh choose a different destination.
+3. Run the declared quality checks and record evidence. Never fill a checklist with a pass mark for an unrun command. Never claim that GitHub CI passed until gh pr checks or the GitHub result is observed.
+4. Use a body file and explicit arguments:
 
-**Goal**: Execute comprehensive quality validation and security scanning.
+   ```text
+   gh pr create --head "<branch>" --base "<base>" --title "<title>" --body-file "<file>" [requested metadata]
+   ```
 
-**Actions**:
-1. Run project-specific quality checks (see `references/quality-validation.md` for commands)
-2. Execute security scanning for sensitive files and hardcoded secrets
-3. Validate commit message format against standards
-4. If checks fail: follow failure resolution process in `references/failure-resolution.md`
-5. Re-run all checks until passing
+   gh pr create --dry-run is not a read-only preview in the installed CLI; its help warns that it may still push Git changes. Do not use it as a safety substitute.
+5. Attach the created PR to the current Codex task with `attach_artifact` when that capability is available, using the actual URL. Report the PR URL, base/head, issue links, metadata, validation commands/results, and all unrun or pending checks. Do not start review monitoring or post comments unless requested.
 
-## Phase 3: PR Assembly and Creation
+The create-pr workflow is the only workflow in this plugin that creates a PR. Resolving an issue prepares and hands off evidence; it does not create a second PR path.
 
-**Goal**: Create pull request with proper structure, metadata, and links.
+Supporting guidance:
 
-**Actions**:
-1. **Consume the user's request before deriving anything.** It may carry, in any combination:
-   - An **issue reference** (`Closes #456`, `Fixes #12`, or a bare `#456`) — use it verbatim as the auto-closing keyword in the PR body; do not re-derive or second-guess it.
-   - A **free-text description** — use it as the basis for the PR title and the What/Why section.
-   - `--draft` — pass through to `gh pr create` in step 6.
-   - A request not to monitor — a Phase 4 opt-out only; never treat it as description text.
-   - An explicit auto-merge request — pass it to the review workflow; never infer it.
-   Strip the flags before using the remainder as description/issue text.
-2. Identify and link any further related issues using GitHub CLI.
-3. Generate PR title (≤70 chars, imperative, no emojis)
-4. Assemble PR body following template in `references/pr-structure.md`
-5. Apply automated labels based on file changes
-6. **CRITICAL: auto-closing keywords only fire when the PR merges into the repository's default branch.** If targeting a non-default branch (e.g. `develop`), explicitly warn the user that linked issues will NOT close automatically on merge and must be closed manually — see `references/auto-closing-keywords.md` for the full rule and keyword table.
-7. Create PR using `gh pr create` with all metadata
-   - Use `--draft` if the user requested it, or if the PR requires early feedback or is not fully complete
-   - Set reviewers with `--reviewer` and assignees with `--assignee` when requested
-   - Fill title/body automatically using `--fill` for simple changes
-8. Report the final PR URL and status. Do not run a foreground `gh pr checks --watch`; it blocks the active task.
-9. Offer to start the `review-pr` workflow unless the user explicitly opted out.
-
-## Phase 4: Post-PR Handoff (default on)
-
-**Trigger**: Default behavior — continue unless the user explicitly opts out.
-
-**Goal**: Delegate CI monitoring and reviewer-comment triage to the dedicated skill.
-
-**Action**: Start the `review-pr` workflow for the new PR. It owns the baseline review, CI and reviewer-comment monitoring, triage, follow-up fixes, and post-merge hygiene. See `references/pr-creation-handoff.md` for the contract.
-
-**Auto-merge**: Apply it only when the user explicitly opted in and CI is green with every non-escalated comment triaged. Otherwise ask the user to choose a merge method.
-
-**This is the plugin's only PR-creating path.** Other workflows must delegate here rather than calling `gh pr create` directly, so every PR passes the quality gate.
-
-## References
-
-- **Requirements**: `references/requirements.md` - Pre-creation checklist and commit standards
-- **Repository Templates**: `references/repository-templates.md` - Contributing guidelines and PR templates
-- **Quality Validation**: `references/quality-validation.md` - Node.js/Python validation commands
-- **PR Structure**: `references/pr-structure.md` - Title guidelines, body template, labels
-- **Auto-Closing Keywords**: `references/auto-closing-keywords.md` - Default-branch limitation and keyword table
-- **PR Creation Handoff**: `references/pr-creation-handoff.md` - Only PR-creating path contract
-- **Failure Resolution**: `references/failure-resolution.md` - Agent collaboration for fixing failures
-- **Examples**: `references/examples.md` - Commit message examples
+- [requirements](references/requirements.md)
+- [quality-validation](../../references/quality-validation.md)
+- [repository-templates](../../references/repository-templates.md)
+- [pr-structure](references/pr-structure.md)
+- [pr-creation-handoff](../../references/pr-creation-handoff.md)
+- [failure-resolution](references/failure-resolution.md)
+- [auto-closing-keywords](../../references/auto-closing-keywords.md)
+- [examples](../../references/examples.md)

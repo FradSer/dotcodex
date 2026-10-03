@@ -1,0 +1,6 @@
+interface:
+  display_name: Resolve GitHub Issue
+  short_description: Resolve a requested GitHub issue.
+  default_prompt: "$github:resolve-issues Resolve the requested GitHub issue with evidence."
+policy:
+  allow_implicit_invocation: false

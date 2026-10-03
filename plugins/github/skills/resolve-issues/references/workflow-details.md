@@ -1,64 +1,26 @@
-# Workflow Details
+# Issue-resolution workflow
 
-## Issue Selection
+## Selection
 
-Evaluate open issues from context and prioritize the next actionable item:
-- Check issue labels for priority (priority:high, priority:medium, priority:low)
-- Review issue description for complexity and dependencies
-- Confirm issue is not blocked by other open issues
-- Verify issue has clear acceptance criteria
+Require the issue number or URL from the request. Inspect its state, acceptance criteria, dependencies, labels, and linked work before editing. Do not silently choose a different “highest-priority” issue.
 
-## Worktree Setup
+## Worktree
 
-Create an isolated worktree session using the EnterWorktree tool:
+Read-only preparation uses git worktree list only. For explicit implementation, prefer the current Codex worktree capability; otherwise create a named path and branch with git worktree add. Verify the new path, branch, base, and clean starting state before editing. Never remove a worktree until its branch is merged and it has no uncommitted changes; report cleanup as a separate action.
 
-1. **Create worktree session**:
-   Use the EnterWorktree tool with a descriptive name (e.g., `fix-456-auth-redirect`). This creates a worktree in `.claude/worktrees/` and switches the session into it automatically. `.claude/worktrees/` must be ignored in the repo's tracked `.gitignore` (not only a local `.git/info/exclude` entry) so a fresh clone doesn't show the worktree directory as untracked — verify with `git check-ignore -v .claude/worktrees` before relying on it.
+## TDD
 
-2. **Rename branch to match conventions**:
-   EnterWorktree generates a branch named `worktree-<name>`. Rename it before committing:
-   ```bash
-   git branch -m fix/456-auth-redirect
-   ```
+Define the acceptance behavior in Given/When/Then terms. Add a test that fails against the pre-fix behavior, run it to capture RED, implement the smallest GREEN change, then refactor and rerun the affected checks. If the repository has no test convention, use tests/, __tests__/, or spec/ according to the language.
 
-3. **Branch naming convention**:
-   - Bug fixes: `fix/ISSUE-short-description` (e.g., `fix/456-auth-redirect`)
-   - Features: `feat/ISSUE-short-description` (e.g., `feat/123-oauth-login`)
-   - Refactoring: `refactor/ISSUE-short-description`
+## Handoff
 
-4. **Existing worktree reuse**:
-   - Check existing worktrees using `git worktree list`
-   - If a worktree already exists for the issue, navigate to it directly instead of creating a new one
+When implementation and local validation are complete, report:
 
-## TDD Implementation Cycle
+- issue and repository;
+- worktree and branch;
+- changed files and complete diff status;
+- exact checks and observed results;
+- unrun or pending checks;
+- base branch, issue references, and remaining external actions.
 
-Follow the red-green-refactor cycle with agent collaboration:
-
-1. **Plan implementation**:
-   - Assess architectural impact of the change
-   - Identify potential design issues or anti-patterns
-   - Plan the implementation approach
-
-2. **Red Phase**: Write failing tests
-   - Create test cases that verify issue is fixed
-   - Run tests to confirm they fail as expected
-
-3. **Green Phase**: Implement minimal fix
-   - Write code to make tests pass
-   - Focus on solving the problem, not optimization
-
-4. **Refactor Phase**:
-   - Simplify and optimize code
-   - Remove duplication and improve readability
-   - Ensure tests still pass after refactoring
-
-## Quality Validation
-
-During the TDD cycle, run project-specific quality checks for fast local feedback — see `references/quality-validation.md` for commands. `/github:create-pr` re-runs the full quality and security gate before it opens the PR, so these checks are not the gate itself.
-
-## PR Creation and Cleanup
-
-1. **Push branch**: `git push -u origin <branch-name>`
-2. **Create PR**: **CRITICAL: never call `gh pr create` from this skill.** Invoke `Skill("github:create-pr", "Closes #456")` with the issue reference — see `references/pr-creation-handoff.md` for the full contract. Pass `--no-monitor` through only on an explicit user opt-out. Pass `--auto-merge` through only on an explicit user opt-in (it forwards through create-pr to `/github:review-pr`, which auto-merges with a merge commit once CI is green and every non-escalate comment is triaged — escalate items suspend it and fall back to the explicit question).
-3. **After merge**: `/github:review-pr` owns the merge decision and post-merge hygiene. Once merged, use ExitWorktree action "remove" for the linked worktree — confirm you are still on the issue branch first
-   - If uncommitted changes exist, ExitWorktree will refuse; confirm with the user before setting `discard_changes: true`
+Invoke create-pr only when PR creation is explicitly requested. Do not push or comment as an implicit handoff.
