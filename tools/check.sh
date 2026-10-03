@@ -7,21 +7,34 @@ PLUGIN_VALIDATOR="${CODEX_PLUGIN_VALIDATOR:-$HOME/.codex/skills/.system/plugin-c
 
 cd "$REPO_ROOT"
 
+if ! command -v uv >/dev/null 2>&1; then
+    echo "uv is required; see README.md for the validation setup." >&2
+    exit 1
+fi
+
 echo "== Repository invariants =="
-python3 -m unittest discover -s tests -p 'test_*.py'
+uv run --locked python -m unittest discover -s tests -p 'test_*.py'
 
 echo "== Plugin manifests =="
+uv run --locked python tools/validate_plugins.py
 if [[ -f "$PLUGIN_VALIDATOR" ]]; then
     for plugin in plugins/*; do
         [[ -d "$plugin/.codex-plugin" ]] || continue
-        python3 "$PLUGIN_VALIDATOR" "$plugin"
+        uv run --locked python "$PLUGIN_VALIDATOR" "$plugin"
     done
 else
     echo "External Codex plugin validator not found; built-in manifest tests were used."
 fi
 
 echo "== Python syntax =="
-python3 -m py_compile tools/skill-sync/*.py
+uv run --locked python - <<'PY'
+import ast
+from pathlib import Path
+
+for directory in ("plugins", "tools", "tests"):
+    for path in Path(directory).rglob("*.py"):
+        ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+PY
 
 echo "== Shell syntax =="
 while IFS= read -r -d '' script; do
@@ -36,8 +49,8 @@ if command -v shellcheck >/dev/null 2>&1; then
 fi
 
 echo "== Mirrored skill shape =="
-python3 tools/skill-sync/denest.py --tree plugins/lark/skills/lark --check
-python3 tools/skill-sync/denest.py \
+uv run --locked python tools/skill-sync/denest.py --tree plugins/lark/skills/lark --check
+uv run --locked python tools/skill-sync/denest.py \
     --tree plugins/interfaces/skills \
     --ref-pack better-interface \
     --strip-prefix better- \
