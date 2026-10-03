@@ -1,0 +1,6 @@
+interface:
+  display_name: Git Commit and Push
+  short_description: Commit and push a requested branch.
+  default_prompt: "$git:commit-and-push Commit and push the requested branch."
+policy:
+  allow_implicit_invocation: false

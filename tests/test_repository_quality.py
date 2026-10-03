@@ -53,7 +53,17 @@ class RepositoryQualityTests(unittest.TestCase):
                 self.assertTrue(any(skills.rglob("SKILL.md")))
 
     def test_all_symbolic_links_resolve_within_the_repository(self) -> None:
-        for path in ROOT.rglob("*"):
+        # Validate source files, including new edits, without scanning ignored
+        # environments whose Python executables intentionally point outside Git.
+        source_files = subprocess.run(
+            ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+            cwd=ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.split("\0")
+        for relative in source_files:
+            path = ROOT / relative
             if not path.is_symlink():
                 continue
             with self.subTest(path=path.relative_to(ROOT)):
@@ -75,6 +85,7 @@ class RepositoryQualityTests(unittest.TestCase):
             if Path(path).name in forbidden
             or "__pycache__" in Path(path).parts
             or ".backup" in Path(path).parts
+            or ".venv" in Path(path).parts
         ]
         self.assertEqual([], offenders)
 

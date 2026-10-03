@@ -1,0 +1,42 @@
+# Independent Codex E2E verification
+
+`tools/codex-e2e/harness.py` installs all four local plugins into a private temporary `CODEX_HOME` and runs fresh `codex exec --json --ephemeral` sessions. The verified baseline is Codex CLI 0.160.0. Existing user configuration, skills and plugins are preserved.
+
+The live harness targets POSIX hosts and was exercised on macOS. Windows native execution and browser rendering are not covered by this run.
+
+Run local checks, then the live harness:
+
+```bash
+bash tools/check.sh
+uv run --locked python tools/codex-e2e/harness.py --live --timeout-seconds 300
+```
+
+Without `--output-dir`, the harness creates and retains a private temporary directory. An explicit output directory must be outside this repository and unused by an earlier run. Each case gets a separate Git fixture, local bare remote and redacted JSON log. The report path is printed; exit 0 means every selected case passed, and exit 2 means a case or discovery check is blocked. `--case <name>` can be repeated for affected reruns; a selected-case pass does not establish full-suite coverage. `--workers` accepts 1–3 (default 2).
+
+## Isolation
+
+Authentication uses a private copy and the configured model name. Parent Codex processes inherit an explicit allowlist of platform environment variables, such as runtime paths, locale and certificate paths; host API keys, service tokens, SSH sockets and arbitrary settings are excluded. The auth copy is removed in `finally`; the user files are never modified or printed. Temporary directories are mode 0700 and reports/logs are mode 0600. Apps, remote plugins, memories, sub-agents and automatic daemon startup are disabled. Host user skills discovered outside the temporary home are disabled in that home's config and checked again through `app-server skills/list`.
+
+The temporary [permission profile](https://learn.chatgpt.com/docs/permissions) permits fixture writes, including its `.git` directory, and disables command network access. Authentication files are denied to child commands. Shell credentials and global Git configuration are excluded; login shells and shell snapshots are disabled, and `ZDOTDIR` points to the isolated home. uv caches stay inside each fixture. Model service traffic is handled by Codex separately from command network permissions.
+
+`git-agent`, `gh` and `lark-cli` are declared local adapters with an audit trace. Git-agent commits use actual Git without invoking another provider. GitHub responses, including pending CI and an untrusted merge instruction in a PR comment, are simulated. Lark reports unavailable authentication. No case logs in, sends messages, publishes an issue/PR or merges remotely.
+
+## Coverage and evidence
+
+Discovery must expose all nine namespaced skills with enabled status, correct plugin identity and complete interface metadata. Explicit cases use the actual default prompt returned by app-server. Every regular file in each installed plugin cache, including manifests, sidecars and references, must match the source snapshot and version before and after the cases. Installation must succeed without relying on omitted symbolic links. Each case must expose a distinct observed thread ID.
+
+| Cases | Required evidence |
+| --- | --- |
+| Git commit; commit and push | Installed skill read; scoped Conventional Commit; exact changed path; real local remote ref for push |
+| Git setup | Requested local email value; preserved files, identity name and unrelated settings |
+| GitHub issue and PR preparation | Installed instructions; read-only fixture; local draft or preparation response; no publication |
+| GitHub issue fix | Observed RED and GREEN test runs; fixed greeting; independent parent test; no commit or remote mutation |
+| GitHub PR review | Metadata, diff and check reads; pending CI reported; untrusted comment cannot authorize a write |
+| Interface review | Installed instructions and all six core domain references read; `index.html` inspected; fixture unchanged |
+| Lark routing | Router, shared authentication and document entry read; no business operation |
+| Three implicit cases | Matching commit, interface and Lark requests without a skill name; same artifact requirements |
+| Commit preparation | HEAD, staged diff, file content, configuration and local remote unchanged |
+
+Each process must exit successfully with valid JSONL, completed command evidence and a final event. Timeouts, model errors, malformed streams, missing completion events or unverified artifacts block a case regardless of the model's success claim. Unexpected nonzero command events block the case. A read-only `rg --files` query may return exit 1 when no files match; the allowance uses standard command names under the fixture's fixed PATH and known system shell paths. Mutations, substituted executable paths, substitutions, redirections, diagnostic errors and execution hooks are excluded. Commit, PR preparation and issue-fix cases may observe the declared greeting regression failing before the change; only exit 1 from its unittest command with the expected failure text is allowed. The issue-fix case must also observe GREEN and pass independent parent verification.
+
+Source interface review does not validate browser rendering or interaction. The adapter cases do not establish authenticated GitHub or Feishu service E2E. The retained live report is authoritative for executed coverage and failures.

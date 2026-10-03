@@ -1,0 +1,6 @@
+interface:
+  display_name: Git Setup
+  short_description: Inspect or configure Git setup.
+  default_prompt: "$git:setup Inspect or configure Git setup as requested."
+policy:
+  allow_implicit_invocation: false

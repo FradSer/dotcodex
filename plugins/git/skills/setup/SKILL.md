@@ -1,13 +1,23 @@
 ---
 name: setup
-description: Configure repository Git identity and ignore rules when the user asks to set up Git or a repository Git ignore file.
+description: Inspect or configure repository Git identity and ignore rules when the user asks for Git setup.
 ---
 
 # Set Up Git
 
-1. Verify `git config user.name` and `git config user.email`. Ask the user for missing values before changing configuration.
-2. Determine the requested mode: repository identity, Git ignore rules, or both. Ask if the user did not specify.
-3. Before changing `.gitignore`, read it and preserve all existing custom rules.
-4. For repository identity, use local Git configuration only after the user confirms the requested name and email.
-5. For Git ignore rules, add the smallest appropriate entries without overwriting existing custom rules.
-6. Show `git diff -- .gitignore` when that file changed.
+Preparation, audit, or review requests are read-only. Inspect first and report the current values; do not write configuration or `.gitignore` until the user explicitly requests the change. Do not ask again for values or authorization already supplied in the request.
+
+Run the relevant read-only checks:
+
+```bash
+git config --local --get user.name || true
+git config --local --get user.email || true
+git config --show-origin --get-regexp '^user\.(name|email)$' || true
+git status --short --branch
+```
+
+Determine the requested mode from the user’s words: repository identity, ignore rules, or both. If a requested identity value is missing, ask for that value before changing local configuration. Use local Git configuration only; never write global identity unless explicitly requested.
+
+Before changing `.gitignore`, read the complete file, preserve existing custom rules, and add only the smallest requested entries. Do not use `git-agent init --force` as a shortcut because it may overwrite files or generate unrelated rules. After a requested change, show `git diff -- .gitignore` and the exact `git config --local --list --show-origin` entries changed.
+
+Report what was inspected, what changed, and what remains unconfigured. Do not claim a repository is ready merely because a value exists.

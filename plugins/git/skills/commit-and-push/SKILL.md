@@ -1,33 +1,53 @@
 ---
 name: commit-and-push
-description: Creates a conventional git commit using git-agent and pushes to the remote repository when the user asks to commit and push changes. The executing AI auto-derives its own co-author string from its runtime model identity (e.g., `DeepSeek V4 Flash <noreply@deepseek.com>`, `Claude Opus 4.7 <noreply@anthropic.com>`, `Grok 4.5 <noreply@x.ai>`) and passes it to `--co-author`.
+description: Create one scoped conventional Git commit and push it when the user explicitly requests both actions.
 ---
 
 # Commit and Push
 
-CRITICAL:
-- Do NOT run `git status`, `git diff`, `git log`, or any other commands before `git-agent commit`.
-- Always pass `--co-author` to `git-agent commit`. Self-derive from your own runtime model identity: take the model identifier from your own system prompt, map it to a provider domain via the table below, normalize the variant (see step 2), and build `<Display Name> <noreply@<domain>>`. Never run a commit without `--co-author`.
+Use this skill only when the user explicitly requests both commit and push. A request to prepare, draft, inspect, or review is read-only. Do not ask again for authorization already supplied in the request or earlier in the same task.
 
-1. Derive a one-sentence intent from the conversation.
-2. Resolve `<co-author>`: pick the row below whose model-prefix matches the model named in your own system prompt, normalize the variant — strip `[...]` context annotations (e.g. `[1m]`), replace `-`/`_` with spaces, join consecutive digit tokens with `.`, title-case each word (e.g. `deepseek-v4-flash[1m]` → `DeepSeek V4 Flash`) — and build `<Display Name> <noreply@<domain>>` (e.g. `Claude Opus 4.7 <noreply@anthropic.com>`, `Grok 4.5 <noreply@x.ai>`, `GLM-4.5 <noreply@zhipuai.cn>`).
+## Preparation / review mode
 
-   | Model prefix | Display Name | noreply domain |
-   |---|---|---|
-   | `claude-` / `Claude` (Fable/Opus/Sonnet/Haiku) | Claude <variant> | anthropic.com |
-   | `gpt-` / `o1-` / `o3-` / `openai` | GPT <variant> | openai.com |
-   | `gemini-` / `Gemini` | Gemini <variant> | google.com |
-   | `grok` / `Grok` / `xai` / `xAI` | Grok <variant> | x.ai |
-   | `glm-` / `GLM` / `chatglm` | GLM <variant> | zhipuai.cn |
-   | `qwen` | Qwen <variant> | qwen.ai |
-   | `deepseek` | DeepSeek <variant> | deepseek.com |
-   | `moonshot` / `kimi` | Kimi <variant> | moonshot.ai |
+Inspect the repository before any mutation:
 
-   If the model name matches no row, default to `Claude <model-identifier> <noreply@anthropic.com>` (the host that runs this marketplace), using the raw model identifier as the display name, and proceed — do not block the commit on attribution ambiguity.
-3. Run: `git-agent commit --intent "<intent>" --co-author "<co-author>"`
-4. On auth error (401), retry the same command with `--free` appended; keep the `--co-author` flag.
-5. Fallback (binary unavailable): manual `git commit` with Conventional Commits format via HEREDOC, including a `Co-Authored-By: <co-author>` trailer in the message body.
-6. `git push` (add `-u origin <branch>` if upstream not set).
-7. Report the commit hash, branch, and push result. Stop and report actionable errors for authentication, protected branches, rejected pushes, or conflicts.
+```bash
+git status --short --branch
+git diff --stat
+git diff --cached --stat
+git diff --name-only
+git diff --cached --name-only
+git branch --show-current
+git remote -v
+```
 
-CLI reference: `references/cli.md`
+Report the exact staged, unstaged, branch, and remote state. Do not auto-stage, commit, push, amend, force-push, or alter remotes in this mode. Do not infer scope from a summary alone. A draft may use `git-agent commit --dry-run --no-stage` only for an already staged scope after checking `git-agent commit --help`.
+
+## Explicit commit-and-push mode
+
+1. Read applicable repository instructions and resolve the exact requested file scope. If unrelated or ambiguous paths are mixed, stop and ask the user to choose the scope.
+2. Check the real installed interfaces before relying on flags:
+
+   ```bash
+   git-agent --help
+   git-agent commit --help
+   git --help
+   git push --help
+   ```
+
+3. Stage only the requested paths when needed. Run `git-agent commit --no-stage --intent "<intent>"`; pass `--co-author` only when an exact value came from the user or repository policy. Never derive or invent an identity from an opaque runtime model name. If `git-agent` is unavailable, create a scoped Conventional Commit with standard Git after inspecting the staged diff. Preserve hooks; do not use `--no-verify` or switch providers after an authentication failure.
+4. Verify the commit exists and inspect its real paths:
+
+   ```bash
+   git status --short --branch
+   git show --stat --oneline HEAD
+   git branch --show-current
+   git remote -v
+   git for-each-ref --format='%(upstream:short)' "refs/heads/$(git branch --show-current)"
+   ```
+
+   Do not claim tests, CI, review, or remote state that was not observed.
+5. Push only after the commit succeeds and the user’s request covers the push. An empty upstream value from `for-each-ref` is the expected first-push state. Use `git push -u origin HEAD` when the current branch has no upstream; otherwise use `git push`. Never force-push or change the remote URL. If authentication, protection, rejection, or divergence blocks the push, stop and report the exact error and a safe next command; do not retry with a different remote or force flag.
+6. Report the commit hash, branch, remote, push exit result, and checks actually run. A successful local commit is not evidence that the push or CI succeeded.
+
+CLI reference: [CLI reference](../../references/cli.md)
