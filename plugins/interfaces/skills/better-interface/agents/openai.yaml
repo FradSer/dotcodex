@@ -1,0 +1,6 @@
+interface:
+  display_name: "Better Interface"
+  short_description: "Review an interface across six design domains."
+  default_prompt: "$interfaces:better-interface Review the requested interface across accessibility, layout, writing, typography, color, and UI."
+policy:
+  allow_implicit_invocation: true

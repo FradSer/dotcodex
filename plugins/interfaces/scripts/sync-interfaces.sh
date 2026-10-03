@@ -10,7 +10,7 @@
 # 路由器 SKILL.md 是本地自有文件（同步时保留），references/ 是从上游派生的
 # 内容（每次同步整树重建，删除上游已移除的域）。
 # 仿 hyperframes/scripts/sync-hyperframes.sh 模式：sparse-checkout 上游 skills/，
-# 排除 agents/ 目录（上游 OpenAI agent 配置，非 Claude 技能）与上游
+# 排除上游 agents/ 目录，保留本地 Codex 路由器元数据与上游
 # better-interface/（本地路由器取代之），同步后执行 ref-pack denest。
 #
 
@@ -32,8 +32,8 @@ ROUTER="better-interface"
 STRIP_PREFIX="better-"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 TARGET_DIR="$SCRIPT_DIR/../skills"
-BACKUP_DIR="$TARGET_DIR/.backup"
-TEMP_DIR="/tmp/interfaces-sync-$$"
+BACKUP_DIR="$SCRIPT_DIR/../../../.backup/interfaces"
+TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/dotcodex-interfaces-sync.XXXXXX")"
 
 # 本地保留的顶层条目（不被覆盖）；SYNC.md 位于插件根，不在本树内
 LOCAL_FILES=("$ROUTER")
@@ -59,7 +59,7 @@ update_sync_md_field() {
 
 check_requirements() {
     local missing_tools=()
-    for tool in git diff; do
+    for tool in git diff uv; do
         command -v "$tool" >/dev/null 2>&1 || missing_tools+=("$tool")
     done
     if [ ${#missing_tools[@]} -ne 0 ]; then
@@ -78,7 +78,7 @@ clone_upstream() {
     log_info "正在从上游仓库获取 skills 目录..."
 
     mkdir -p "$TEMP_DIR"
-    git clone --depth 1 --filter=blob:none --sparse \
+    git clone --depth 1 --filter=blob:none --sparse --branch "$UPSTREAM_BRANCH" \
         "$UPSTREAM_REPO" "$TEMP_DIR/repo" 2>/dev/null
     cd "$TEMP_DIR/repo"
     git sparse-checkout set --skip-checks "$UPSTREAM_PATH" 2>/dev/null
@@ -93,54 +93,20 @@ clone_upstream() {
     return 0
 }
 
-# 仅保留最近 KEEP_BACKUPS 份备份,清理更旧的
-KEEP_BACKUPS=2
-prune_backups() {
-    [ -d "$BACKUP_DIR" ] || return 0
-    local old
-    while IFS= read -r old; do
-        [ -n "$old" ] || continue
-        rm -rf "$BACKUP_DIR/$old"
-        log_info "已清理旧备份: $old"
-    done < <(ls -1 "$BACKUP_DIR" 2>/dev/null | sort -r | tail -n +$((KEEP_BACKUPS + 1)))
-}
-
 # 创建备份
 create_backup() {
-    if [ ! -d "$TARGET_DIR" ]; then
-        log_info "目标目录不存在,跳过备份"
+    if [ ! -d "$TARGET_DIR/$ROUTER/references" ]; then
+        log_info "参考树不存在,跳过备份"
         return 0
     fi
 
     local timestamp
     timestamp=$(date +%Y%m%d_%H%M%S)
-    local backup_path="$BACKUP_DIR/$timestamp"
-
-    mkdir -p "$backup_path"
-
-    local count=0
-    while IFS= read -r -d '' item; do
-        local basename
-        basename=$(basename "$item")
-
-        local skip=false
-        for local_file in "${LOCAL_FILES[@]}"; do
-            [ "$basename" = "$local_file" ] && skip=true && break
-        done
-        [ "$basename" = ".backup" ] && skip=true
-        [ "$skip" = true ] && continue
-
-        cp -R "$item" "$backup_path/"
-        count=$((count + 1))
-    done < <(find "$TARGET_DIR" -maxdepth 1 -mindepth 1 -print0)
-
-    if [ $count -gt 0 ]; then
-        log_success "已备份 $count 个项目到: $backup_path"
-        prune_backups
-    else
-        log_info "没有需要备份的内容"
-        rmdir "$backup_path" 2>/dev/null || true
-    fi
+    mkdir -p "$BACKUP_DIR"
+    local backup_path
+    backup_path=$(mktemp -d "$BACKUP_DIR/$timestamp.XXXXXX")
+    cp -R "$TARGET_DIR/$ROUTER/references" "$backup_path/references"
+    log_success "已备份参考树到: $backup_path"
 }
 
 # 对指定目录执行与生产相同的 ref-pack denest（子 skill → references/ 包）
@@ -150,7 +116,7 @@ apply_ref_pack() {
         log_error "缺少共享 ref-pack 工具: $REF_PACK_SCRIPT（需要完整 repo 克隆）"
         return 1
     fi
-    python3 "$REF_PACK_SCRIPT" --tree "$tree" \
+    uv run --no-project python "$REF_PACK_SCRIPT" --tree "$tree" \
         --ref-pack "$ROUTER" --strip-prefix "$STRIP_PREFIX" || return 1
 }
 
@@ -168,14 +134,15 @@ check_diff() {
     log_info "检查文件差异..."
 
     # 先把上游副本变换成 ref-pack 形态（空路由器占位），再与本地比较，
-    # 避免 denest 被误报为变更/删除。路由器 SKILL.md 与 agents/ 两侧均排除。
+    # 避免 denest 被误报为变更/删除。仅排除本地路由器入口和 sidecar；
+    # router/references/ 仍必须比较，否则上游域更新会被静默忽略。
     local compare_dir="$TEMP_DIR/refpacked"
     rm -rf "$compare_dir"
     mkdir -p "$compare_dir/$ROUTER"
     while IFS= read -r -d '' item; do
         local basename
         basename=$(basename "$item")
-        [ "$basename" = "$ROUTER" ] && continue
+        [[ "$basename" == "$ROUTER" || "$basename" == SKILL.md ]] && continue
         cp -R "$item" "$compare_dir/"
     done < <(find "$upstream_skills" -maxdepth 1 -mindepth 1 -print0)
     apply_ref_pack "$compare_dir" || return 1
@@ -183,8 +150,8 @@ check_diff() {
 
     # 检查新增和变更的文件
     while IFS= read -r -d '' upstream_file; do
-        local rel_path="${upstream_file#$upstream_skills/}"
-        [[ "$rel_path" == "$ROUTER"/* || "$rel_path" == *"/agents/"* ]] && continue
+        local rel_path="${upstream_file#"$upstream_skills"/}"
+        [[ "$rel_path" == "$ROUTER/SKILL.md" || "$rel_path" == "$ROUTER/agents/"* || "$rel_path" == *"/agents/"* ]] && continue
         local local_file="$TARGET_DIR/$rel_path"
 
         if [ ! -f "$local_file" ]; then
@@ -198,7 +165,7 @@ check_diff() {
 
     # 检查本地已删除的上游文件（本地自有文件与派生的 references/ 旧包除外）
     while IFS= read -r -d '' local_file; do
-        local rel_path="${local_file#$TARGET_DIR/}"
+        local rel_path="${local_file#"$TARGET_DIR"/}"
         local basename
         basename=$(basename "$rel_path")
 
@@ -207,8 +174,8 @@ check_diff() {
         for lf in "${LOCAL_FILES[@]}"; do
             [ "$basename" = "$lf" ] && [ "$(dirname "$rel_path")" = "." ] && skip=true && break
         done
-        # 路由器 SKILL.md 是本地自有文件（上游 better-interface/ 不同步）
-        [ "$rel_path" = "$ROUTER/SKILL.md" ] && skip=true
+        # 路由器入口与 Codex sidecar 是本地自有文件；references/ 属于派生上游内容，必须比较。
+        [[ "$rel_path" == "$ROUTER/SKILL.md" || "$rel_path" == "$ROUTER/agents/"* ]] && skip=true
         [ "$skip" = true ] && continue
 
         local upstream_file="$upstream_skills/$rel_path"
@@ -263,11 +230,12 @@ sync_files() {
     while IFS= read -r -d '' item; do
         local basename
         basename=$(basename "$item")
-        [ "$basename" = "$ROUTER" ] && continue
+        [[ "$basename" == "$ROUTER" || "$basename" == SKILL.md ]] && continue
         cp -R "$item" "$TARGET_DIR/"
         count=$((count + 1))
     done < <(find "$upstream_skills" -maxdepth 1 -mindepth 1 -print0)
-    find "$TARGET_DIR" -type d -name agents -prune -exec rm -rf {} + 2>/dev/null || true
+    find "$TARGET_DIR" -type d -name agents ! -path "$TARGET_DIR/$ROUTER/agents" \
+        -prune -exec rm -rf {} +
 
     log_success "同步完成: 已同步 $count 个顶层条目"
 

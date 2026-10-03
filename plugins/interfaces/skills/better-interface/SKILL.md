@@ -1,6 +1,6 @@
 ---
 name: better-interface
-description: "User-invoked, cross-discipline interface review that coordinates six domain references: accessibility, layout, writing, typography, colors, and ui. Use when explicitly invoked for a holistic review of a screen, flow, feature, or product interface. Supports quick and full review modes. Triggers on better-interface, full interface review, holistic UI audit, cross-discipline design review, review the whole interface."
+description: "Review a screen, flow, feature or product interface across accessibility, layout, writing, typography, colors and UI. Use for holistic UI audits and cross-discipline design reviews, including quick and full review modes. Load specialized references when the user asks to explain an interface, compare design variants or stress-test a component."
 ---
 
 # Review the interface as one system
@@ -8,6 +8,8 @@ description: "User-invoked, cross-discipline interface review that coordinates s
 A strong interface is not six independent audits stapled together. Review the whole experience, let each domain reference own its rules, then consolidate the evidence into one prioritized verdict.
 
 This skill owns orchestration only. Accessibility rules belong to `references/accessibility/overview.md`; structure to `references/layout/overview.md`; copy to `references/writing/overview.md`; type to `references/typography/overview.md`; color to `references/colors/overview.md`; visual polish and motion to `references/ui/overview.md`. Never duplicate or override their rules here.
+
+When the request is specifically to explain how an interface was built, read [interface explanation](references/explain-interface/overview.md). For requested design alternatives, read [variants](references/variant/overview.md); for component stress testing, read [break](references/break/overview.md). The upstream [interface review](references/interface-review/overview.md) supplies supplementary review methods. Keep this router's scope, authorization and evidence rules authoritative when a reference mentions another agent, unavailable tools or a different output contract. Do not run another agent's setup commands or install tooling without a request.
 
 ## Core Principles
 
