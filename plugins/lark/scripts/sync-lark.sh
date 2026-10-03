@@ -20,12 +20,14 @@ UPSTREAM_PATH="skills"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 # dotcodex 的 lark 树嵌套在 skills/lark/（Codex 按技能目录注册）
 TARGET_DIR="$SCRIPT_DIR/../skills/lark"
-BACKUP_DIR="$TARGET_DIR/.backup"
-TEMP_DIR="/tmp/lark-cli-sync-$$"
+BACKUP_DIR="$SCRIPT_DIR/../../../.backup/lark"
+TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/dotcodex-lark-sync.XXXXXX")"
 
 # 本地文件（不被覆盖）
 # 本地文件（不被覆盖）；SYNC.md 位于插件根目录（$SCRIPT_DIR/../SYNC.md），不在本树内
-LOCAL_FILES=("SKILL.md")
+# The router and its Codex sidecar are local-owned. Keep the sidecar out of
+# upstream deletion checks and preserve it across a sync.
+LOCAL_FILES=("SKILL.md" "agents")
 
 # 共享 denest / 索引生成工具（repo 根 tools/skill-sync/）
 DENEST_SCRIPT="$SCRIPT_DIR/../../../tools/skill-sync/denest.py"
@@ -91,7 +93,7 @@ update_sync_md_field() {
 check_requirements() {
     local missing_tools=()
 
-    for tool in git diff; do
+    for tool in git diff uv; do
         if ! command -v "$tool" &> /dev/null; then
             missing_tools+=("$tool")
         fi
@@ -117,7 +119,7 @@ clone_upstream() {
 
     mkdir -p "$TEMP_DIR"
 
-    git clone --depth 1 --filter=blob:none --sparse \
+    git clone --depth 1 --filter=blob:none --sparse --branch "$UPSTREAM_BRANCH" \
         "$UPSTREAM_REPO" "$TEMP_DIR/repo" 2>/dev/null
 
     cd "$TEMP_DIR/repo"
@@ -142,9 +144,9 @@ create_backup() {
 
     local timestamp
     timestamp=$(date +%Y%m%d_%H%M%S)
-    local backup_path="$BACKUP_DIR/$timestamp"
-
-    mkdir -p "$backup_path"
+    mkdir -p "$BACKUP_DIR"
+    local backup_path
+    backup_path=$(mktemp -d "$BACKUP_DIR/$timestamp.XXXXXX")
 
     # 备份所有子目录（排除 .backup 和本地文件）
     local count=0
@@ -169,23 +171,10 @@ create_backup() {
 
     if [ $count -gt 0 ]; then
         log_success "已备份 $count 个项目到: $backup_path"
-        prune_backups
     else
         log_info "没有需要备份的内容"
         rmdir "$backup_path" 2>/dev/null || true
     fi
-}
-
-# 仅保留最近 KEEP_BACKUPS 份备份,清理更旧的(避免镜像备份无限累积)
-KEEP_BACKUPS=2
-prune_backups() {
-    [ -d "$BACKUP_DIR" ] || return 0
-    local old
-    while IFS= read -r old; do
-        [ -n "$old" ] || continue
-        rm -rf "$BACKUP_DIR/$old"
-        log_info "已清理旧备份: $old"
-    done < <(ls -1 "$BACKUP_DIR" 2>/dev/null | sort -r | tail -n +$((KEEP_BACKUPS + 1)))
 }
 
 # 在给定目录上执行与生产相同的 denest（rename SKILL.md + 重写链接）
@@ -195,7 +184,7 @@ apply_denest() {
         log_error "缺少共享 denest 工具: $DENEST_SCRIPT（需要完整 repo 克隆）"
         return 1
     fi
-    python3 "$DENEST_SCRIPT" --tree "$tree" || return 1
+    uv run --no-project python "$DENEST_SCRIPT" --tree "$tree" || return 1
 }
 
 # 检查差异（先对上游临时副本做 denest，再与本地比较）
@@ -218,13 +207,14 @@ check_diff() {
     mkdir -p "$compare_dir"
     # 只镜像上游 skill 子树，再应用与本地相同的 denest
     while IFS= read -r -d '' item; do
+        [[ "$(basename "$item")" == SKILL.md || "$(basename "$item")" == agents ]] && continue
         cp -R "$item" "$compare_dir/"
     done < <(find "$upstream_skills" -maxdepth 1 -mindepth 1 -print0)
     apply_denest "$compare_dir" || return 1
 
     # 检查新增和变更的文件
     while IFS= read -r -d '' upstream_file; do
-        local rel_path="${upstream_file#$compare_dir/}"
+        local rel_path="${upstream_file#"$compare_dir"/}"
         local local_file="$TARGET_DIR/$rel_path"
 
         if [ ! -f "$local_file" ]; then
@@ -238,7 +228,7 @@ check_diff() {
 
     # 检查本地已删除的上游文件
     while IFS= read -r -d '' local_file; do
-        local rel_path="${local_file#$TARGET_DIR/}"
+        local rel_path="${local_file#"$TARGET_DIR"/}"
         local basename
         basename=$(basename "$rel_path")
         local dirname
@@ -249,7 +239,7 @@ check_diff() {
         for lf in "${LOCAL_FILES[@]}"; do
             [ "$basename" = "$lf" ] && [ "$dirname" = "." ] && skip=true && break
         done
-        [[ "$rel_path" == .backup* ]] && skip=true
+        [[ "$rel_path" == .backup* || "$rel_path" == agents/* ]] && skip=true
         [ "$skip" = true ] && continue
 
         local upstream_file="$compare_dir/$rel_path"
@@ -300,6 +290,7 @@ sync_files() {
     # 复制上游内容
     local count=0
     while IFS= read -r -d '' item; do
+        [[ "$(basename "$item")" == SKILL.md || "$(basename "$item")" == agents ]] && continue
         cp -R "$item" "$TARGET_DIR/"
         count=$((count + 1))
     done < <(find "$upstream_skills" -maxdepth 1 -mindepth 1 -print0)
@@ -312,7 +303,7 @@ sync_files() {
 
     # 按子 skill frontmatter 刷新路由器索引表（lark-shared 置顶 + 友好显示名）
     if [ -f "$GEN_INDEX_SCRIPT" ]; then
-        python3 "$GEN_INDEX_SCRIPT" \
+        uv run --locked --project "$SCRIPT_DIR/../../.." python "$GEN_INDEX_SCRIPT" \
             --skills "$TARGET_DIR" \
             --router "$TARGET_DIR/SKILL.md" \
             --hoist lark-shared \
@@ -343,7 +334,7 @@ sync_files() {
             --display "lark-skill-maker=Skill Maker" \
             --display "lark-workflow-meeting-summary=Workflow: Meeting Summary" \
             --display "lark-workflow-standup-report=Workflow: Standup Report" \
-            || log_warning "gen-index.py 失败，请手动重跑"
+            || { log_error "gen-index.py 失败，同步未完成"; return 1; }
     fi
 
     # 更新 SYNC.md 元数据：同步日期 / 已装 lark-cli 版本 / 同步到的 commit
@@ -352,7 +343,7 @@ sync_files() {
     if [ -f "$sync_md" ]; then
         local lark_ver synced_commit today
         today=$(date +%Y-%m-%d)
-        lark_ver=$(lark-cli --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+        lark_ver=$(lark-cli --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)
         [ -z "$lark_ver" ] && lark_ver="unknown"
         synced_commit=$(git -C "$TEMP_DIR/repo" rev-parse --short HEAD 2>/dev/null || echo "unknown")
         update_sync_md_field "$sync_md" "Last sync" "$today"
@@ -440,7 +431,7 @@ main() {
     log_info "建议执行以下命令提交更改:"
     echo ""
     echo "    git add plugins/lark/"
-    echo "    git-agent commit --no-stage --intent \"sync lark skills from upstream larksuite/cli\" --co-author \"Claude Opus 4.6 <noreply@anthropic.com>\""
+    echo "    git-agent commit --no-stage --intent \"sync lark skills from upstream larksuite/cli\""
     echo ""
 }
 

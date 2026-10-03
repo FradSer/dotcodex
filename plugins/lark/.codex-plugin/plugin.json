@@ -1,6 +1,6 @@
 {
   "name": "lark",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Lark and Feishu workflows through the lark-cli skill suite.",
   "author": {
     "name": "Frad LEE",
@@ -18,7 +18,7 @@
   "interface": {
     "displayName": "Lark",
     "shortDescription": "Lark and Feishu workflows through lark-cli.",
-    "longDescription": "Use the copied Lark skill suite for Feishu documents, spreadsheets, drive, calendar, messaging, tasks, meetings, wiki, and related workflows.",
+    "longDescription": "Route Lark and Feishu requests to bundled CLI references for documents, spreadsheets, drive, calendar, messaging, tasks, meetings and wiki. Check CLI availability and authentication before operating workspace resources.",
     "developerName": "Frad LEE",
     "category": "Productivity",
     "capabilities": [],

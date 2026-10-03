@@ -1,6 +1,6 @@
 # okr +upload-image
 
-> **前置条件：** 先阅读 [`lark-shared/lark-shared.md`](../../lark-shared/lark-shared.md) 了解认证、全局参数和安全规则。
+> **前置条件：** 先阅读 [`lark-shared/SKILL.md`](../../lark-shared/lark-shared.md) 了解认证、全局参数和安全规则。
 
 上传本地图片，用于 OKR 进展记录的富文本内容。
 

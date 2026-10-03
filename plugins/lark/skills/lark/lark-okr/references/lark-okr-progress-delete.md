@@ -1,6 +1,6 @@
 # okr +progress-delete
 
-> **前置条件：** 先阅读 [`lark-shared/lark-shared.md`](../../lark-shared/lark-shared.md) 了解认证、全局参数和安全规则。
+> **前置条件：** 先阅读 [`lark-shared/SKILL.md`](../../lark-shared/lark-shared.md) 了解认证、全局参数和安全规则。
 
 根据 ID 删除一条 OKR 进展记录。此操作为高风险操作，删除后不可恢复。
 

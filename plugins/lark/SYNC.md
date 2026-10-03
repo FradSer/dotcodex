@@ -1,9 +1,11 @@
 # Lark CLI Skills Sync
 
 **Upstream**: [larksuite/cli](https://github.com/larksuite/cli) `skills/` (main branch)
-**Last sync**: 2026-07-23
-**lark-cli version**: 1.0.72
-**Synced commit**: 67015ee
+**Upstream branch**: `main`
+**Upstream path**: `skills/`
+**Last sync**: 2026-10-03
+**lark-cli version**: 1.0.87
+**Synced commit**: 7beffb0
 
 ## Sync Strategy
 
@@ -11,7 +13,7 @@ Uses `git sparse-checkout` to clone only the `skills/` directory from upstream `
 
 ### Nested SKILL.md denest (required)
 
-Upstream ships every sub-skill as `lark-*/SKILL.md`. Codex auto-discovers any directory that contains a file named `SKILL.md`, so leaving those nested files would register ~27 extra skills alongside the router.
+Upstream ships every sub-skill as `lark-*/SKILL.md`. Codex auto-discovers any directory that contains a file named `SKILL.md`, so leaving those nested files would register 28 extra skills alongside the router.
 
 After each sync, `tools/skill-sync/denest.py` (invoked by `plugins/lark/scripts/sync-lark.sh`):
 
@@ -28,7 +30,8 @@ Only the root `SKILL.md` remains discoverable. `--check` denests a temp copy of 
 
 The following files are maintained locally and are NOT overwritten by sync:
 
-- `skills/lark/SKILL.md` — Router skill (local orchestration layer). Its Sub-skill Index table is regenerated from sub-skill frontmatter by `tools/skill-sync/gen-index.py` (see below) — do not hand-edit the table rows; edit the description in each `lark-*/<dirname>.md` and rerun the script.
+- `skills/lark/SKILL.md` — Router skill (local orchestration layer). Its Sub-skill Index table is regenerated from mirrored frontmatter by `tools/skill-sync/gen-index.py` (see below). Change mirrored descriptions upstream and refresh through the sync script; do not hand-edit derived entries or table rows.
+- `skills/lark/agents/openai.yaml` — Codex discovery metadata for the local router. The sync script preserves this sidecar and never treats it as upstream content.
 - `SYNC.md` — This file (plugin root, outside the synced tree)
 
 ## Running Sync
@@ -46,13 +49,13 @@ bash plugins/lark/scripts/sync-lark.sh --force
 
 ## Regenerating the SKILL.md Index Table
 
-After every sync (or whenever a sub-skill's `description` frontmatter
-changes), regenerate the Sub-skill Index table in `skills/lark/SKILL.md` so
-it matches the real sub-directories:
+The sync script regenerates the Sub-skill Index table automatically using the
+locked repository environment. To verify or repair only the generated router
+table after a documented sync, run the same generator against the mirrored entries:
 
 ```bash
 # Rewrite the index table from sub-skill frontmatter
-python3 tools/skill-sync/gen-index.py \
+uv run --locked python tools/skill-sync/gen-index.py \
     --skills plugins/lark/skills/lark \
     --router plugins/lark/skills/lark/SKILL.md \
     --hoist lark-shared \
@@ -93,3 +96,7 @@ The script reads `name` / `version` / `description` from each
 `## Sub-skill Index` and `## Routing Rules` markers; everything else in
 `SKILL.md` is preserved. The **Entry** column is a markdown link to
 `lark-foo/lark-foo.md` so the router can load the denested sub-skill.
+
+## Backup retention
+
+Backups are stored in the repository-level `.backup/lark/` directory outside the installable plugin. Each snapshot has a unique name. The sync script preserves all existing snapshots; cleanup requires a separate explicit request. Legacy backups are left in their original location.

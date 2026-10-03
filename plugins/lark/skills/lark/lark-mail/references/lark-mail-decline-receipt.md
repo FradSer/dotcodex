@@ -86,7 +86,7 @@ lark-cli mail +message --message-id msg-1 --format json | jq '.data.label_ids'
 #     要不要回一封告诉对方你已阅读？
 #     也可以选择：不发送回执，但关闭这条提示。"
 
-# 3. 用户选了"不发送" → 
+# 3. 用户选了"不发送" →
 lark-cli mail +decline-receipt --message-id msg-1
 ```
 

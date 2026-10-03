@@ -54,4 +54,3 @@ lark-cli attendance <resource> <method> [flags]  # 调用 API
 | 方法 | 所需 scope |
 |------|-----------|
 | `user_tasks.query` | `attendance:task:readonly` |
-

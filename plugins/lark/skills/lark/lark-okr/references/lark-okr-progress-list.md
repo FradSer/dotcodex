@@ -1,6 +1,6 @@
 # okr +progress-list
 
-> **前置条件：** 先阅读 [`lark-shared/lark-shared.md`](../../lark-shared/lark-shared.md) 了解认证、全局参数和安全规则。
+> **前置条件：** 先阅读 [`lark-shared/SKILL.md`](../../lark-shared/lark-shared.md) 了解认证、全局参数和安全规则。
 
 获取目标（Objective）或关键结果（Key Result）的一页进展记录列表，支持外部控制翻页。
 
@@ -12,7 +12,7 @@ lark-cli okr +progress-list \
   --target-id 1234567890123456789 \
   --target-type objective
 
-# 获取下一页进展记录 
+# 获取下一页进展记录
 lark-cli okr +progress-list \
   --target-id 1234567890123456789 \
   --target-type objective \

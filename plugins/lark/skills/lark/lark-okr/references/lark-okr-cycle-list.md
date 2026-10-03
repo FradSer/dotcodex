@@ -1,6 +1,6 @@
 # okr +cycle-list
 
-> **前置条件：** 先阅读 [`lark-shared/lark-shared.md`](../../lark-shared/lark-shared.md) 了解认证、全局参数和安全规则。
+> **前置条件：** 先阅读 [`lark-shared/SKILL.md`](../../lark-shared/lark-shared.md) 了解认证、全局参数和安全规则。
 
 列出指定用户的一页 OKR 周期，支持外部控制翻页和可选的时间范围后置过滤。
 

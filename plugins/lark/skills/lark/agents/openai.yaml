@@ -1,0 +1,6 @@
+interface:
+  display_name: "Lark"
+  short_description: "Route Lark and Feishu requests through lark-cli."
+  default_prompt: "$lark:lark Route this Lark or Feishu request through the correct lark-cli workflow."
+policy:
+  allow_implicit_invocation: true
