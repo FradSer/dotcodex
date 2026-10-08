@@ -23,6 +23,97 @@ def read(path: Path) -> str:
 
 
 class WorkflowPluginContractTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("jq"), "jq is required for structured poller fixtures")
+    def test_review_loop_rejects_malformed_ci_items(self) -> None:
+        for checks in (
+            [{"unexpected": "shape"}],
+            [{"name": "test", "bucket": "unknown"}],
+            [{"name": "", "bucket": "pass"}],
+            [{"name": "test", "bucket": ["pass"]}],
+            [{"name": "test", "bucket": "pending", "link": {"url": "invalid"}}],
+        ):
+            with self.subTest(checks=checks), tempfile.TemporaryDirectory() as directory:
+                tools = Path(directory)
+                (tools / "gh").write_text(f"#!{sys.executable}\n" + '''import os, sys
+args = sys.argv[1:]
+if args[:2] == ["pr", "view"]:
+    print("2026-10-03T00:00:00Z")
+elif args[:2] == ["pr", "checks"]:
+    print(os.environ["CI_FIXTURE_JSON"])
+    sys.exit(8)
+elif args[:1] == ["api"]:
+    sys.exit(124)
+''')
+                (tools / "gh").chmod(0o755)
+                result = subprocess.run(
+                    ["bash", str(REVIEW_LOOP), "--pr", "1", "--repo", "owner/repo", "--max-seconds", "5"],
+                    env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}", "CI_FIXTURE_JSON": json.dumps(checks)},
+                    capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(124, result.returncode, result.stderr)
+                self.assertNotIn("[ci]", result.stdout)
+                self.assertIn("CI status remains unverified", result.stderr)
+
+    def test_read_only_preparation_does_not_execute_git_agent_commit(self) -> None:
+        for name in ("commit", "commit-and-push"):
+            content = read(GIT / "skills" / name / "SKILL.md")
+            preparation = content.split("## Preparation / review mode", 1)[1].split("## Explicit", 1)[0]
+            with self.subTest(skill=name):
+                self.assertNotRegex(preparation, r"`git-agent\s+commit\b")
+                self.assertIn("planning can restage", preparation)
+
+    def test_scoped_commit_contract_covers_index_conflicts_and_all_commits(self) -> None:
+        for path in (GIT / "skills/commit/SKILL.md", GIT / "skills/commit-and-push/SKILL.md",
+                     ROOT / "plugins/git-agent/skills/git-agent/references/commit.md"):
+            with self.subTest(path=path.relative_to(ROOT)):
+                content = read(path)
+                self.assertIn("unrelated paths are already staged", content)
+                self.assertIn("git log --oneline <initial-head>..HEAD", content)
+                self.assertIn("git diff --name-status <initial-head> HEAD", content)
+
+    def test_pr_contract_covers_committed_range_and_merge_head(self) -> None:
+        create = read(GITHUB / "skills/create-pr/SKILL.md")
+        self.assertIn("git diff <base>...<head>", create)
+        self.assertIn("git log --oneline <base>..<head>", create)
+        review = read(GITHUB / "skills/review-pr/SKILL.md")
+        self.assertIn("attach_artifact", review)
+        closeout = read(GITHUB / "skills/review-pr/references/closeout.md")
+        self.assertIn("--match-head-commit", closeout)
+        self.assertIn("headRefOid", closeout)
+
+    @unittest.skipUnless(shutil.which("jq"), "jq is required for structured poller fixtures")
+    def test_review_loop_keeps_feedback_containing_a_response_marker(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            tools = Path(directory)
+            (tools / "gh").write_text(f"#!{sys.executable}\n" + '''import json, subprocess, sys
+args = sys.argv[1:]
+if args[:2] == ["pr", "view"]:
+    print("2026-10-03T00:00:00Z")
+elif args[:2] == ["pr", "checks"]:
+    print("[]")
+elif args[:1] == ["api"]:
+    url = next(arg for arg in args if arg.startswith("repos/"))
+    if url.endswith("/reviews"):
+        sys.exit(124)
+    inline = "/pulls/" in url
+    data = [{"node_id": "INLINE" if inline else "ISSUE", "id": 2 if inline else 1,
+             "user": {"login": "reviewer"}, "path": "main.py", "line": 2,
+             "body": "The <!-- review-pr:response --> marker does not fix this bug."}]
+    query = args[args.index("--jq") + 1]
+    result = subprocess.run(["jq", "-r", query], input=json.dumps(data), text=True, capture_output=True)
+    print(result.stdout, end="")
+    sys.exit(result.returncode)
+''')
+            (tools / "gh").chmod(0o755)
+            result = subprocess.run(
+                ["bash", str(REVIEW_LOOP), "--pr", "1", "--repo", "owner/repo", "--max-seconds", "5"],
+                env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}"},
+                capture_output=True, text=True, timeout=10,
+            )
+        self.assertEqual(124, result.returncode, result.stderr)
+        self.assertEqual(1, result.stdout.count("node=ISSUE"), result.stdout)
+        self.assertEqual(1, result.stdout.count("node=INLINE"), result.stdout)
+
     def test_git_commit_workflows_preflight_scope_and_support_read_only_preparation(self) -> None:
         for name in ("commit", "commit-and-push"):
             content = read(GIT / "skills" / name / "SKILL.md")

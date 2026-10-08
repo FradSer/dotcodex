@@ -27,6 +27,52 @@ Feature: Git and GitHub workflow skills follow current Codex execution boundarie
     Then an empty value selects the requested first push
     And no failed revision lookup is needed
 
+  Scenario: Staged commit preparation avoids provider-backed planning
+    Given the intended changes are already staged
+    When a user asks only for a commit message or review
+    Then the workflow reads the diff without calling git-agent commit even with dry-run
+    And it preserves the index, files and configuration
+
+  Scenario: A scoped commit preserves another task's staged changes
+    Given main.py is requested but unrelated notes.md is already staged
+    When the requested scope cannot be isolated by the installed CLI
+    Then the workflow reports the index conflict before committing or unstaging
+
+  Scenario: Every generated commit belongs to the requested scope
+    Given the CLI can split the selected changes into multiple commits
+    When the workflow verifies the result
+    Then it compares the initial HEAD with the complete resulting commit range
+    And it reports every created hash and committed path
+
+  Scenario: First push preserves existing configuration when requested
+    Given the branch has no upstream and the user supplied the destination
+    When the user requests a push while preserving configuration
+    Then the workflow uses an explicit remote and refspec without setting upstream
+    And it verifies the observed remote ref against local HEAD
+
+  Scenario: PR preparation includes committed branch changes
+    Given the topic branch contains a committed change and the working tree is clean
+    When a PR is prepared against the observed base branch
+    Then the workflow reviews the complete base-to-head diff and commit range
+    And it keeps staged and unstaged changes separate from the PR contents
+
+  Scenario: Review summaries cannot merge a changed head
+    Given the user authorized a merge method for a reviewed head
+    When the PR head changes before the merge
+    Then the readiness gate is refreshed and the merge uses match-head-commit
+    And the workflow attaches the actual PR URL when the Codex capability is available
+
+  Scenario: A marker in reviewer text cannot hide feedback
+    Given a reviewer quotes the internal review response marker
+    When the read-only poller retrieves the comment
+    Then it emits the issue and inline feedback once by observed comment identity
+
+  Scenario: Malformed CI items remain unverified
+    Given gh returns a JSON array with a missing name, invalid bucket or malformed link
+    When the review poller reads the checks
+    Then it emits no CI result from those items
+    And deadline expiry reports the current CI status as unverified
+
   Scenario: The review poller is bounded and shell-safe
     Given review polling is requested
     When the bundled Bash script starts

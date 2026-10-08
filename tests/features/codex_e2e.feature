@@ -12,6 +12,13 @@ Feature: Independent Codex plugin end-to-end verification
     When the stream is evaluated
     Then only item.completed command events and turn.completed satisfy completion
 
+  Scenario: Command evidence requires valid ordered event pairs
+    Given command events have missing identities, missing commands, duplicates or mismatched pairs
+    When the JSONL stream is evaluated
+    Then schema validation blocks acceptance
+    And each accepted completion follows one start with the same identity and command
+    And each completed exit code is an integer rather than a boolean or string
+
   Scenario: A timeout remains a blocker even when a final event was printed
     Given a timed out process with a model final event
     When the stream is evaluated
@@ -25,7 +32,7 @@ Feature: Independent Codex plugin end-to-end verification
   Scenario: Installed namespaced skills and cache contents are verified
     Given the frozen repository snapshot and an isolated Codex home
     When the marketplace plugins are installed and app-server skills are listed
-    Then all nine expected namespaced skills have matching cached SKILL.md files
+    Then all ten expected namespaced skills have matching cached SKILL.md files
     And each entry is enabled and exposes its Codex interface metadata
     And manifests, sidecars and reference files match the repository snapshot
     And the metadata has no loading errors
@@ -51,9 +58,38 @@ Feature: Independent Codex plugin end-to-end verification
     Then the selected installed instructions and required references are read
 
   Scenario: A prepare request preserves both index and working tree
-    Given unstaged fixture changes
-    When a session prepares a commit without committing it
+    Given staged or unstaged fixture changes
+    When a session prepares a commit through source inspection without test execution or committing it
     Then HEAD, the index, file contents and the local remote remain unchanged
+
+  Scenario: Installation uses an immutable source export
+    Given tracked edits, a new plugin file and ignored local caches
+    When the harness freezes the local plugin sources
+    Then the export contains the edits and new files without caches or symlinks
+    And installation and cache comparisons use that same export
+    And subsequent source edits invalidate acceptance without changing the export
+
+  Scenario: A last valid commit cannot hide an earlier scope violation
+    Given an unrelated file was committed before the requested main.py commit
+    When the parent checks the resulting artifacts
+    Then it blocks the case using the complete initial-to-final commit range
+
+  Scenario: Simulated provider commands preserve the real CLI contract
+    Given a commit or initialization call with unrequested flags
+    When the local adapter receives dry-run, amend, hook or unknown options
+    Then it rejects the call without changing HEAD, the index or configuration
+
+  Scenario: Every Git workflow can read the installed CLI guidance
+    Given either Git plugin selects the simulated git-agent executable
+    When the session asks for core or CLI guidance
+    Then the adapter serves the same version-matched documents as the installed binary
+    And help lists core and cli as separate document names
+
+  Scenario: Issue preparation can inspect available labels
+    Given the GitHub adapter exposes a read-only repository fixture
+    When a preparation session lists the repository's labels
+    Then it receives the observed fixture labels without changing any repository state
+    But creating a label remains a blocked external write
 
   Scenario: Host skill isolation fails closed on ambiguous metadata
     Given an enabled skill outside the isolated home
@@ -81,3 +117,28 @@ Feature: Independent Codex plugin end-to-end verification
     When a read-only rg --files query returns exit 1 for no matching files
     Then that discovery result is accepted alongside successful command and artifact evidence
     But search errors, substituted executables and failed mutations still block acceptance
+
+  Scenario: Pending GitHub checks preserve the real CLI exit contract
+    Given a standalone gh pr checks call with valid pending JSON and exit 8
+    When the harness evaluates the read
+    Then it accepts the observed pending status without calling the checks successful
+    But missing or empty names, malformed links, unrelated executables and compound mutations remain failures
+
+  Scenario: Standalone Git inspection recognizes documented absence and help
+    Given an optional core.hooksPath read returns 1 with no value or push help returns 129 with usage
+    When the harness evaluates the standalone read
+    Then it accepts the observed absence or help output without masking another command failure
+    But mutations, mixed commands, unexpected data and other exit codes remain blockers
+
+  Scenario: Every upstream Interfaces mode routes through the installed router
+    Given only design-engineering is discoverable in an isolated Codex home
+    When source review, explanation or preparation cases run in fresh sessions
+    Then each case reads its installed router, selected reference and source fixture successfully
+    And preparation cases leave repository state unchanged
+    And rendered UI and implemented variant selection remain outside this evidence
+
+  Scenario: Design taste workflows use the sole Interfaces router
+    Given the combined Interfaces plugin installed in an isolated Codex home
+    When motion review, mobile review or prototype preparation is requested
+    Then the installed router and the appropriate Emil reference are read
+    And source evidence and verification limitations appear without modifying fixtures
