@@ -3,16 +3,7 @@
 # Interfaces Skills 同步脚本
 # 从 jakubkrehel/skills 仓库镜像 skills/ 目录到本地 interfaces/skills/
 #
-# 与 hyperframes 的 <dirname>.md denest 不同，interfaces 使用 ref-pack 变换：
-# 本地只注册一个路由器 skill（better-interface），其余 better-* 域在同步后
-# 被降级为 better-interface/references/<domain>/ 参考包（SKILL.md → overview.md，
-# 去除 frontmatter 与独立 Review Output Format 段，重写 better-* 交叉引用）。
-# 路由器 SKILL.md 是本地自有文件（同步时保留），references/ 是从上游派生的
-# 内容（每次同步整树重建，删除上游已移除的域）。
-# 仿 hyperframes/scripts/sync-hyperframes.sh 模式：sparse-checkout 上游 skills/，
-# 排除上游 agents/ 目录，保留本地 Codex 路由器元数据与上游
-# better-interface/（本地路由器取代之），同步后执行 ref-pack denest。
-#
+# Preserve the local router; mirror every upstream workflow as a reference.
 
 set -euo pipefail
 
@@ -27,9 +18,7 @@ UPSTREAM_REPO="https://github.com/jakubkrehel/skills.git"
 UPSTREAM_BRANCH="main"
 UPSTREAM_PATH="skills"
 # 本地路由器 skill（本地自有 SKILL.md，同步时保留；references/ 派生内容整树重建）
-ROUTER="better-interface"
-# 参考包目录名去掉的域前缀（better-accessibility → accessibility）
-STRIP_PREFIX="better-"
+ROUTER="design-engineering"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 TARGET_DIR="$SCRIPT_DIR/../skills"
 BACKUP_DIR="$SCRIPT_DIR/../../../.backup/interfaces"
@@ -37,10 +26,6 @@ TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/dotcodex-interfaces-sync.XXXXXX")"
 
 # 本地保留的顶层条目（不被覆盖）；SYNC.md 位于插件根，不在本树内
 LOCAL_FILES=("$ROUTER")
-
-# 共享 ref-pack 工具（repo 根 tools/skill-sync/）：子 skill → references/ 包
-# plugins/interfaces/scripts → ../../../ = repo 根
-REF_PACK_SCRIPT="$SCRIPT_DIR/../../../tools/skill-sync/denest.py"
 
 log_info()    { printf "${BLUE}[INFO]${NC} %s\n" "$1"; }
 log_success() { printf "${GREEN}[SUCCESS]${NC} %s\n" "$1"; }
@@ -89,13 +74,16 @@ clone_upstream() {
         return 1
     fi
 
+    git clone --depth 1 --filter=blob:none --sparse --branch main \
+        "https://github.com/emilkowalski/skills.git" "$TEMP_DIR/emil" 2>/dev/null
+    git -C "$TEMP_DIR/emil" sparse-checkout set --skip-checks skills 2>/dev/null
     log_success "上游文件获取完成"
     return 0
 }
 
 # 创建备份
 create_backup() {
-    if [ ! -d "$TARGET_DIR/$ROUTER/references" ]; then
+    if [ ! -d "$TARGET_DIR" ]; then
         log_info "参考树不存在,跳过备份"
         return 0
     fi
@@ -105,53 +93,26 @@ create_backup() {
     mkdir -p "$BACKUP_DIR"
     local backup_path
     backup_path=$(mktemp -d "$BACKUP_DIR/$timestamp.XXXXXX")
-    cp -R "$TARGET_DIR/$ROUTER/references" "$backup_path/references"
+    cp -R "$TARGET_DIR" "$backup_path/skills"
     log_success "已备份参考树到: $backup_path"
 }
 
-# 对指定目录执行与生产相同的 ref-pack denest（子 skill → references/ 包）
-apply_ref_pack() {
-    local tree="$1"
-    if [ ! -f "$REF_PACK_SCRIPT" ]; then
-        log_error "缺少共享 ref-pack 工具: $REF_PACK_SCRIPT（需要完整 repo 克隆）"
-        return 1
-    fi
-    uv run --no-project python "$REF_PACK_SCRIPT" --tree "$tree" \
-        --ref-pack "$ROUTER" --strip-prefix "$STRIP_PREFIX" || return 1
-}
-
-# 检查差异（先对上游临时副本做 ref-pack 变换，再与本地比较）
+# Build a complete candidate before comparing or touching installed content.
 check_diff() {
     local upstream_skills="$TEMP_DIR/repo/$UPSTREAM_PATH"
     local has_changes=false
     local new_count=0 changed_count=0 deleted_count=0
 
-    if [ ! -d "$TARGET_DIR" ]; then
-        log_warning "本地目录不存在,将创建新文件"
-        return 1
-    fi
-
     log_info "检查文件差异..."
 
-    # 先把上游副本变换成 ref-pack 形态（空路由器占位），再与本地比较，
-    # 避免 denest 被误报为变更/删除。仅排除本地路由器入口和 sidecar；
-    # router/references/ 仍必须比较，否则上游域更新会被静默忽略。
     local compare_dir="$TEMP_DIR/refpacked"
-    rm -rf "$compare_dir"
-    mkdir -p "$compare_dir/$ROUTER"
-    while IFS= read -r -d '' item; do
-        local basename
-        basename=$(basename "$item")
-        [[ "$basename" == "$ROUTER" || "$basename" == SKILL.md ]] && continue
-        cp -R "$item" "$compare_dir/"
-    done < <(find "$upstream_skills" -maxdepth 1 -mindepth 1 -print0)
-    apply_ref_pack "$compare_dir" || return 1
+    uv run --locked --project "$SCRIPT_DIR/../../.." python "$SCRIPT_DIR/../../../tools/skill-sync/interfaces.py" "$upstream_skills" "$compare_dir" --emil "$TEMP_DIR/emil/skills" || return 2
     upstream_skills="$compare_dir"
 
     # 检查新增和变更的文件
     while IFS= read -r -d '' upstream_file; do
         local rel_path="${upstream_file#"$upstream_skills"/}"
-        [[ "$rel_path" == "$ROUTER/SKILL.md" || "$rel_path" == "$ROUTER/agents/"* || "$rel_path" == *"/agents/"* ]] && continue
+        [[ "$rel_path" == "$ROUTER/SKILL.md" || "$rel_path" == "$ROUTER/agents/"* ]] && continue
         local local_file="$TARGET_DIR/$rel_path"
 
         if [ ! -f "$local_file" ]; then
@@ -199,7 +160,6 @@ check_diff() {
 # 执行同步
 sync_files() {
     local no_backup="$1"
-    local upstream_skills="$TEMP_DIR/repo/$UPSTREAM_PATH"
 
     if [ "$no_backup" != "true" ]; then
         create_backup
@@ -222,26 +182,12 @@ sync_files() {
         rm -rf "$item"
     done < <(find "$TARGET_DIR" -maxdepth 1 -mindepth 1 -print0)
 
-    # references/ 是派生内容：整树重建，确保上游移除的域同步删除
-    rm -rf "$TARGET_DIR/$ROUTER/references"
-
-    # 复制上游内容（排除 agents/ 与上游 better-interface/）
-    local count=0
-    while IFS= read -r -d '' item; do
-        local basename
-        basename=$(basename "$item")
-        [[ "$basename" == "$ROUTER" || "$basename" == SKILL.md ]] && continue
-        cp -R "$item" "$TARGET_DIR/"
-        count=$((count + 1))
-    done < <(find "$upstream_skills" -maxdepth 1 -mindepth 1 -print0)
-    find "$TARGET_DIR" -type d -name agents ! -path "$TARGET_DIR/$ROUTER/agents" \
-        -prune -exec rm -rf {} +
-
-    log_success "同步完成: 已同步 $count 个顶层条目"
-
-    # ref-pack 降级子 skill（→ references/<domain>/ 包，仅路由器可被发现）
-    log_info "正在应用 ref-pack 变换（子 skill → references/ 包）..."
-    apply_ref_pack "$TARGET_DIR" || return 1
+    # Rebuild generated router resources and all standalone skills.
+    while IFS= read -r -d '' resource; do
+        [[ "$(basename "$resource")" == SKILL.md || "$(basename "$resource")" == agents ]] && continue
+        rm -rf "$resource"
+    done < <(find "$TARGET_DIR/$ROUTER" -maxdepth 1 -mindepth 1 -print0)
+    cp -R "$TEMP_DIR/refpacked/." "$TARGET_DIR/"
 
     # 更新 SYNC.md 元数据：同步日期 / 上游分支 / 同步到的 commit
     # （SYNC.md 位于插件根目录，不在 skills/ 树内）
@@ -252,6 +198,7 @@ sync_files() {
         synced_commit=$(git -C "$TEMP_DIR/repo" rev-parse --short HEAD 2>/dev/null || echo "unknown")
         update_sync_md_field "$sync_md" "Last sync" "$today"
         update_sync_md_field "$sync_md" "Synced commit" "$synced_commit"
+        update_sync_md_field "$sync_md" "Emil synced commit" "$(git -C "$TEMP_DIR/emil" rev-parse HEAD)"
         log_info "已更新 SYNC.md (date=$today, commit=$synced_commit)"
     fi
 }
@@ -278,8 +225,7 @@ ${GREEN}上游仓库:${NC}
     $UPSTREAM_REPO (branch: $UPSTREAM_BRANCH, path: $UPSTREAM_PATH)
 
 ${GREEN}本地变换:${NC}
-    同步后将 better-* 子 skill 降级为 $ROUTER/references/<domain>/ 参考包
-    （SKILL.md → overview.md；仅路由器 SKILL.md 可被 skill 发现）
+    仅 design-engineering 可发现；全部上游能力保留为参考流程
 
 EOF
 }
@@ -322,6 +268,10 @@ main() {
 
     local has_diff=0
     check_diff || has_diff=$?
+    if [ "$has_diff" -gt 1 ]; then
+        log_error "生成上游候选失败,本地内容未修改"
+        exit "$has_diff"
+    fi
 
     if [ "$check_only" = true ]; then
         if [ $has_diff -eq 0 ]; then

@@ -1,21 +1,35 @@
 {
   "name": "interfaces",
-  "version": "1.1.0",
+  "version": "1.5.0",
   "description": "Agent skills for building great product interfaces, from typography and color to accessibility and UX writing.",
   "author": {
     "name": "Jakub Krehel",
     "email": "jakub@kbo.sk"
   },
   "license": "MIT",
-  "keywords": ["ui", "ux", "design", "accessibility", "typography", "colors", "layout", "writing", "interface", "review"],
+  "keywords": [
+    "ui",
+    "ux",
+    "design",
+    "accessibility",
+    "typography",
+    "colors",
+    "layout",
+    "writing",
+    "interface",
+    "review"
+  ],
   "skills": "./skills/",
   "interface": {
     "displayName": "Interfaces",
     "shortDescription": "Skills for building great product interfaces.",
-    "longDescription": "One skill for interface quality: the better-interface orchestrator with six domain reference packs — accessibility, layout, writing, typography, colors, and ui.",
-    "developerName": "Jakub Krehel",
+    "longDescription": "One design-engineering skill combines Jakub Krehel\u2019s interface quality workflows with Emil Kowalski\u2019s design engineering taste: coherent visual choices, purposeful motion, accessible interactions and working prototypes. Both upstreams remain complete reference packs behind a single router.",
+    "developerName": "Jakub Krehel and Emil Kowalski",
     "category": "Development",
     "capabilities": [],
-    "defaultPrompt": ["Review the interface for accessibility and design quality.", "Check the typography and color contrast of this component."]
+    "defaultPrompt": [
+      "Review the interface for accessibility and design quality.",
+      "Check the typography and color contrast of this component."
+    ]
   }
 }

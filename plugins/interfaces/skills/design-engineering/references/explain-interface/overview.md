@@ -3,7 +3,7 @@
 
 This skill answers how something was built. `/explain-interface how the gradient on example.com was built` finds the layers producing that gradient and explains what each one contributes.
 
-It explains rather than judges. There is no verdict, because how someone else built their interface is not a finding. Reviewing against a standard is `references/interface-review/overview.md` and `better-interface`; exploring alternatives for your own is `references/variant/overview.md`.
+It explains rather than judges. There is no verdict, because how someone else built their interface is not a finding. Reviewing against a standard is `interface-review` and `better-interface`; exploring alternatives for your own is `variant`.
 
 ## Scope to the question
 

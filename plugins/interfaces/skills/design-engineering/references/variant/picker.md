@@ -10,7 +10,7 @@ One dark neutral surface, the system font stack and no project variables. Dark r
 
 ## Behavior
 
-- It sets a `references/variant/overview.md` search param and reads the active variant back from it, so the URL is the source of truth and every variant a link.
+- It sets a `variant` search param and reads the active variant back from it, so the URL is the source of truth and every variant a link.
 - Left and right arrows step through the set. Number keys jump to one directly.
 - The active item carries `aria-current="true"`, and the container carries a label.
 - Switching is instant. Flipping is the run's highest-frequency action, so `references/ui/overview.md`'s motion restraint gives it no transition.

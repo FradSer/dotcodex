@@ -3,7 +3,7 @@
 
 This skill takes one described piece of UI and builds three versions that differ on purpose. They go behind a picker in the real page, so you can flip between them and choose.
 
-Every other skill here judges. This one produces candidates and hands the decision back. Reviewing existing UI is `references/interface-review/overview.md` and `better-interface`, and it does not pick the winner.
+Every other skill here judges. This one produces candidates and hands the decision back. Reviewing existing UI is `interface-review` and `better-interface`, and it does not pick the winner.
 
 ## Different answers, not different tints
 

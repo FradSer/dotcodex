@@ -1,0 +1,6 @@
+interface:
+  display_name: "Design Engineering"
+  short_description: "Design and review interfaces with taste and usability."
+  default_prompt: "$interfaces:design-engineering Design or review the requested interface with coherent visual taste, purposeful motion and accessibility."
+policy:
+  allow_implicit_invocation: true

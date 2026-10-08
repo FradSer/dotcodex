@@ -3,46 +3,52 @@
 **Upstream**: [jakubkrehel/skills](https://github.com/jakubkrehel/skills) `skills/` (main branch)
 **Upstream branch**: `main`
 **Upstream path**: `skills/`
-**Last sync**: 2026-10-03
+**Last sync**: 2026-10-04
 **Synced commit**: 267330e
+**Design engineering upstream**: [emilkowalski/skills](https://github.com/emilkowalski/skills) `skills/` (main)
+**Emil synced commit**: e8a175de22ae1e49370fc144c1f3bb9aeedf988d
 
-## Sync Strategy
+## Sync strategy
 
-Uses `git sparse-checkout` to clone the upstream `skills/` directory, then
-mirrors it into this directory. The upstream `agents/` dirs (OpenAI agent
-configs; the local Codex sidecar is preserved) are excluded, and upstream `better-interface/`
-is skipped entirely — the local `skills/better-interface/SKILL.md` is the
-authoritative router and is never overwritten. The local router sidecar
-`skills/better-interface/agents/openai.yaml` and `.codex-plugin/plugin.json`
-are also local files and are preserved by the sync script.
+Run `bash plugins/interfaces/scripts/sync-interfaces.sh --force` to update;
+use `--check` for a read-only network drift check. The script uses the locked
+repository Python environment and @tools/skill-sync/interfaces.py to retain
+all upstream workflows while exposing only `design-engineering` to Codex.
 
-`interfaces/` does not use the `<dirname>.md` denest of the Lark mirror. It uses the **ref-pack** transform: only
-the router skill is registered, and every other domain is a reference pack.
+The local router `skills/design-engineering/SKILL.md` and sidecar are preserved,
+as is the local plugin manifest. Its upstream entry is retained as `upstream.md`,
+with `review-format.md` beside it. Each of the ten other upstream skills becomes
+`design-engineering/references/<domain>/overview.md`; the `better-` prefix is
+removed from domain names. Supporting resources stay beside the overview.
+Only discovery frontmatter and upstream agents metadata are removed. Complete
+workflow bodies, including specialized output formats, remain intact. The
+router selects explanation, variant, stress, change-review or domain modes from
+the user's request and applies their reference contract instead of forcing a
+holistic report. Upstream standalone command names are reference routing hints.
 
-### Ref-pack demotion (required)
-
-Upstream ships every domain as a standalone `<name>/SKILL.md`. Codex
-auto-discovers any directory containing a file named `SKILL.md`, so leaving
-those nested files would register 10 extra skills alongside the router.
-
-After each sync, `scripts/sync-interfaces.sh` invokes
-`tools/skill-sync/denest.py` with `--ref-pack better-interface
---strip-prefix better-`:
-
-1. Moves each `better-*` dir into `better-interface/references/<domain>/`
-   (e.g. `better-accessibility/` → `references/accessibility/`).
-2. Renames each pack's `SKILL.md` → `overview.md`, stripping the skill
-   frontmatter and the standalone **Review Output Format** section (refs are
-   never invoked standalone; the router owns the output format).
-3. Rewrites backtick name references (`` `better-accessibility` `` →
-   `` `references/accessibility/overview.md` ``) and drops the article before
-   rewritten paths.
-
-`better-interface/references/` is derived content: each sync rebuilds it from
-scratch, so domains removed upstream disappear locally. The router
-`better-interface/SKILL.md` is local-authored and preserved. The transform is
-idempotent — `denest.py --check` on a synced tree reports no drift.
+@tools/skill-sync/denest.py rewrites cross-pack paths and names. Generated trees
+are rebuilt so removed upstream references disappear. A malformed candidate
+aborts before replacing local files. Do not edit derived files directly.
 
 ## Backup retention
 
-Backups are stored in the repository-level `.backup/interfaces/` directory outside the installable plugin. Each snapshot has a unique name. The sync script preserves all existing snapshots; cleanup requires a separate explicit request. Legacy backups are left in their original location.
+Backups preserve the complete previous skill tree in repository-level
+`.backup/interfaces/`, outside the installable plugin. Each snapshot is unique;
+existing snapshots are preserved and cleanup needs a separate request.
+
+## Design engineering integration
+
+The same sync builds both upstreams before touching local content. Emil workflows
+are retained under `references/emil/<name>/overview.md` with supporting resources,
+MIT license and the performance cheatsheet. Only discovery frontmatter and agents
+metadata are removed; local SKILL.md links become overview.md links.
+
+The local router combines product personality and motion purpose with the six
+quality domains. Existing variants and break modes gain prototype/craft and
+hostile-data guidance without duplicate pickers or verdicts. Standalone greetings
+and upstream skill invocation names do not override the router protocol. Plans
+stay read-only, promotion waits for the user's choice, and accessibility overrides
+stylistic examples. Inspect full generated diffs after every two-upstream update.
+
+The local entry is `design-engineering`; upstream `better-interface` retains its
+original identity for provenance and maps to this router in change-review handoffs.
