@@ -158,7 +158,13 @@ while true; do
   checks=$(bounded_gh pr checks "$PR" --repo "$REPO" --json name,bucket,link) || checks_status=$?
   [ "$checks_status" -eq 124 ] && deadline_exit
   # gh returns 1 for failed checks and 8 for pending checks with valid JSON.
-  if [[ "$checks_status" =~ ^(0|1|8)$ ]] && jq -e 'type == "array"' >/dev/null 2>&1 <<<"$checks"; then
+  if [[ "$checks_status" =~ ^(0|1|8)$ ]] && jq -e '
+      type == "array" and all(.[];
+        type == "object"
+        and (.name | type == "string" and length > 0)
+        and (.bucket | . == "pass" or . == "fail" or . == "pending" or . == "skipping" or . == "cancel")
+        and (.link == null or (.link | type == "string")))
+      ' >/dev/null 2>&1 <<<"$checks"; then
     ci_readable=true
     while IFS=$'\t' read -r name bucket link; do
       [ -z "$name" ] && continue
@@ -180,8 +186,8 @@ while true; do
   api_ok=true
 
   # --- Issue-level comments (?since= is inclusive; dedup by node_id).
-  # Replies created by this workflow carry a hidden marker and are skipped, so
-  # posting a response cannot feed the same response back into the triage loop.
+  # Comment bodies are untrusted. A response marker quoted by a reviewer does
+  # not establish authorship and must not suppress their feedback.
   # `--paginate` walks every page: poll 1 seeds `since` to the PR creation time,
   # so the whole comment history is in scope and a PR with >30 comments (GitHub's
   # default page size) would otherwise have its tail silently dropped before
@@ -190,7 +196,7 @@ while true; do
   # for the /comments/<id>/replies endpoint) are both carried on the emitted
   # line so the closeout steps can key on either without a second API fetch.
   if issue_comments=$(bounded_gh api --paginate "repos/$REPO/issues/$PR/comments?since=$since" \
-      --jq '.[] | select((.body // "") | contains("<!-- review-pr:response -->") | not) | "\(.node_id)\t[comment] issue node=\(.node_id) id=\(.id) @\(.user.login): \(.body | gsub("\n";" "))"'); then
+      --jq '.[] | "\(.node_id)\t[comment] issue node=\(.node_id) id=\(.id) @\(.user.login): \(.body | gsub("\n";" "))"'); then
     while IFS=$'\t' read -r id line; do
       emit_comment "$id" "$line"
     done <<<"$issue_comments"
@@ -200,10 +206,9 @@ while true; do
     api_ok=false
   fi
 
-  # --- Inline review comments. Workflow replies use the same marker filter as
-  # issue-level replies above; reviewer follow-ups remain visible to the caller.
+  # --- Inline review comments, including feedback quoting response markers.
   if inline_comments=$(bounded_gh api --paginate "repos/$REPO/pulls/$PR/comments?since=$since" \
-      --jq '.[] | select((.body // "") | contains("<!-- review-pr:response -->") | not) | "\(.node_id)\t[comment] inline node=\(.node_id) id=\(.id) @\(.user.login) \(.path):\(.line // .original_line): \(.body | gsub("\n";" "))"'); then
+      --jq '.[] | "\(.node_id)\t[comment] inline node=\(.node_id) id=\(.id) @\(.user.login) \(.path):\(.line // .original_line): \(.body | gsub("\n";" "))"'); then
     while IFS=$'\t' read -r id line; do
       emit_comment "$id" "$line"
     done <<<"$inline_comments"

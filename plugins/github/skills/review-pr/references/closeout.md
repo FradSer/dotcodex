@@ -37,6 +37,10 @@ Only rewrite the body when requested. Lead with What, Why, Changes, Related Issu
 
 ## Merge
 
-Merge is an outward-facing and difficult-to-reverse write. Confirm the readiness gate from current GitHub output, surface unresolved escalations, and ask for one method only when the user has not already supplied it. Execute one matching gh pr merge command; never use background auto-merge, force-push, or branch deletion as a fallback. If the merge fails, report the exact error and stop.
+Merge is an outward-facing and difficult-to-reverse write. Re-read current PR metadata and checks: confirm the PR is open, not a draft, the required checks and repository review requirements are satisfied, and no escalation remains unresolved. The observed `headRefOid` must match the reviewed and verified head; if it changed, refresh that review and verification before merging. Ask for one method only when the user has not already supplied it.
+
+Check `gh pr merge --help`, then run the authorized method with `--match-head-commit <observed-head-sha>` to reject a concurrent head change. Never use `--admin`, background auto-merge, force-push or branch deletion as a fallback. Repositories with merge queues can cause `gh pr merge` to queue or enable automatic merging even without `--auto`; inspect that policy first and resolve authorization for deferred merging before invoking it. After a command succeeds, read the actual PR state and merge hash; report queued or pending status accurately rather than claiming a completed merge. If it fails, report the exact error and stop.
 
 Post-merge fetch, cleanup, and branch synchronization are separate mutations. Perform them only when explicitly requested and safe for the current worktree.
+
+For merge flags and queue behavior, read the [GitHub CLI merge contract](https://cli.github.com/manual/gh_pr_merge) when the installed help or repository queue policy is unclear.

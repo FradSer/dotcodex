@@ -19,18 +19,18 @@ Run the relevant read-only probes:
 ```bash
 git status --short --branch
 git branch --show-current
-git log -n 10 --oneline
 git diff --stat
 git diff --name-status
+git diff --cached --name-status
 git remote -v
 gh auth status
 gh pr create --help
 gh pr checks --help
 ```
 
-Read applicable repository instructions, contribution guidance, PR templates, code-owner rules, and the complete in-scope diff. Resolve the base branch from repository context or an explicit user value; never guess it. Preserve template headings and distinguish issue references that close an issue from Refs #N.
+Read applicable repository instructions, contribution guidance, PR templates and code-owner rules. Resolve the base and head from repository context or explicit user values, and confirm the refs exist with `git for-each-ref` before resolving them; never guess a remote-tracking ref. Inspect the complete committed PR contents with `git diff <base>...<head>` and `git log --oneline <base>..<head>`, replacing placeholders with those observed refs. A clean working tree can still contain a substantial PR. Report staged and unstaged changes separately; they are excluded from the committed PR until explicitly committed. If the base is unavailable, report the missing comparison instead of drafting from an empty working-tree diff. Preserve template headings and distinguish issue references that close an issue from Refs #N.
 
-Run only repository-declared checks that are justified by the change. Record each command and its real exit status/output. If a test, lint, build, security scan, or CI check is unavailable, unconfigured, skipped, or pending, say so. Do not turn a green local check into a CI claim.
+Inspect existing check results in read-only preparation. Run safe local checks only when validation is included in the request and their effects fit its constraints; record each command and its real exit status/output. If a test, lint, build, security scan, or CI check is unavailable, unconfigured, skipped, or pending, say so. Do not turn a green local check into a CI claim.
 
 ## Explicit execution mode
 

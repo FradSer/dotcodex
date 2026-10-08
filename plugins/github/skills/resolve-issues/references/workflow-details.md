@@ -6,7 +6,7 @@ Require the issue number or URL from the request. Inspect its state, acceptance 
 
 ## Worktree
 
-Read-only preparation uses git worktree list only. For explicit implementation, prefer the current Codex worktree capability; otherwise create a named path and branch with git worktree add. Verify the new path, branch, base, and clean starting state before editing. Never remove a worktree until its branch is merged and it has no uncommitted changes; report cleanup as a separate action.
+Read-only preparation uses git worktree list only. For explicit implementation, reuse a suitable task worktree when it already contains relevant work. If isolation is needed, prefer the current Codex worktree capability; otherwise create a named path and branch with git worktree add. A new worktree does not copy uncommitted changes: do not silently discard them from the issue context. Verify the selected path, branch, base and existing changes before editing. Never remove a worktree containing changes; report cleanup as a separate action.
 
 ## TDD
 

@@ -19,13 +19,12 @@ Inspect the real repository and CLI state:
 ```bash
 git status --short --branch
 git branch --show-current
-git remote get-url origin
+git remote -v
 gh auth status
-gh issue list --state open --limit 10
 gh issue create --help
 ```
 
-Read applicable repository instructions, contribution guidance, issue forms, and templates. Discover templates from the filesystem or gh issue list; do not assume the create subcommand has a template-list flag. Record duplicates and related issues without assuming that a similar title is a duplicate. Draft acceptance criteria from the user’s request and label suggestions separately from labels actually present.
+Resolve the target repository from the user's explicit value or observed remotes. An issue request may target a repository outside the current checkout; do not require an `origin` remote or silently read a different repository. Read applicable instructions, contribution guidance, issue forms and templates from that repository's filesystem or read-only GitHub contents API. `gh issue list --repo <owner/repo> --state open --limit 10` discovers candidate duplicates, not templates; a bounded list is not an exhaustive duplicate check. Record duplicates and related issues without assuming that a similar title is a duplicate. Draft acceptance criteria from the user’s request and label suggestions separately from labels actually present.
 
 ## Explicit execution mode
 
