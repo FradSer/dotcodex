@@ -1,6 +1,6 @@
 ---
 name: commit
-description: Create one scoped conventional Git commit when the user explicitly asks to commit changes.
+description: Create scoped conventional Git commits when the user explicitly asks to commit changes.
 ---
 
 # Create a Git Commit
@@ -20,11 +20,11 @@ git diff --cached --name-only
 git branch --show-current
 ```
 
-Report staged and unstaged paths separately. Do not auto-stage, amend, commit, push, or change configuration in this mode. Do not push from this workflow. If the user wants a generated message and the intended files are already staged, `git-agent commit --dry-run --no-stage --intent "<intent>"` may be used after checking the installed help; otherwise draft from the inspected diff. State which evidence was and was not available.
+Report staged and unstaged paths separately. Do not auto-stage, amend, commit, push, or change configuration in this mode. Do not push from this workflow. Draft the intent and message from the inspected diff, including already staged changes. Do not use CLI `--dry-run`: planning can restage groups, generate scopes and run hooks without creating a commit. Preparation does not authorize a provider call. State which evidence was and was not available.
 
 ## Explicit commit mode
 
-1. Resolve the requested file scope from the user’s words and the preflight output. If the scope mixes unrelated changes or cannot be determined safely, stop with the exact paths and ask which set to commit.
+1. Resolve the requested file scope from the user’s words and the preflight output. If unrelated paths are already staged, resolve the index conflict before running; do not silently unstage another task's work or include it in the commit. If the scope cannot be isolated safely, stop with the exact paths and the decision needed. Capture the initial HEAD before mutation; for an unborn branch, record that no initial commit exists.
 2. Check the installed CLI before using optional flags:
 
    ```bash
@@ -32,7 +32,7 @@ Report staged and unstaged paths separately. Do not auto-stage, amend, commit, p
    git-agent commit --help
    ```
 
-   Use `--no-stage` so the command cannot silently include unrelated working-tree changes. If the request includes unstaged files, stage only those exact paths with `git add -- <path...>` before running the commit.
+   Use `--no-stage` to restrict the input to the index; planning may still restage individual groups. If the request includes unstaged files, stage only those exact paths with `git add -- <path...>` before running the commit. Inspect configured hooks for additional effects and keep them enabled.
 3. Derive the intent from the user’s request. Do not infer or invent a model identity, co-author address, test result, or repository policy. Pass `--co-author` only when the user or repository policy supplied the exact value; otherwise omit it.
 4. Run:
 
@@ -41,8 +41,8 @@ Report staged and unstaged paths separately. Do not auto-stage, amend, commit, p
    ```
 
    Do not switch providers or retry with `--free` automatically after an authentication error. Report the error and the command the user can choose to run.
-5. If `git-agent` is unavailable, use a manual Conventional Commit only because the user explicitly authorized the commit, and only after checking the staged diff. Do not bypass hooks or use `--no-verify`.
-6. Verify the real result with `git status --short --branch` and `git show --stat --oneline HEAD`. Report the commit hash, exact committed paths, and checks actually run. Do not imply that tests or CI passed unless their output was observed.
+5. If `git-agent` is unavailable, use a manual Conventional Commit only because the user explicitly authorized the commit, and only after checking the staged diff and applicable hooks. If an active hook requires Git Agent, report that dependency; do not bypass it or use `--no-verify`.
+6. The CLI may produce several commits. Verify the full result with `git status --short --branch`, `git log --oneline <initial-head>..HEAD`, `git diff --name-status <initial-head> HEAD` and the per-commit paths. Replace placeholders with observed refs. On an unborn branch, inspect all newly created commits including the root with `git log --oneline` and `git show --root --stat <hash>`. Report every created hash, exact committed paths, and checks actually run. If the CLI fails, inspect and report any partial commits or index changes before deciding whether a retry is safe. Do not imply that tests or CI passed unless their output was observed.
 
 This workflow never pushes. Use `commit-and-push` only when the user explicitly requests both actions.
 

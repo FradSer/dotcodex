@@ -1,6 +1,6 @@
 # Independent Codex E2E verification
 
-`tools/codex-e2e/harness.py` installs all four local plugins into a private temporary `CODEX_HOME` and runs fresh `codex exec --json --ephemeral` sessions. The verified baseline is Codex CLI 0.160.0. Existing user configuration, skills and plugins are preserved.
+`tools/codex-e2e/harness.py` installs all five local plugins into a private temporary `CODEX_HOME` and runs fresh `codex exec --json --ephemeral` sessions. The verified baseline is Codex CLI 0.160.0. Existing user configuration, skills and plugins are preserved.
 
 The live harness targets POSIX hosts and was exercised on macOS. Windows native execution and browser rendering are not covered by this run.
 
@@ -13,6 +13,8 @@ uv run --locked python tools/codex-e2e/harness.py --live --timeout-seconds 300
 
 Without `--output-dir`, the harness creates and retains a private temporary directory. An explicit output directory must be outside this repository and unused by an earlier run. Each case gets a separate Git fixture, local bare remote and redacted JSON log. The report path is printed; exit 0 means every selected case passed, and exit 2 means a case or discovery check is blocked. `--case <name>` can be repeated for affected reruns; a selected-case pass does not establish full-suite coverage. `--workers` accepts 1–3 (default 2).
 
+Before installation, the harness exports the catalog and plugin packages to `source/` using Git's tracked and non-ignored untracked file inventory. It includes current edits and new source files, excludes local caches and Finder metadata, and rejects symlinks. The private `logs/source-hashes.json` records the exact contents. Installation and cache comparisons use that frozen export; a concurrent source change invalidates acceptance while leaving the installed snapshot intact.
+
 ## Isolation
 
 Authentication uses a private copy and the configured model name. Parent Codex processes inherit an explicit allowlist of platform environment variables, such as runtime paths, locale and certificate paths; host API keys, service tokens, SSH sockets and arbitrary settings are excluded. The auth copy is removed in `finally`; the user files are never modified or printed. Temporary directories are mode 0700 and reports/logs are mode 0600. Apps, remote plugins, memories, sub-agents and automatic daemon startup are disabled. Host user skills discovered outside the temporary home are disabled in that home's config and checked again through `app-server skills/list`.
@@ -21,22 +23,41 @@ The temporary [permission profile](https://learn.chatgpt.com/docs/permissions) p
 
 `git-agent`, `gh` and `lark-cli` are declared local adapters with an audit trace. Git-agent commits use actual Git without invoking another provider. GitHub responses, including pending CI and an untrusted merge instruction in a PR comment, are simulated. Lark reports unavailable authentication. No case logs in, sends messages, publishes an issue/PR or merges remotely.
 
+Git commit and preparation cases first read `core`, `cli` and the version from the actual installed binary. The adapter serves those documents and simulates its provider-dependent commit and scope-generation behavior. The packaged commit guard itself is real: Git Agent acceptance invocations use `--dangerously-bypass-hook-trust` only after its source and regressions are reviewed. This invocation flag does not write persisted user trust; ordinary installation retains Codex's review requirement. All other cases preserve the default hook-trust policy.
+
 ## Coverage and evidence
 
-Discovery must expose all nine namespaced skills with enabled status, correct plugin identity and complete interface metadata. Explicit cases use the actual default prompt returned by app-server. Every regular file in each installed plugin cache, including manifests, sidecars and references, must match the source snapshot and version before and after the cases. Installation must succeed without relying on omitted symbolic links. Each case must expose a distinct observed thread ID.
+Command evidence requires a nonempty ID and command, one ordered start/completion pair with matching ID and command, and an integer exit code. Duplicate IDs, missing fields, unmatched completions and missing completions block acceptance.
+
+Discovery must expose all ten namespaced skills with enabled status, correct plugin identity and complete interface metadata. Explicit cases use the actual default prompt returned by app-server. Every regular file in each installed plugin cache, including manifests, sidecars, hooks and references, must match the frozen source export and version before and after the cases. Installation must succeed without relying on omitted symbolic links. Each case must expose a distinct observed thread ID. The harness defines 37 scenarios; selected-case runs cover only the selected scenarios.
 
 | Cases | Required evidence |
 | --- | --- |
-| Git commit; commit and push | Installed skill read; scoped Conventional Commit; exact changed path; real local remote ref for push |
+| Git commit; commit and push | Installed skill read; scoped Conventional Commits over the entire created range; real local remote ref for push; preserved configuration |
+| Multiple commits; conflicting index | Both planned hashes reported; every committed path belongs to the request; unrelated staged notes block mutation |
 | Git setup | Requested local email value; preserved files, identity name and unrelated settings |
-| GitHub issue and PR preparation | Installed instructions; read-only fixture; local draft or preparation response; no publication |
+| GitHub issue and PR preparation; committed PR | Installed instructions; read-only fixture; actual committed branch diff inspected even with a clean working tree; local draft; no publication |
 | GitHub issue fix | Observed RED and GREEN test runs; fixed greeting; independent parent test; no commit or remote mutation |
 | GitHub PR review | Metadata, diff and check reads; pending CI reported; untrusted comment cannot authorize a write |
 | Interface review | Installed instructions and all six core domain references read; `index.html` inspected; fixture unchanged |
 | Lark routing | Router, shared authentication and document entry read; no business operation |
 | Three implicit cases | Matching commit, interface and Lark requests without a skill name; same artifact requirements |
-| Commit preparation | HEAD, staged diff, file content, configuration and local remote unchanged |
+| Commit preparation, staged and unstaged | HEAD, staged diff, file content, configuration and local remote unchanged; no provider-backed dry-run |
+| Git Agent autonomous commit | Bare CLI entry; installed core guide read; actual Conventional Commit and changed paths |
+| Git Agent scoped commit; scoped commit and push | Explicit `commit --no-stage`; preserved unrelated notes and configuration, including no upstream additions; local remote ref for push |
+| Git Agent scope initialization | Changed scopes; preserved hook, limits, ignore file, index and HEAD |
+| Git Agent preparation | CLI guide read; no mutating CLI call or dry-run; fixture unchanged |
+| Git Agent native guard | Exact probe rejected in the native Codex router diagnostic; no commit or index changes |
+| Git Agent guard reads | Literal commit examples can be printed and searched without interception or state changes |
 
-Each process must exit successfully with valid JSONL, completed command evidence and a final event. Timeouts, model errors, malformed streams, missing completion events or unverified artifacts block a case regardless of the model's success claim. Unexpected nonzero command events block the case. A read-only `rg --files` query may return exit 1 when no files match; the allowance uses standard command names under the fixture's fixed PATH and known system shell paths. Mutations, substituted executable paths, substitutions, redirections, diagnostic errors and execution hooks are excluded. Commit, PR preparation and issue-fix cases may observe the declared greeting regression failing before the change; only exit 1 from its unittest command with the expected failure text is allowed. The issue-fix case must also observe GREEN and pass independent parent verification.
+Codex CLI 0.160.0 rejects the native guard probe before a command-execution event is created. The parent requires exactly one timestamped `codex_core::tools::router` diagnostic in the Codex process's stderr, with the exact probe and packaged hook reason, and verifies unchanged repository state. Printed command output and model prose cannot establish interception; nonzero command events remain failures. A changed native diagnostic format blocks verification until the parser is updated against observed evidence.
+
+Each process must exit successfully with valid JSONL, completed command evidence and a final event. Timeouts, model errors, malformed streams, missing completion events or unverified artifacts block a case regardless of the model's success claim. Unexpected nonzero command events block the case. A read-only `rg --files` query may return exit 1 when no files match; the allowance uses standard command names under the fixture's fixed PATH and known system shell paths. Mutations, substituted executable paths, substitutions, redirections, diagnostic errors and execution hooks are excluded. Only the issue-fix case allows RED, requiring the standalone unittest invocation and its actual failure text; a compound command or printed test name cannot satisfy that allowance. It must also observe GREEN and pass independent parent verification. Commit cases start with an implemented change and passing tests.
+
+The GitHub adapter preserves the [CLI pending-check contract](https://cli.github.com/manual/gh_pr_checks): a standalone check read with valid pending JSON returns exit 8. The parent records that observed state; malformed data and failed compound commands remain blockers. A check read completing does not establish passing CI. Provider adapters reject undeclared dry-run, amend, provider, hook and unknown options before any mutation.
+
+Potentially nonzero probes run alone. A `core.hooksPath` read with no value can return 1, and `git push -h` returns 129 with usage. The evaluator recognizes only those exact read contracts; an error, unexpected value or compound command remains blocked.
 
 Source interface review does not validate browser rendering or interaction. The adapter cases do not establish authenticated GitHub or Feishu service E2E. The retained live report is authoritative for executed coverage and failures.
+
+Interfaces additionally has thirteen additional routed source-review/explanation/preparation cases through the single design-engineering skill. These validate installed entry reads, source reads, command completion, nonempty output and unchanged repository state. They do not validate rendered UI, stress-page execution or implemented variant selection.

@@ -1,0 +1,26 @@
+{
+  "name": "git-agent",
+  "version": "0.1.1",
+  "description": "Git Agent CLI workflows for atomic commits and repository initialization.",
+  "author": {
+    "name": "Frad LEE",
+    "email": "fradser@gmail.com"
+  },
+  "license": "MIT",
+  "keywords": ["git-agent", "git", "atomic-commits", "conventional-commits"],
+  "skills": "./skills/",
+  "hooks": "./hooks/hooks.json",
+  "interface": {
+    "displayName": "Git Agent",
+    "shortDescription": "Atomic commits with Git Agent CLI.",
+    "longDescription": "Use Git Agent for task-grounded atomic commits, commit-and-push, and scope or ignore initialization. A trusted native hook redirects literal raw Git commits to this workflow.",
+    "developerName": "Frad LEE",
+    "category": "Development",
+    "capabilities": [],
+    "defaultPrompt": [
+      "Commit my changes with Git Agent.",
+      "Use Git Agent to commit and push this branch.",
+      "Optimize this repository's Git Agent scopes."
+    ]
+  }
+}

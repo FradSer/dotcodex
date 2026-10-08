@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|exec_command|shell_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${PLUGIN_ROOT}/hooks/guard_commit.py\"",
+            "timeout": 5,
+            "statusMessage": "Checking Git Agent commit workflow"
+          }
+        ]
+      }
+    ]
+  }
+}

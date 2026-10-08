@@ -29,6 +29,18 @@
       "category": "Productivity"
     },
     {
+      "name": "git-agent",
+      "source": {
+        "source": "local",
+        "path": "./plugins/git-agent"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_USE"
+      },
+      "category": "Development"
+    },
+    {
       "name": "lark",
       "source": {
         "source": "local",

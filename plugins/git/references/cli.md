@@ -30,7 +30,7 @@ git-agent commit [flags]
   --verbose
 ```
 
-`--no-stage` limits the command to the already staged scope. Use it for this plugin’s explicit commit workflow so unrelated working-tree changes are not silently included. `--dry-run` prints a proposed message; combine it with `--no-stage` for read-only preparation. `--amend` changes the previous commit and requires a separate, explicit amend request. Never add `--no-verify`.
+`--no-stage` restricts the input to the index, which must contain only the requested scope; planning can still restage individual groups. `--dry-run` avoids creating commits but can call a provider, generate scopes, restage groups and run configured hooks. It is unsuitable for read-only preparation, even with `--no-stage`; draft from the inspected diff instead. `--amend` changes the previous commit and requires a separate, explicit amend request. Never add `--no-verify`.
 
 Global provider flags include `--api-key`, `--base-url`, `--model`, and `--free`. The installed help describes `--free` as routing through the free shared gateway and overriding provider settings; this workflow does not switch to it automatically after an authentication failure.
 
@@ -50,11 +50,14 @@ Run `git-agent config set --help` in the current environment before relying on a
 
 ## Result reporting
 
-Exit status `0` is success for the invoked command. Any non-zero result is an observed failure, not permission to retry with another provider or to claim a commit exists. After a successful commit, verify with:
+Exit status `0` is success for the invoked command. Any non-zero result is an observed failure, not permission to retry with another provider or to claim all commits succeeded. The planner can create several commits, including partial results before failure. Capture the initial HEAD before mutation, then inspect all created commits and paths:
 
 ```bash
 git status --short --branch
-git show --stat --oneline HEAD
+git log --oneline <initial-head>..HEAD
+git diff --name-status <initial-head> HEAD
 ```
+
+Replace placeholders with observed refs and inspect each commit. For an unborn branch, record that no initial commit exists and inspect all new commits including the root. Report partial commits and index changes on failure before attempting another invocation.
 
 The reference intentionally omits undocumented defaults, provider model names, co-author allowlists, and generated hook payloads. Treat those as versioned implementation details and obtain them from the installed help or the command’s own output.
