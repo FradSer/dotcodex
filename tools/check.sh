@@ -50,11 +50,8 @@ fi
 
 echo "== Mirrored skill shape =="
 uv run --locked python tools/skill-sync/denest.py --tree plugins/lark/skills/lark --check
-uv run --locked python tools/skill-sync/denest.py \
-    --tree plugins/interfaces/skills \
-    --ref-pack better-interface \
-    --strip-prefix better- \
-    --check
+
+uv run --locked python tools/skill-sync/denest.py --tree plugins/interfaces/skills --ref-pack design-engineering --strip-prefix better- --check
 
 echo "== Whitespace =="
 git diff --check

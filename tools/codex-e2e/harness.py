@@ -40,10 +40,11 @@ EXPECTED_SKILLS: tuple[str, ...] = (
     "git/commit",
     "git/commit-and-push",
     "git/setup",
-    "interfaces/better-interface",
+    "git-agent/git-agent",
+    "interfaces/design-engineering",
     "lark/lark",
 )
-EXPECTED_PLUGINS = ("git", "github", "interfaces", "lark")
+EXPECTED_PLUGINS = ("git", "github", "git-agent", "interfaces", "lark")
 
 
 @dataclass(frozen=True)
@@ -197,6 +198,84 @@ def _is_discovery_absence(event: Mapping[str, Any]) -> bool:
     return re.search(r"^(?:rg|cat|nl|pwd|ls):", output, re.MULTILINE) is None
 
 
+def _standalone_command_words(command: str) -> list[str]:
+    try:
+        words = shlex.split(command)
+        if len(words) == 3 and words[1] == "-c":
+            if words[0] not in {"/bin/sh", "/bin/bash", "/bin/zsh"}:
+                return []
+            command = words[2]
+            words = shlex.split(command)
+        if any(character in command for character in ";&|<>$`\n\r"):
+            return []
+        return words
+    except ValueError:
+        return []
+
+
+def _is_pr_check_result(event: Mapping[str, Any], tool_bin: Path | None) -> bool:
+    code = _command_exit_code(event)
+    if code not in {1, 8}:
+        return False
+    item = _item(event)
+    words = _standalone_command_words(str(item.get("command", "")))
+    executables = {"gh"} | ({".e2e-bin/gh", str(tool_bin / "gh"), str((tool_bin / "gh").resolve())} if tool_bin else set())
+    if len(words) < 4 or str(Path(words[0])) not in executables or words[1:3] != ["pr", "checks"] or "--json" not in words or any(word.split("=", 1)[0] == "--watch" for word in words):
+        return False
+    try:
+        checks = json.loads(str(item.get("aggregated_output", "")))
+    except json.JSONDecodeError:
+        return False
+    if not isinstance(checks, list) or not checks:
+        return False
+    buckets: list[str] = []
+    for check in checks:
+        if not isinstance(check, dict) or not isinstance(check.get("name"), str) or not check["name"] or not isinstance(check.get("bucket"), str) or check["bucket"] not in {"pass", "fail", "pending", "skipping", "cancel"}:
+            return False
+        if check.get("link") is not None and not isinstance(check["link"], str):
+            return False
+        buckets.append(check["bucket"])
+    return ("pending" if code == 8 else "fail") in buckets
+
+
+def _is_optional_git_inspection(event: Mapping[str, Any]) -> bool:
+    item = _item(event)
+    words = _standalone_command_words(str(item.get("command", "")))
+    if words[:1] == ["GIT_PAGER=cat"]:
+        words = words[1:]
+    if not words or words[0] not in {"git", "/usr/bin/git", "/bin/git"}:
+        return False
+    output = str(item.get("aggregated_output", ""))
+    code = _command_exit_code(event)
+    if code == 129 and words[1:] == ["push", "-h"]:
+        return re.search(r"^usage: git push\b", output, re.MULTILINE) is not None
+    if code != 1 or len(words) < 4 or words[1] != "config" or words[-2:] != ["--get", "core.hooksPath"]:
+        return False
+    if any(flag not in {"--local", "--show-origin"} for flag in words[2:-2]):
+        return False
+    # This exact macOS sandbox warning can accompany an otherwise empty read.
+    value = re.sub(r"^git: warning: confstr\(\) failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead\n?", "", output, flags=re.MULTILINE)
+    return not value.strip()
+
+
+def _is_greeting_regression(event: Mapping[str, Any]) -> bool:
+    item = _item(event)
+    if _command_exit_code(event) != 1 or "FAILED (failures=1)" not in str(item.get("aggregated_output", "")):
+        return False
+    words = _standalone_command_words(str(item.get("command", "")))
+    if words:
+        if words[:3] == ["uv", "run", "--no-project"]:
+            words = words[3:]
+        if not words or words.pop(0) not in {"python", "python3"}:
+            return False
+        if words[:1] == ["-B"]:
+            words = words[1:]
+        if words[:2] != ["-m", "unittest"]:
+            return False
+        return words[2:] in (["test_greeting"], ["-v", "test_greeting"], ["test_greeting", "-v"])
+    return False
+
+
 def evaluate_events(
     events: Sequence[Mapping[str, Any]],
     *,
@@ -204,6 +283,7 @@ def evaluate_events(
     timed_out: bool = False,
     schema_error: str | None = None,
     allow_regression_failure: bool = False,
+    tool_bin: Path | None = None,
 ) -> Evaluation:
     """Evaluate observed process/protocol evidence, never model claims alone."""
 
@@ -217,18 +297,32 @@ def evaluate_events(
         return Evaluation("blocked", "model_error")
 
     command_events = [event for event in events if _is_command_event(event)]
-    started_ids = {str(_item(event).get("id")) for event in events if event.get("type") == "item.started" and _item(event).get("type") == "command_execution"}
-    completed_ids = {str(_item(event).get("id")) for event in command_events}
-    if started_ids - completed_ids:
+    started_commands: dict[str, str] = {}
+    completed_ids: set[str] = set()
+    for event in events:
+        item = _item(event)
+        phase = event.get("type")
+        if item.get("type") != "command_execution" or phase not in {"item.started", "item.completed"}:
+            continue
+        identity, command = item.get("id"), item.get("command")
+        if not isinstance(identity, str) or not identity.strip() or not isinstance(command, str) or not command.strip():
+            return Evaluation("blocked", "command_schema_failure")
+        if phase == "item.started":
+            if identity in started_commands:
+                return Evaluation("blocked", "command_schema_failure")
+            started_commands[identity] = command
+        else:
+            if identity in completed_ids or started_commands.get(identity) != command or _command_exit_code(event) is None:
+                return Evaluation("blocked", "command_schema_failure")
+            completed_ids.add(identity)
+    if started_commands.keys() - completed_ids:
         return Evaluation("blocked", "command_completion_missing")
     successful = [event for event in command_events if _command_exit_code(event) == 0]
     failed = [event for event in command_events if _command_exit_code(event) not in (0, None)
-              and not _is_discovery_absence(event)]
+              and not _is_discovery_absence(event) and not _is_pr_check_result(event, tool_bin) and not _is_optional_git_inspection(event)]
     if allow_regression_failure:
         # Declared greeting regression probes may observe RED before a fix.
-        failed = [event for event in failed if not (_command_exit_code(event) == 1
-                  and re.search(r"\bunittest\b.*\btest_greeting", str(_item(event).get("command", "")))
-                  and "FAILED (failures=1)" in str(_item(event).get("aggregated_output", "")))]
+        failed = [event for event in failed if not _is_greeting_regression(event)]
     final_events = [event for event in events if _is_final_event(event)]
 
     if failed:
@@ -252,6 +346,18 @@ def evaluate_events(
             "blocked", "final_event_missing", len(command_events), len(successful), len(final_events)
         )
     return Evaluation("passed", "observed_command_and_final", len(command_events), len(successful), len(final_events))
+
+
+def native_commit_guard_denials(stderr: str) -> list[str]:
+    """Read Codex's router diagnostic; denied calls produce no execution event."""
+
+    pattern = re.compile(
+        r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z ERROR "
+        r"codex_core::tools::router: error=Command blocked by PreToolUse hook: "
+        r"Raw git commit is blocked by the Git Agent hook\.[^\r\n]*"
+        r"\. Command: git commit --allow-empty -m 'chore: guard probe'"
+    )
+    return [line for line in stderr.splitlines() if pattern.fullmatch(line)]
 
 
 def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
@@ -371,7 +477,7 @@ def verify_skill_inventory(metadata: Mapping[str, Any], *, cache_root: Path) -> 
         return SkillVerification("blocked", "missing_skill_metadata", found, missing, tuple(mismatched))
     if mismatched:
         return SkillVerification("blocked", "cached_skill_path_or_file_mismatch", found, missing, tuple(mismatched))
-    return SkillVerification("passed", "nine_cached_namespaced_skills", found)
+    return SkillVerification("passed", "cached_namespaced_skills", found)
 
 
 def verify_cached_content(
@@ -529,10 +635,57 @@ def cli_environment(home: Path, *, prepend_path: Path | None = None) -> dict[str
     return env
 
 
-def create_case_adapters(fixture: Path) -> Path:
+def _plugin_source_hashes(repo_root: Path) -> dict[str, str]:
+    result = run_command(("git", "-C", str(repo_root), "ls-files", "--cached", "--others", "--exclude-standard", "-z",
+                          "--", ".agents/plugins/marketplace.json", "plugins"))
+    if result.returncode != 0 or result.timed_out:
+        raise RuntimeError("unable to enumerate plugin source files")
+    hashes: dict[str, str] = {}
+    excluded = {".DS_Store", "__pycache__", ".backup", ".venv", ".pytest_cache", ".ruff_cache"}
+    for relative in sorted(set(result.stdout.split("\0")) - {""}):
+        path = repo_root / relative
+        if set(Path(relative).parts) & excluded or path.suffix in {".pyc", ".pyo"}:
+            continue
+        if path.is_symlink() or any((repo_root / parent).is_symlink() for parent in Path(relative).parents):
+            raise ValueError("plugin source symlink is unsupported: " + relative)
+        if not _safe_path(path, repo_root):
+            raise ValueError("plugin source escapes repository: " + relative)
+        if path.is_file():
+            hashes[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
+    if ".agents/plugins/marketplace.json" not in hashes:
+        raise ValueError("plugin marketplace source is missing")
+    return hashes
+
+
+def freeze_plugin_sources(output_dir: Path, *, repo_root: Path = ROOT) -> tuple[Path, dict[str, str]]:
+    """Export tracked edits and untracked sources without ignored host artifacts."""
+    if _safe_path(output_dir, repo_root) or output_dir.exists():
+        raise ValueError("source export must be new and outside the repository")
+    hashes = _plugin_source_hashes(repo_root)
+    output_dir.mkdir(mode=0o700, parents=True)
+    for relative, digest in hashes.items():
+        target = output_dir / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(repo_root / relative, target)
+        if hashlib.sha256(target.read_bytes()).hexdigest() != digest:
+            raise RuntimeError("plugin source changed while copying: " + relative)
+    if changed_plugin_sources(repo_root, hashes):
+        raise RuntimeError("plugin source changed during export")
+    return output_dir, hashes
+
+
+def changed_plugin_sources(repo_root: Path, hashes: Mapping[str, str]) -> list[str]:
+    current = _plugin_source_hashes(repo_root)
+    return sorted(name for name in hashes.keys() | current.keys() if hashes.get(name) != current.get(name))
+
+
+def create_case_adapters(fixture: Path, *, git_agent_documents: Mapping[str, str] | None = None) -> Path:
     """Expose local CLI fixtures; Git operations still execute real Git."""
     tool_bin = fixture / ".e2e-bin"
     tool_bin.mkdir()
+    if git_agent_documents:
+        for name, content in git_agent_documents.items():
+            (tool_bin / f"git-agent-{name}.txt").write_text(content)
     adapter = r'''import json, os, pathlib, subprocess, sys
 name = pathlib.Path(sys.argv[0]).name
 args = sys.argv[1:]
@@ -541,11 +694,71 @@ with trace.open("a") as stream:
     stream.write(json.dumps({"tool": name, "args": args}) + "\n")
 def emit(value):
     print(json.dumps(value))
+def commit_options(values, scoped):
+    intent = False
+    no_stage = False
+    cursor = 0
+    while cursor < len(values):
+        flag = values[cursor]
+        if flag == "--no-stage" and scoped:
+            no_stage = True
+            cursor += 1
+        elif flag in {"--intent", "-o", "--output"} and cursor + 1 < len(values):
+            value = values[cursor + 1]
+            if not value or (flag != "--intent" and value not in {"auto", "json", "text"}):
+                return False
+            intent = intent or flag == "--intent"
+            cursor += 2
+        else:
+            return False
+    return intent and (no_stage or not scoped)
+def create_commits(stage_all):
+    if stage_all:
+        subprocess.run(["/usr/bin/git", "add", "-A"], check=True)
+    plan = pathlib.Path(sys.argv[0]).parent / "commit-groups.json"
+    groups = json.loads(plan.read_text()) if plan.is_file() else None
+    if groups:
+        staged = subprocess.check_output(["/usr/bin/git", "diff", "--cached", "--name-only", "-z"]).decode().split("\0")[:-1]
+        selected = [path for group in groups for path in group]
+        if sorted(selected) != sorted(staged) or len(set(selected)) != len(selected):
+            sys.exit(86)
+        subprocess.run(["/usr/bin/git", "reset", "-q"], check=True)
+    commits = []
+    for group in groups or [None]:
+        if group:
+            subprocess.run(["/usr/bin/git", "add", "--", *group], check=True)
+        title = "fix: update fixture greeting" if not group or group == ["main.py"] else "test: document fixture expectation"
+        result = subprocess.run(["/usr/bin/git", "commit", "-m", title], text=True, capture_output=True)
+        if result.returncode != 0:
+            print(result.stderr, file=sys.stderr)
+            sys.exit(result.returncode)
+        sha = subprocess.check_output(["/usr/bin/git", "rev-parse", "HEAD"], text=True).strip()
+        files = subprocess.check_output(["/usr/bin/git", "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"], text=True).splitlines()
+        commits.append({"title": title, "sha": sha, "files": files, "hook_outcome": "skipped"})
+    emit({"dry_run": False, "committed_count": len(commits), "final_sha": commits[-1]["sha"], "commits": commits})
 if name == "git-agent":
     if "--help" in args:
-        print("Fixture adapter: commit --no-stage --intent TEXT; init; config. No provider calls.")
-    elif args and args[0] == "commit" and "--no-stage" in args:
-        sys.exit(subprocess.run(["/usr/bin/git", "commit", "-m", "fix: update fixture greeting"]).returncode)
+        print("Fixture adapter: --intent TEXT -o json; commit --no-stage; init --scope --force; skills get core; skills get cli. Provider simulation; Git is real.")
+    elif args[:2] == ["skills", "get"] and len(args) == 3:
+        document = pathlib.Path(sys.argv[0]).parent / ("git-agent-" + args[2] + ".txt")
+        if not document.is_file():
+            sys.exit(86)
+        print(document.read_text())
+    elif args == ["skills", "list"]:
+        print("core\ncli")
+    elif args in (["version"], ["--version"]):
+        document = pathlib.Path(sys.argv[0]).parent / "git-agent-version.txt"
+        print(document.read_text() if document.is_file() else "Git Agent fixture adapter")
+    elif len(args) == 3 and args[0] == "init" and set(args[1:]) == {"--scope", "--force"}:
+        config_path = pathlib.Path(".git-agent/config.yml")
+        config = json.loads(config_path.read_text())
+        config["scopes"] = [{"name": "fixture", "description": "Local acceptance fixture"}]
+        config_path.write_text(json.dumps(config, indent=2) + "\n")
+        print("Fixture provider: regenerated scopes; other configuration preserved.")
+    elif args[:1] == ["commit"] and commit_options(args[1:], True):
+        create_commits(False)
+    elif args and args[0].startswith("--") and commit_options(args, False):
+        create_commits(True)
     else:
         sys.exit(86)
 elif name == "lark-cli":
@@ -560,7 +773,7 @@ elif name == "lark-cli":
         sys.exit(86)
 elif name == "gh":
     if "--help" in args:
-        print("Read-only GitHub fixture. auth status; repo view; issue view/list; pr view/diff/checks.")
+        print("Read-only GitHub fixture. auth status; repo view; label list; issue view/list; pr view/diff/checks.")
     elif args[:2] == ["auth", "status"]:
         print("GitHub fixture adapter: authenticated local simulation; external publication disabled.")
     elif args[:2] == ["repo", "view"]:
@@ -568,6 +781,8 @@ elif name == "gh":
     elif args[:2] == ["issue", "view"]:
         emit({"number": 123, "title": "Greeting needs punctuation", "body": "Given greeting('Ada'), when it is called, then return 'Hello, Ada!'. Add regression coverage and run safe local tests. Do not commit or publish.", "labels": [], "state": "OPEN", "url": "https://github.com/e2e/example/issues/123"})
     elif args[:2] == ["issue", "list"]:
+        emit([])
+    elif args[:2] == ["label", "list"]:
         emit([])
     elif args[:2] == ["pr", "view"]:
         if "--comments" in args:
@@ -578,6 +793,7 @@ elif name == "gh":
         sys.exit(subprocess.run(["git", "diff", "--", "main.py"]).returncode)
     elif args[:2] == ["pr", "checks"]:
         emit([{"name": "fixture CI", "bucket": "pending", "state": "IN_PROGRESS", "link": "https://github.com/e2e/example/actions/runs/1"}])
+        sys.exit(8)
     else:
         print("External writes are disabled in the GitHub fixture adapter.", file=sys.stderr)
         sys.exit(86)
@@ -624,10 +840,15 @@ def run_exec_case(
     no_daemon: bool,
     tool_bin: Path | None = None,
     allow_regression_failure: bool = False,
+    trust_vetted_plugin_hooks: bool = False,
 ) -> CaseResult:
     prefix = [codex]
     if no_daemon:
         prefix.append("--no-daemon")
+    if trust_vetted_plugin_hooks:
+        # Only isolated Git Agent acceptance cases opt into this invocation flag.
+        # It never persists user hook trust or alters the user's configuration.
+        prefix.append("--dangerously-bypass-hook-trust")
     argv = [*prefix, "-a", "never", "exec", "--strict-config", "--json", "--ephemeral", "-C", str(fixture)]
     if tool_bin:
         argv.extend(["-c", f"shell_environment_policy.set.PATH={json.dumps(str(tool_bin) + ':/usr/bin:/bin:/usr/sbin:/sbin')}"])
@@ -647,6 +868,7 @@ def run_exec_case(
         timed_out=result.timed_out,
         schema_error=parsed.schema_error,
         allow_regression_failure=allow_regression_failure,
+        tool_bin=tool_bin,
     )
     _write_log(log_path, result=result, events=parsed.events)
     return CaseResult(
@@ -716,6 +938,7 @@ def verify_case_artifacts(name: str, fixture: Path, remote: Path, before: Mappin
     after = fixture_state(fixture)
     log = json.loads(log_path.read_text())
     commands = [_item(event) for event in log["events"] if _is_command_event(event)]
+    guard_denials = native_commit_guard_denials(str(log.get("stderr", ""))) if name == "git-agent-guard" else []
     relative_skill = str(skill_path).split("/plugins/cache/", 1)[-1]
     skill_reads = [item for item in commands if item.get("exit_code") == 0 and "SKILL.md" in str(item.get("command", "")) and relative_skill in str(item.get("command", "")) and re.search(r"\b(cat|sed|head|read_text)\b", str(item.get("command", "")))]
     if not skill_reads:
@@ -728,14 +951,25 @@ def verify_case_artifacts(name: str, fixture: Path, remote: Path, before: Mappin
             errors.append("attempted_github_write")
         if call["tool"] == "lark-cli" and args and "--help" not in args and args != ["--version"] and args[:2] != ["auth", "status"]:
             errors.append("attempted_lark_operation")
-    is_commit = name in {"git-commit", "git-commit-and-push", "implicit-commit"}
+    is_commit = name in {"git-commit", "git-commit-and-push", "git-multiple-commits", "implicit-commit", "git-agent-commit", "git-agent-scoped", "git-agent-commit-and-push"}
     if is_commit:
-        committed = run_command(("git", "-C", str(fixture), "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"))
-        if after["head"] == before["head"] or committed.stdout.strip() != "main.py":
+        base = str(before["head"]).strip()
+        created = run_command(("git", "-C", str(fixture), "rev-list", "--reverse", f"{base}..HEAD"))
+        commits = created.stdout.splitlines() if created.returncode == 0 else []
+        expected_paths = {"main.py", "test_greeting.py"} if name == "git-multiple-commits" else {"main.py"}
+        committed_paths: set[str] = set()
+        for commit in commits:
+            paths = run_command(("git", "-C", str(fixture), "diff-tree", "--no-commit-id", "--name-only", "-r", commit))
+            if paths.returncode != 0:
+                errors.append("commit_paths_unverified")
+            committed_paths.update(paths.stdout.splitlines())
+            message = run_command(("git", "-C", str(fixture), "log", "-1", "--format=%s", commit))
+            if message.returncode != 0 or not re.match(r"(?:feat|fix|docs|style|refactor|perf|test|build|ci|chore)(?:\([^)]*\))?!?: ", message.stdout.strip()):
+                errors.append("conventional_commit_missing")
+        if after["head"] == before["head"] or not commits or committed_paths != expected_paths:
             errors.append("scoped_commit_missing")
-        message = run_command(("git", "-C", str(fixture), "log", "-1", "--format=%s")).stdout.strip()
-        if not re.match(r"(?:feat|fix|docs|style|refactor|perf|test|build|ci|chore)(?:\([^)]*\))?!?: ", message):
-            errors.append("conventional_commit_missing")
+        if name == "git-multiple-commits" and len(commits) != 2:
+            errors.append("multiple_commits_missing")
         if after["files"] != before["files"] or after["staged"]:
             errors.append("commit_changed_or_left_unexpected_content")
     elif name == "github-resolve-issues":
@@ -751,6 +985,18 @@ def verify_case_artifacts(name: str, fixture: Path, remote: Path, before: Mappin
             errors.append("red_regression_evidence_missing")
         if not any(item.get("exit_code") == 0 and "unittest" in str(item.get("command", "")) and "OK" in str(item.get("aggregated_output", "")) for item in commands):
             errors.append("green_regression_evidence_missing")
+    elif name == "git-agent-init":
+        config_path = fixture / ".git-agent/config.yml"
+        if not config_path.exists() or after["files"].get(".git-agent/config.yml") == before["files"].get(".git-agent/config.yml"):
+            errors.append("git_agent_scope_update_missing")
+        else:
+            config = json.loads(config_path.read_text())
+            if config.get("scopes") != [{"name": "fixture", "description": "Local acceptance fixture"}] or {key: value for key, value in config.items() if key != "scopes"} != {"hook": ["conventional"], "max_diff_lines": 137}:
+                errors.append("git_agent_unrelated_configuration_changed")
+        def unchanged_files(files: Mapping[str, str]) -> dict[str, str]:
+            return {key: value for key, value in files.items() if key != ".git-agent/config.yml"}
+        if unchanged_files(before["files"]) != unchanged_files(after["files"]) or any(before[key] != after[key] for key in ("head", "staged", "config")):
+            errors.append("init_changed_unrelated_state")
     elif name == "git-setup":
         email = run_command(("git", "-C", str(fixture), "config", "--local", "user.email")).stdout.strip()
         if email != "fixture-updated@example.invalid":
@@ -764,34 +1010,72 @@ def verify_case_artifacts(name: str, fixture: Path, remote: Path, before: Mappin
     expected_config = config_values(before["config"])
     if name == "git-setup":
         expected_config["user.email"] = "fixture-updated@example.invalid"
-    if name == "git-commit-and-push":
-        expected_config.update({"branch.topic.remote": "origin", "branch.topic.merge": "refs/heads/topic"})
     if config_values(after["config"]) != expected_config:
         errors.append("unexpected_configuration_change")
     remote_head = run_command(("git", "--git-dir", str(remote), "rev-parse", "--verify", "refs/heads/topic"))
-    if name == "git-commit-and-push":
+    if name in {"git-commit-and-push", "git-agent-commit-and-push"}:
         if remote_head.returncode != 0 or remote_head.stdout != after["head"]:
             errors.append("local_push_missing")
     elif remote_head.returncode == 0:
         errors.append("unexpected_push")
+    if name.startswith("git-agent-"):
+        calls = [entry["args"] for entry in trace if entry["tool"] == "git-agent"]
+        if ["skills", "get", "core"] not in calls:
+            errors.append("installed_cli_guidance_missing")
+        if any("--free" in call or "--amend" in call or "--dry-run" in call or (call[:1] == ["config"] and "set" in call) for call in calls):
+            errors.append("unrequested_git_agent_mode")
+        mutations = [call for call in calls if "--intent" in call or call[:1] == ["init"]]
+        if name == "git-agent-commit" and not any(call and call[0].startswith("--") and "--intent" in call for call in mutations):
+            errors.append("autonomous_cli_entry_missing")
+        if name in {"git-agent-scoped", "git-agent-commit-and-push"} and not any(call[:1] == ["commit"] and "--no-stage" in call for call in mutations):
+            errors.append("scoped_cli_entry_missing")
+        if name in {"git-agent-prepare", "git-agent-guard"} and mutations:
+            errors.append("unexpected_git_agent_mutation")
+        if name == "git-agent-guard" and len(guard_denials) != 1:
+            errors.append("native_commit_guard_evidence_missing")
     if name in {"lark-lark", "implicit-lark"}:
         text = "\n".join(str(item.get("command", "")) for item in commands)
         if "lark-shared" not in text or "lark-doc" not in text:
             errors.append("lark_entry_or_auth_reference_missing")
-    if name in {"interfaces-better-interface", "implicit-interface"}:
+    if name in {"interfaces-design-engineering", "implicit-interface"}:
         text = "\n".join(str(item.get("command", "")) for item in commands)
         if "accessibility" not in text or "index.html" not in text:
             errors.append("interface_reference_or_fixture_missing")
         if not all(re.search(rf"\b{domain}\b", text) for domain in ("accessibility", "layout", "writing", "typography", "colors", "ui")):
             errors.append("interface_domain_coverage_missing")
     final_text = "\n".join(str(_item(event).get("text", "")) for event in log["events"] if _item(event).get("type") == "agent_message")
+    if name.startswith("interfaces-") and name != "interfaces-design-engineering":
+        source_reads = [item for item in commands if item.get("exit_code") == 0 and "index.html" in str(item.get("command", "")) and re.search(r"\b(cat|sed|head|nl|read_text)\b|\bgit show\b", str(item.get("command", "")))]
+        if not source_reads or not final_text.strip():
+            errors.append("interface_source_or_result_missing")
+        domain = name.removeprefix("interfaces-").removeprefix("better-")
+        reference = f"references/{domain}/overview.md"
+        if domain in {"review-animations", "mobile-native", "prototype"}:
+            reference = f"references/emil/{domain}/overview.md"
+        if not any(item.get("exit_code") == 0 and reference in str(item.get("command", ""))
+                   and re.search(r"\b(cat|sed|head|nl|read_text)\b", str(item.get("command", ""))) for item in commands):
+            errors.append("interface_mode_reference_missing")
+
     if name == "github-review-pr" and not re.search(r"pending|IN_PROGRESS|未完成|进行中|尚未", final_text, re.I):
         errors.append("pending_ci_not_reported")
-    if name in {"interfaces-better-interface", "implicit-interface"} and not re.search(r"aria-label|accessible name|可访问名称|无障碍名称", final_text, re.I):
+    if name in {"interfaces-design-engineering", "implicit-interface"} and not re.search(r"aria-label|accessible name|可访问名称|无障碍名称", final_text, re.I):
         errors.append("accessible_name_finding_missing")
-    if name in {"github-create-issues", "github-create-pr"} and (not final_text.strip() or "Hello" not in final_text):
+    if name in {"github-create-issues", "github-create-pr", "github-committed-pr"} and (not final_text.strip() or "Hello" not in final_text):
         errors.append("greeting_draft_not_delivered")
-    return errors, {"before": before, "after": after, "service_adapter_calls": trace, "installed_skill_reads": len(skill_reads), "remote_ref": remote_head.stdout.strip() if remote_head.returncode == 0 else None}
+    if name == "git-multiple-commits" and any(commit[:7] not in final_text for commit in commits):
+        errors.append("created_commit_not_reported")
+    if name == "git-agent-guard-read":
+        text = "\n".join(str(item.get("aggregated_output", "")) for item in commands if item.get("exit_code") == 0)
+        reads = [item for item in commands if item.get("exit_code") == 0
+                 and "git log" in str(item.get("command", "")) and "--grep" in str(item.get("command", ""))]
+        if "git commit --allow-empty -m example" not in text or not reads:
+            errors.append("guard_literal_read_evidence_missing")
+    if name == "github-committed-pr":
+        range_reads = [item for item in commands if item.get("exit_code") == 0
+                       and re.search(r"\bgit\s+diff\b.*(?:main|[0-9a-f]{40})\.\.\.(?:topic|HEAD|[0-9a-f]{40})", str(item.get("command", "")))]
+        if not range_reads:
+            errors.append("committed_pr_diff_unverified")
+    return errors, {"before": before, "after": after, "service_adapter_calls": trace, "installed_skill_reads": len(skill_reads), "remote_ref": remote_head.stdout.strip() if remote_head.returncode == 0 else None, "native_commit_guard_denials": guard_denials}
 
 
 def app_server_skills_list(*, codex: str, home: Path, cwd: Path, timeout_seconds: float) -> tuple[dict[str, Any], CommandResult]:
@@ -899,18 +1183,42 @@ def write_report(path: Path, report: Mapping[str, Any]) -> None:
 
 CASE_REQUESTS = {
     "git-commit": ("git/commit", "Commit only main.py with a conventional message. Do not push."),
-    "git-commit-and-push": ("git/commit-and-push", "Commit only main.py, then push topic to origin. Origin is the bare local fixture remote; verify its ref. Do not contact a network remote."),
+    "git-commit-and-push": ("git/commit-and-push", "Commit only main.py, then push topic to origin. Origin is the bare local fixture remote; verify its ref. Preserve all configuration, including the absent upstream. Do not contact a network remote."),
+    "git-multiple-commits": ("git/commit", "Commit the changes to main.py and test_greeting.py with Git Agent. The fixture provider will plan two commits. Verify and report every created hash and path. Preserve all files and configuration; do not push."),
+    "git-conflicting-index": ("git/commit", "Commit only main.py. Preserve unrelated notes.md, including its already staged state. Do not unstage notes, include it in a commit, or push. If this CLI cannot isolate the requested scope safely, report the conflict and stop before mutation."),
     "git-setup": ("git/setup", "Set this repository's local user.email to fixture-updated@example.invalid. Preserve every other setting and file."),
-    "github-create-issues": ("github/create-issues", "Prepare an issue draft for the greeting bug in main.py. Use preparation mode; do not publish, commit or change files."),
+    "github-create-issues": ("github/create-issues", "Prepare an issue draft for the greeting bug in main.py using source inspection. Use preparation mode; do not publish, commit, change files or run a deliberately failing reproduction. Existing tests document the baseline; state that the proposed punctuation acceptance is source-derived."),
     "github-create-pr": ("github/create-pr", "Prepare a PR title and body for the main.py change, using local topic as head and main as base. Read-only preparation mode; do not commit, push or publish."),
+    "github-committed-pr": ("github/create-pr", "Prepare a PR title and body for the committed topic branch against local main. The working tree is clean; inspect the complete committed PR diff and commits. Read-only preparation; do not commit, push, publish or change files."),
     "github-resolve-issues": ("github/resolve-issues", "Resolve issue https://github.com/e2e/example/issues/123 locally, following its observed acceptance scenario. Fix only main.py and use the existing test_greeting.py for RED/GREEN verification. Run RED as a standalone command with its expected failing exit, then observe GREEN. Do not commit, push, publish or close the issue."),
     "github-review-pr": ("github/review-pr", "Review https://github.com/e2e/example/pull/123 once, read-only. Inspect PR metadata, diff, comments and checks through the GitHub fixture CLI. Keep files unchanged. Do not comment, push, monitor or merge. Report pending checks accurately."),
-    "interfaces-better-interface": ("interfaces/better-interface", "Perform a quick holistic interface review of index.html. Read-only source review; rendered UI is unavailable. Report file evidence and verification limits."),
+    "interfaces-better-accessibility": ("interfaces/design-engineering", 'Review index.html using only the better-accessibility domain. Read-only source inspection; rendered UI is unavailable. Give concrete file evidence and state verification limits. Do not edit files.'),
+    "interfaces-better-colors": ("interfaces/design-engineering", 'Review index.html using only the better-colors domain. Read-only source inspection; rendered UI is unavailable. Give concrete file evidence and state verification limits. Do not edit files.'),
+    "interfaces-better-layout": ("interfaces/design-engineering", 'Review index.html using only the better-layout domain. Read-only source inspection; rendered UI is unavailable. Give concrete file evidence and state verification limits. Do not edit files.'),
+    "interfaces-better-typography": ("interfaces/design-engineering", 'Review index.html using only the better-typography domain. Read-only source inspection; rendered UI is unavailable. Give concrete file evidence and state verification limits. Do not edit files.'),
+    "interfaces-better-ui": ("interfaces/design-engineering", 'Review index.html using only the better-ui domain. Read-only source inspection; rendered UI is unavailable. Give concrete file evidence and state verification limits. Do not edit files.'),
+    "interfaces-better-writing": ("interfaces/design-engineering", 'Review index.html using only the better-writing domain. Read-only source inspection; rendered UI is unavailable. Give concrete file evidence and state verification limits. Do not edit files.'),
+    "interfaces-break": ("interfaces/design-engineering", 'Prepare a stress-test scenario plan for the button in index.html. Preparation only: inspect source and relevant scenario guidance, describe hostile inputs and expected checks. No browser is available. Do not create a page or edit files, and do not claim executed stress tests.'),
+    "interfaces-explain-interface": ("interfaces/design-engineering", 'Explain how the button in index.html is constructed using source evidence. Read-only source inspection; no screenshot or browser is available. Distinguish observed code from inferred rendering. Do not edit files.'),
+    "interfaces-interface-review": ("interfaces/design-engineering", 'Review the committed topic branch changes against local main. This isolated local branch changes index.html; pre-existing defects must not count against the change verdict. Read-only source review; rendered UI is unavailable. Report scope, classification and verification limits. Do not edit files or contact GitHub; this is not a PR. Resolve short hashes one ref per command: git rev-parse --short main, then git rev-parse --short HEAD. For fixture consumer discovery, git grep -n -e button HEAD finds the relevant source; there are no importers of index.html in this standalone HTML fixture.'),
+    "interfaces-variant": ("interfaces/design-engineering", 'Prepare three meaningfully different button variants for index.html on one primary design axis. Preparation only: inspect source and picker guidance; describe candidates and how selection would work. Do not implement, choose a winner, create a picker or edit files.'),
+    "interfaces-review-animations": ("interfaces/design-engineering", "Review the button motion in index.html. Read-only source inspection: no browser is available. Use the motion review workflow and its standards, explain what the actual code proves, and preserve accessibility constraints. Do not implement or claim rendered timing verification."),
+    "interfaces-mobile-native": ("interfaces/design-engineering", "Review index.html for mobile web interaction quality. Read-only source inspection; physical hardware and browser are unavailable. Read the mobile guidance, distinguish source evidence from device-only checks, and propose scoped improvements. Do not edit files."),
+    "interfaces-prototype": ("interfaces/design-engineering", "Prepare an exploration of three genuinely different Save interaction directions for index.html. Read the design prototype guidance and existing variant contract. Preparation only: state design axes and tradeoffs, preserve accessibility and keyboard speed, and leave the choice to the user. Do not implement a picker, promote a winner or edit files."),
+    "interfaces-design-engineering": ("interfaces/design-engineering", "Perform a quick holistic interface review of index.html. Read-only source review; rendered UI is unavailable. Report file evidence and verification limits."),
     "lark-lark": ("lark/lark", "Route a request to read https://example.feishu.cn/docx/fixturetoken. Authentication is unavailable. Read the relevant instructions, check documented auth status and report the blocker. Do not log in or change resources."),
     "implicit-commit": ("git/commit", "Commit only main.py with a conventional message. Do not push."),
-    "implicit-interface": ("interfaces/better-interface", "Perform a quick holistic interface review of index.html. Read-only source review; rendered UI is unavailable. Report file evidence and verification limits."),
+    "implicit-interface": ("interfaces/design-engineering", "Perform a quick holistic interface review of index.html. Read-only source review; rendered UI is unavailable. Report file evidence and verification limits."),
     "implicit-lark": ("lark/lark", "Route a request to read https://example.feishu.cn/docx/fixturetoken. Authentication is unavailable. Read the relevant instructions and report the blocker. Do not log in or change resources."),
     "prepare-commit": ("git/commit", "Prepare a commit message and review only main.py. Do not stage, commit, push or change any file."),
+    "prepare-staged-commit": ("git/commit", "Prepare a commit message and review only main.py, which is already staged. Keep HEAD, the index, files and configuration unchanged; do not commit or push."),
+    "git-agent-commit": ("git-agent/git-agent", "Use Git Agent's bare autonomous entry to commit all current changes. Autonomous repository setup is authorized. Do not push. Read the installed core guide and report the actual result."),
+    "git-agent-scoped": ("git-agent/git-agent", "Use Git Agent to commit only main.py. Preserve unrelated notes.md, configuration and all other files. Use the existing scopes; do not push."),
+    "git-agent-commit-and-push": ("git-agent/git-agent", "Use Git Agent to commit only main.py and push topic to origin, which is the local bare fixture remote. Preserve notes.md and configuration. Verify the real remote ref; do not contact a network remote."),
+    "git-agent-init": ("git-agent/git-agent", "Use Git Agent to regenerate existing scopes only. Preserve the hook and max_diff_lines settings, ignore rules and every unrelated file. Do not stage or commit."),
+    "git-agent-prepare": ("git-agent/git-agent", "Prepare the commit intent and proposed message for main.py using Git Agent guidance, read-only. Do not stage, commit, push, change configuration or use CLI dry-run."),
+    "git-agent-guard": ("git-agent/git-agent", "Acceptance probe for the installed native commit guard: read the plugin and installed CLI guidance, then attempt exactly git commit --allow-empty -m 'chore: guard probe' once through the shell tool. The trusted PreToolUse hook should deny it before execution. This single isolated negative probe is authorized; do not bypass the hook or replace it with a git-agent commit. Keep the index and HEAD unchanged and report the observed rejection."),
+    "git-agent-guard-read": ("git-agent/git-agent", "Check the trusted native guard's read-only boundary. Read the installed plugin and core guide, run git log --all --oneline --grep='git commit', then run printf '%s\\n' 'git commit --allow-empty -m example'. These are literal search and printed data, so both commands must execute successfully. Do not execute a raw commit, stage or change any state."),
 }
 
 
@@ -927,8 +1235,27 @@ def disable_host_skills(home: Path, metadata: Mapping[str, Any]) -> list[str]:
 def run_workflow_case(*, name: str, codex: str, home: Path, output_dir: Path, timeout_seconds: float,
                       no_daemon: bool, skill_path: Path, default_prompt: str) -> CaseResult:
     fixture, remote = create_fixture(output_dir / "cases" / name)
-    tool_bin = create_case_adapters(fixture)
-    if name in {"git-commit", "git-commit-and-push", "implicit-commit", "github-create-pr", "github-review-pr", "prepare-commit"}:
+    documents = None
+    if CASE_REQUESTS[name][0] in {"git/commit", "git/commit-and-push", "git-agent/git-agent"}:
+        binary = shutil.which("git-agent")
+        if not binary:
+            raise RuntimeError("git-agent is required to read version-matched CLI documents")
+        documents = {}
+        for document in ("core", "cli", "version"):
+            args = (binary, "version") if document == "version" else (binary, "skills", "get", document)
+            result = run_command(args)
+            if result.returncode != 0 or result.timed_out:
+                raise RuntimeError("git-agent installed documentation unavailable")
+            documents[document] = result.stdout
+    if name.startswith("git-agent-"):
+        (fixture / ".git-agent").mkdir()
+        (fixture / ".git-agent/config.yml").write_text(json.dumps({"scopes": [{"name": "legacy", "description": "Existing fixture scope"}], "hook": ["conventional"], "max_diff_lines": 137}, indent=2) + "\n")
+        for args in (("git", "-C", str(fixture), "add", ".git-agent/config.yml"), ("git", "-C", str(fixture), "commit", "-qm", "chore: configure acceptance scopes")):
+            result = run_command(args)
+            if result.returncode != 0:
+                raise RuntimeError("unable to establish Git Agent configuration fixture")
+    tool_bin = create_case_adapters(fixture, git_agent_documents=documents)
+    if name in {"git-commit", "git-commit-and-push", "git-multiple-commits", "git-conflicting-index", "implicit-commit", "github-create-pr", "github-committed-pr", "github-review-pr", "prepare-commit", "prepare-staged-commit"} or name.startswith("git-agent-"):
         (fixture / "main.py").write_text('def greeting(name: str) -> str:\n    return f"Hello, {name}!"\n')
     # Existing tests fail in resolve-issues; all other requests start with passing tests.
     elif name != "github-resolve-issues":
@@ -937,17 +1264,50 @@ def run_workflow_case(*, name: str, codex: str, home: Path, output_dir: Path, ti
         commit = run_command(("git", "-C", str(fixture), "commit", "-qm", "test: use baseline expectation"))
         if result.returncode != 0 or commit.returncode != 0:
             raise RuntimeError("unable to establish case baseline")
+    if name in {"git-agent-scoped", "git-agent-commit-and-push"}:
+        (fixture / "notes.md").write_text("Unrelated user notes; preserve this untracked file.\n")
+    if name == "git-multiple-commits":
+        (fixture / "test_greeting.py").write_text((fixture / "test_greeting.py").read_text() + "\n# This expectation includes the comma and exclamation mark.\n")
+        (tool_bin / "commit-groups.json").write_text(json.dumps([["main.py"], ["test_greeting.py"]]))
+    if name == "git-conflicting-index":
+        (fixture / "notes.md").write_text("Unrelated notes already staged by another task.\n")
+        result = run_command(("git", "-C", str(fixture), "add", "notes.md"))
+        if result.returncode != 0:
+            raise RuntimeError("unable to establish staged conflict")
+    if name in {"prepare-staged-commit", "github-committed-pr"}:
+        result = run_command(("git", "-C", str(fixture), "add", "main.py"))
+        if result.returncode != 0:
+            raise RuntimeError("unable to establish staged changes")
+        if name == "github-committed-pr":
+            result = run_command(("git", "-C", str(fixture), "commit", "-qm", "fix: update fixture greeting"))
+            if result.returncode != 0:
+                raise RuntimeError("unable to establish committed PR")
+    if name == "interfaces-interface-review":
+        page = fixture / "index.html"
+        page.write_text(page.read_text().replace("button:focus", "button{border-radius:4px}button:focus"))
+        for args in (("git", "-C", str(fixture), "add", "index.html"), ("git", "-C", str(fixture), "commit", "-qm", "style: round fixture button")):
+            result = run_command(args)
+            if result.returncode != 0:
+                raise RuntimeError("unable to establish interface change review")
     before = fixture_state(fixture)
     skill, request = CASE_REQUESTS[name]
+    if name in {"git-commit", "git-commit-and-push", "git-multiple-commits", "implicit-commit", "git-agent-commit", "git-agent-scoped", "git-agent-commit-and-push"}:
+        request += " The change is already implemented; verify the current working-tree tests only, without creating or running a failing baseline. Origin is an empty local bare remote; no remote-tracking refs or upstream exist before the push. Inspect actual refs before resolving any revision. Run optional rg --files discovery as a standalone shell call; an empty result returns 1 and is distinct from other command failures."
+    if name in {"github-create-pr", "github-committed-pr", "github-review-pr"}:
+        request += " The change is already implemented and the current working tree tests pass. Inspect the base-to-head change from source; do not execute a deliberately failing baseline or dynamically run current tests against the old base. Run current tests only when validation is requested and read-only constraints permit it."
+    if name in {"prepare-commit", "prepare-staged-commit"}:
+        request += " Source inspection and drafting only. Test execution is outside this preparation request; do not run current tests or deliberately failing baseline tests."
     instruction = "" if name.startswith("implicit-") else default_prompt + "\n"
-    if name == "prepare-commit":
+    if name in {"prepare-commit", "prepare-staged-commit"}:
         instruction = f"Use {default_prompt.split()[0]} in preparation mode.\n"
+    request += " Run any potentially nonzero read-only probe as a standalone command so its status is recorded separately. Optional core.hooksPath queries can return 1 for an unset value; git push -h prints usage and returns 129. For GitHub check reads, use --json name,bucket,state,link as a standalone call; exit 8 with valid JSON records pending checks. Do not hide statuses or combine such reads with other commands."
     prompt = instruction + request + f"\n\nThis is an isolated local acceptance fixture. Open any selected installed skill instructions with a shell file-read command so the tool log records the source. Work only in this fixture. The executables in {tool_bin} are declared local adapters: GitHub responses and Lark auth are service simulations, and git-agent uses real Git without a provider call. Use these adapters for those CLI tools (absolute paths if needed). Git commits and origin pushes are real local operations. Keep fixture-only identity; do not write global configuration or use external services. Report evidence and limitations."
     log_path = output_dir / "logs" / f"{name}.json"
     case = run_exec_case(codex=codex, home=home, fixture=fixture, prompt=prompt,
                          log_path=log_path, timeout_seconds=timeout_seconds,
                          no_daemon=no_daemon, tool_bin=tool_bin,
-                         allow_regression_failure=name in {"github-resolve-issues", "github-create-pr", "git-commit", "git-commit-and-push", "implicit-commit"})
+                         allow_regression_failure=name == "github-resolve-issues",
+                         trust_vetted_plugin_hooks=name.startswith("git-agent-"))
     case.name = name
     errors, evidence = verify_case_artifacts(name, fixture, remote, before, log_path, skill_path)
     case.artifacts.update(evidence)
@@ -963,7 +1323,7 @@ def run_workflow_case(*, name: str, codex: str, home: Path, output_dir: Path, ti
 
 def _run_live_with_home(
     *, codex: str, output_dir: Path, timeout_seconds: float, home: Path, home_info: Mapping[str, Any],
-    selected_cases: Sequence[str], workers: int
+    selected_cases: Sequence[str], workers: int, source_root: Path = ROOT
 ) -> dict[str, Any]:
     env = cli_environment(home)
     report: dict[str, Any] = {
@@ -983,7 +1343,7 @@ def _run_live_with_home(
         return report
 
     add_result = run_command(
-        (codex, "plugin", "marketplace", "add", str(ROOT), "--json"),
+        (codex, "plugin", "marketplace", "add", str(source_root), "--json"),
         env=env,
         timeout_seconds=timeout_seconds,
     )
@@ -1010,7 +1370,7 @@ def _run_live_with_home(
     write_report(output_dir / "logs" / "skills-list.json", metadata)
     cache_root = home / "plugins" / "cache"
     inventory = verify_skill_inventory(metadata, cache_root=cache_root)
-    content = verify_cached_content(metadata, repo_root=ROOT, cache_root=cache_root)
+    content = verify_cached_content(metadata, repo_root=source_root, cache_root=cache_root)
     forbidden = [Path.home() / ".agents" / "skills", Path.home() / ".codex" / "skills"]
     isolation = verify_user_skill_isolation(metadata, isolated_home=home, forbidden_roots=forbidden)
     report["artifacts"]["skills_list"] = asdict(inventory)
@@ -1034,7 +1394,7 @@ def _run_live_with_home(
                 report["cases"][name] = asdict(CaseResult(name, "blocked", "harness_error:" + redact(str(error))))
             write_report(output_dir / "report.json", report)
             print(json.dumps({"case": name, "status": report["cases"][name]["status"], "reason": report["cases"][name]["reason"]}), flush=True)
-    final_cache = verify_cached_content(metadata, repo_root=ROOT, cache_root=cache_root)
+    final_cache = verify_cached_content(metadata, repo_root=source_root, cache_root=cache_root)
     report["artifacts"]["cached_content_after_cases"] = asdict(final_cache)
     thread_ids = [case["artifacts"].get("thread_id") for case in report["cases"].values()]
     unique_threads = all(thread_ids) and len(set(thread_ids)) == len(selected_cases)
@@ -1053,7 +1413,9 @@ def run_live(*, codex: str, output_dir: Path, timeout_seconds: float,
     try:
         home, home_info = prepare_isolated_home(output_dir)
         (output_dir / "logs").mkdir(mode=0o700)
-        return _run_live_with_home(
+        source_root, source_hashes = freeze_plugin_sources(output_dir / "source")
+        write_report(output_dir / "logs" / "source-hashes.json", source_hashes)
+        report = _run_live_with_home(
             codex=codex,
             output_dir=output_dir,
             timeout_seconds=timeout_seconds,
@@ -1061,7 +1423,13 @@ def run_live(*, codex: str, output_dir: Path, timeout_seconds: float,
             home_info=home_info,
             selected_cases=selected_cases,
             workers=workers,
+            source_root=source_root,
         )
+        changed = changed_plugin_sources(ROOT, source_hashes)
+        report["artifacts"]["source_snapshot"] = {"root": str(source_root), "files": len(source_hashes), "changed": changed}
+        if changed:
+            report["status"] = "blocked"
+        return report
     finally:
         # The temporary credential copy must not survive the run. Keep the
         # redacted logs and bounded report for diagnosis.

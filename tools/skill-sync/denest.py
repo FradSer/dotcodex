@@ -260,7 +260,9 @@ class RefPacker:
         a rewritten path ("the `references/…`" → "`references/…`")."""
         for name, target in mapping.items():
             text = text.replace(f"`{name}` skill", f"`{target}`")
-            text = text.replace(f"`{name}`", f"`{target}`")
+            # Generic workflow names can also be literal program identifiers.
+            if name.startswith("better-"):
+                text = text.replace(f"`{name}`", f"`{target}`")
             if path is not None and router_dir is not None:
                 pattern = rf"\]\((?:\.\./)+{re.escape(name)}/SKILL\.md(?P<anchor>#[^\s)]*)?\)"
                 text = re.sub(pattern, lambda match: f"]({os.path.relpath(router_dir / target, path.parent)}{match.group('anchor') or ''})", text)
@@ -295,10 +297,8 @@ class RefPacker:
 
     @staticmethod
     def pack_skill_text(text: str) -> str:
-        """Ref-pack conversion of a pack SKILL.md: strip skill frontmatter and
-        cut the standalone Review Output Format section (refs are never
-        invoked standalone; the router owns the output format)."""
-        return cut_standalone_section(strip_frontmatter(text))
+        """Strip discovery metadata while retaining each routed mode's full format."""
+        return strip_frontmatter(text)
 
     def apply(self) -> tuple[list[str], int]:
         """Move sub-skills into references/ packs, convert SKILL.md →

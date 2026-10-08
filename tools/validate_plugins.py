@@ -117,7 +117,7 @@ def _check_skill(skill: Path, plugin: Path) -> None:
     implicit = policy.get("allow_implicit_invocation") if isinstance(policy, dict) else None
     if type(implicit) is not bool:
         raise ValueError("allow_implicit_invocation must be an explicit boolean")
-    if implicit != (name in {"commit", "lark", "better-interface"}):
+    if implicit != (name in {"commit", "git-agent", "lark", "design-engineering"}):
         raise ValueError("unexpected implicit invocation policy for this workflow")
     _check_links(skill, plugin)
 
