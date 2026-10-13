@@ -3,8 +3,8 @@
 **Upstream**: [jakubkrehel/skills](https://github.com/jakubkrehel/skills) `skills/` (main branch)
 **Upstream branch**: `main`
 **Upstream path**: `skills/`
-**Last sync**: 2026-10-04
-**Synced commit**: 267330e
+**Last sync**: 2026-10-09
+**Synced commit**: d574cc8
 **Design engineering upstream**: [emilkowalski/skills](https://github.com/emilkowalski/skills) `skills/` (main)
 **Emil synced commit**: e8a175de22ae1e49370fc144c1f3bb9aeedf988d
 

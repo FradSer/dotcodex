@@ -22,15 +22,22 @@ into a holistic review.
 | One domain only | Matching accessibility, layout, writing, typography, colors or ui reference | That domain's reporting format |
 | Explain construction or animation | [Explanation](references/explain-interface/overview.md) | Evidence-based explanation; no review verdict |
 | Build design alternatives | [Variants](references/variant/overview.md), its picker reference, and the escalation triggers in [upstream.md](upstream.md) | Working candidates and tradeoffs; user chooses |
+| Implement supplied design frames | [Build design](references/build-design/overview.md) and its source-tool guidance | Scoped implementation, measured comparison and disclosed deviations |
+| Inspect one component in its existing states | [State machine](references/state-machine/overview.md) and its switcher reference | Isolated workbench, reachable state list and observed fixture rendering |
 | Stress an existing component | [Break](references/break/overview.md), then its scenarios reference | Rendered scenario page and observed failures; no verdict |
 | Review a branch, PR or changes | [Change review](references/interface-review/overview.md) | Resolved scope and classified change findings |
 
 Specialized modes apply only when the user requests their work. Creating a page
 or changing source requires implementation scope; a preparation request remains
 read-only. Return that mode's result without appending the holistic format below.
-For variants, numeric single-character shortcuts must work only while the picker
-has focus, or expose a disable/remap option. Keep the picker clear of the content
+For variant and state workbenches, single-character shortcuts must work only while the picker or switcher
+has focus, or expose a disable/remap option. Arrow keys must not intercept the component's own navigation. Keep the control clear of the content
 being compared at narrow widths.
+For supplied designs, preserve the requested frames and existing project tokens;
+platform accessibility requirements still take precedence over copied instructions
+to reproduce inaccessible contrast or focus. Disclose conflicts and consequential deviations.
+State workbenches must use existing data seams and the real component without
+production service requests, new component branches or fixture data leaking into production.
 In upstream references, `better-interface` means this `design-engineering`
 router. Its preserved [upstream.md](upstream.md) and
 [review-format.md](review-format.md) supply the change-review handoff contract;
@@ -243,7 +250,7 @@ End with exactly one:
 
 ## Upstream provenance
 
-All eleven upstream workflows are retained as references under this one entry.
+All thirteen upstream workflows are retained as references under this one entry.
 The upstream holistic contract is [upstream.md](upstream.md); its shared review
 format is [review-format.md](review-format.md). Apply them in change-review mode
 as described above, while holistic screen reviews retain this router's format.
