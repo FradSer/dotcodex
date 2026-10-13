@@ -146,6 +146,7 @@ class CodexE2EEventContractTests(unittest.TestCase):
     def test_empty_file_discovery_is_accepted_but_errors_and_mutations_are_blocked(self) -> None:
         events = observed_commands(('/bin/zsh -c "cat AGENTS.md; nl -ba index.html; rg --files -g package.json"', 1, "source fixture text"), ("printf ok", 0, "ok"))
         self.assertEqual("passed", harness.evaluate_events(events, returncode=0).status)
+
         item = events[1]["item"]
         for command, code, output in (
             ("rg --files -g package.json", 2, "rg: invalid pattern"),
@@ -166,6 +167,20 @@ class CodexE2EEventContractTests(unittest.TestCase):
                 item.update(command=command, exit_code=code, aggregated_output=output)
                 events[0]["item"]["command"] = command
                 self.assertEqual("blocked", harness.evaluate_events(events, returncode=0).status)
+
+    def test_empty_numbered_source_search_is_absence_without_masking_errors(self) -> None:
+        for command, output, accepted in (
+            ("rg -n 'Save|loading' index.html", "", True),
+            ("rg --line-number 'Save' index.html", "", True),
+            ("rg -n Save missing", "rg: missing: No such file", False),
+            ("rg -n Save index.html --pre='touch changed'", "", False),
+            ("rg -n Save index.html > changed", "", False),
+            ("git commit; rg -n Save index.html", "", False),
+            ("/tmp/rg -n Save index.html", "", False),
+        ):
+            with self.subTest(command=command):
+                evaluation = harness.evaluate_events(observed_commands(("pwd", 0, "/fixture"), (command, 1, output)), returncode=0)
+                self.assertEqual(accepted, evaluation.status == "passed")
 
     def test_issue_regression_failure_requires_a_recognized_red_command(self) -> None:
         events = observed_commands(("uv run --no-project python -m unittest test_greeting", 1, "FAILED (failures=1)"), ("printf ok", 0, "ok"))
@@ -228,6 +243,28 @@ class CodexE2EEventContractTests(unittest.TestCase):
 
 
 class CodexE2EInventoryContractTests(unittest.TestCase):
+    def test_fixture_declares_instrumentation_outside_business_preservation(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture, _ = harness.create_fixture(Path(directory))
+            self.assertIn(".e2e-trace.jsonl", (fixture / "AGENTS.md").read_text())
+            before = harness.fixture_state(fixture)
+            (fixture / ".e2e-trace.jsonl").write_text("instrumentation\n")
+            self.assertEqual(before, harness.fixture_state(fixture))
+
+    def test_github_template_api_read_does_not_authorize_other_api_calls(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture, _ = harness.create_fixture(Path(directory))
+            tools = harness.create_case_adapters(fixture)
+            before = harness.fixture_state(fixture)
+            endpoint = "repos/e2e/example/contents/.github/ISSUE_TEMPLATE"
+            result = harness.run_command((str(tools / "gh"), "api", endpoint), cwd=fixture)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual([], json.loads(result.stdout))
+            for args in (("api", endpoint, "--method", "DELETE"), ("api", "repos/e2e/example/issues")):
+                result = harness.run_command((str(tools / "gh"), *args), cwd=fixture)
+                self.assertEqual(86, result.returncode)
+            self.assertEqual(before, harness.fixture_state(fixture))
+
     def test_github_adapter_lists_labels_but_rejects_label_creation(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             fixture, _ = harness.create_fixture(Path(directory))
@@ -342,6 +379,35 @@ class CodexE2EInventoryContractTests(unittest.TestCase):
         self.assertEqual(host_env["PATH"], env["PATH"])
         self.assertEqual(host_env["HOME"], env["HOME"])
 
+    def test_packaged_codex_launcher_keeps_parent_runtime_path(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runtime_dir = root / "runtime"
+            runtime_dir.mkdir()
+            tool_bin = root / "fixture-tools"
+            tool_bin.mkdir()
+            launcher = root / "codex"
+            launcher.write_text("#!/bin/sh\nexec fixture-codex-runtime \"$@\"\n")
+            launcher.chmod(0o755)
+            events = [
+                {"type": "item.started", "item": {"id": "cmd", "type": "command_execution", "command": "pwd"}},
+                {"type": "item.completed", "item": {"id": "cmd", "type": "command_execution", "command": "pwd", "exit_code": 0}},
+                {"type": "turn.completed"},
+            ]
+            runtime = runtime_dir / "fixture-codex-runtime"
+            runtime.write_text("#!/bin/sh\n" + "\n".join("printf '%s\\n' '" + json.dumps(event) + "'" for event in events) + "\n")
+            runtime.chmod(0o755)
+            with patch.dict(os.environ, {"PATH": str(runtime_dir) + os.pathsep + os.environ["PATH"]}):
+                result = harness.run_exec_case(
+                    codex=str(launcher), home=root / "home", fixture=root,
+                    prompt="Inspect the fixture", log_path=root / "receipt.json",
+                    timeout_seconds=5, no_daemon=False, tool_bin=tool_bin,
+                )
+            self.assertEqual(0, result.returncode)
+            self.assertEqual("passed", result.status, result.reason)
+            expected_path = str(tool_bin) + ":/usr/bin:/bin:/usr/sbin:/sbin"
+            self.assertIn("shell_environment_policy.set.PATH=" + json.dumps(expected_path), result.command)
+
     def test_fixture_exposes_both_python_runtime_names(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             tools = harness.create_case_adapters(Path(directory))
@@ -349,6 +415,16 @@ class CodexE2EInventoryContractTests(unittest.TestCase):
                 with self.subTest(name=name):
                     self.assertTrue((tools / name).is_file())
                     self.assertEqual(Path(sys.executable).resolve(), (tools / name).resolve())
+
+    def test_fixture_uses_resolved_git_for_shell_and_provider_adapter(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            git_binary = harness.shutil.which("git")
+            self.assertIsNotNone(git_binary)
+            tools = harness.create_case_adapters(Path(directory))
+            self.assertEqual(Path(git_binary).resolve(), (tools / "git").resolve())
+            adapter = (tools / "git-agent").read_text()
+            self.assertNotIn('"/usr/bin/git"', adapter)
+            self.assertIn(repr(git_binary), adapter)
 
     def test_unknown_skill_scope_or_malformed_path_blocks_isolation(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

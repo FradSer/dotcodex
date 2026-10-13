@@ -13,7 +13,7 @@ Feature: Mirrored plugin skills remain safe and discoverable
     Given the Interfaces mirrored skill tree
     When Codex metadata is inspected
     Then only design-engineering is independently discoverable
-    And all eleven upstream workflows and their resources remain available as references
+    And all thirteen upstream workflows and their resources remain available as references
     And the local design-engineering router is preserved
     And each reference pack is linked from the router and has no nested SKILL.md
     And its sidecar supplies an explicit prompt and allows matching review requests

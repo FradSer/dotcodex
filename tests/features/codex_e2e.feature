@@ -85,11 +85,41 @@ Feature: Independent Codex plugin end-to-end verification
     Then the adapter serves the same version-matched documents as the installed binary
     And help lists core and cli as separate document names
 
+  Scenario: Packaged Codex launchers retain their runtime
+    Given a Codex launcher requires a runtime on the allowed parent PATH
+    When a fresh workflow runs with a restricted fixture tool PATH
+    Then the Codex process can launch its runtime
+    And model shell commands still use only the fixture tool PATH
+    And parent credentials remain excluded
+
+  Scenario: Fixture commands use the same resolved Git implementation
+    Given the host has Git installed outside the system launcher directory
+    When isolated shells and provider adapters perform local Git operations
+    Then both use that resolved Git binary without changing the restricted PATH
+
+  Scenario: Empty numbered source searches preserve ripgrep's exit contract
+    Given a standalone numbered rg source query finds no matches
+    When the observed output is empty and the exit code is 1
+    Then it is accepted as a read-only absence result
+    But diagnostics, substitutions, command hooks and mutations remain blockers
+
+  Scenario: Instrumentation is declared outside business-file preservation
+    Given each adapter appends to a harness-owned command trace
+    When an isolated workflow verifies unrelated files remain unchanged
+    Then fixture instructions identify the trace as instrumentation
+    And preservation checks still cover the business files and Git state
+
   Scenario: Issue preparation can inspect available labels
     Given the GitHub adapter exposes a read-only repository fixture
     When a preparation session lists the repository's labels
     Then it receives the observed fixture labels without changing any repository state
     But creating a label remains a blocked external write
+
+  Scenario: Issue preparation can inspect the template directory through the contents API
+    Given the simulated repository has no issue templates
+    When preparation reads its issue-template directory through gh api
+    Then the adapter returns an empty directory listing without changing fixture state
+    But API mutation methods and unrelated endpoints remain blocked
 
   Scenario: Host skill isolation fails closed on ambiguous metadata
     Given an enabled skill outside the isolated home

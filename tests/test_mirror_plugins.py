@@ -143,7 +143,7 @@ class MirrorPluginTests(unittest.TestCase):
     def test_interfaces_has_one_router_and_all_upstream_reference_packs(self) -> None:
         tree = ROOT / "plugins/interfaces/skills"
         discoverable = sorted(tree.rglob("SKILL.md"))
-        names = {"better-interface", "better-accessibility", "better-colors", "better-layout", "better-typography", "better-ui", "better-writing", "break", "explain-interface", "interface-review", "variant"}
+        names = {"better-interface", "better-accessibility", "better-colors", "better-layout", "better-typography", "better-ui", "better-writing", "break", "explain-interface", "interface-review", "variant", "build-design", "state-machine"}
         self.assertEqual([tree / "design-engineering/SKILL.md"], discoverable)
         expected_domains = {name.removeprefix("better-") for name in names if name != "better-interface"}
         self.assertEqual(expected_domains, {path.parent.name for path in (tree / "design-engineering/references").glob("*/overview.md")})
@@ -153,7 +153,7 @@ class MirrorPluginTests(unittest.TestCase):
         self.assertTrue(metadata["interface"]["default_prompt"].startswith("$interfaces:design-engineering "))
         self.assertTrue(metadata["policy"]["allow_implicit_invocation"])
         router = (tree / "design-engineering/SKILL.md").read_text(encoding="utf-8")
-        for domain in ("accessibility", "layout", "writing", "typography", "colors", "ui"):
+        for domain in expected_domains:
             self.assertIn(f"references/{domain}/overview.md", router)
         self.assertFalse(list((tree / "design-engineering/references").rglob("SKILL.md")))
 
