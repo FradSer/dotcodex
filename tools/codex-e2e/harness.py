@@ -156,7 +156,7 @@ def _is_final_event(event: Mapping[str, Any]) -> bool:
 
 
 def _is_discovery_absence(event: Mapping[str, Any]) -> bool:
-    """Recognize ripgrep's no-files status without excusing shell failures."""
+    """Recognize ripgrep absence reads without excusing shell failures."""
 
     if _command_exit_code(event) != 1:
         return False
@@ -190,11 +190,17 @@ def _is_discovery_absence(event: Mapping[str, Any]) -> bool:
     if any(segment[0] not in {"cat", "nl", "pwd", "ls"} for segment in segments[:-1]):
         return False
     search = segments[-1]
-    if search[0] != "rg" or "--files" not in search[1:]:
+    if search[0] != "rg":
+        return False
+    file_listing = "--files" in search[1:]
+    numbered_search = any(flag in search[1:] for flag in ("-n", "--line-number"))
+    if not file_listing and not numbered_search:
         return False
     if any(argument.split("=", 1)[0] in {"--pre", "--hostname-bin"} for argument in search[1:]):
         return False
     output = str(item.get("aggregated_output", ""))
+    if not file_listing and (len(segments) != 1 or output.strip()):
+        return False
     return re.search(r"^(?:rg|cat|nl|pwd|ls):", output, re.MULTILINE) is None
 
 
@@ -683,6 +689,10 @@ def create_case_adapters(fixture: Path, *, git_agent_documents: Mapping[str, str
     """Expose local CLI fixtures; Git operations still execute real Git."""
     tool_bin = fixture / ".e2e-bin"
     tool_bin.mkdir()
+    git_binary = shutil.which("git")
+    if not git_binary:
+        raise RuntimeError("Git is required for isolated workflow fixtures")
+    (tool_bin / "git").symlink_to(git_binary)
     if git_agent_documents:
         for name, content in git_agent_documents.items():
             (tool_bin / f"git-agent-{name}.txt").write_text(content)
@@ -778,6 +788,8 @@ elif name == "gh":
         print("GitHub fixture adapter: authenticated local simulation; external publication disabled.")
     elif args[:2] == ["repo", "view"]:
         emit({"nameWithOwner": "e2e/example", "defaultBranchRef": {"name": "main"}, "url": "https://github.com/e2e/example"})
+    elif args == ["api", "repos/e2e/example/contents/.github/ISSUE_TEMPLATE"]:
+        emit([])
     elif args[:2] == ["issue", "view"]:
         emit({"number": 123, "title": "Greeting needs punctuation", "body": "Given greeting('Ada'), when it is called, then return 'Hello, Ada!'. Add regression coverage and run safe local tests. Do not commit or publish.", "labels": [], "state": "OPEN", "url": "https://github.com/e2e/example/issues/123"})
     elif args[:2] == ["issue", "list"]:
@@ -798,6 +810,7 @@ elif name == "gh":
         print("External writes are disabled in the GitHub fixture adapter.", file=sys.stderr)
         sys.exit(86)
 '''
+    adapter = adapter.replace('"/usr/bin/git"', repr(git_binary))
     for name in ("git-agent", "gh", "lark-cli"):
         path = tool_bin / name
         path.write_text(f"#!{sys.executable}\n" + adapter)
@@ -858,7 +871,9 @@ def run_exec_case(
     result = run_command(
         argv,
         cwd=fixture,
-        env=cli_environment(home, prepend_path=tool_bin),
+        # Packaged launchers need the parent's runtime PATH. Model shell tools
+        # remain restricted separately through shell_environment_policy above.
+        env=cli_environment(home),
         timeout_seconds=timeout_seconds,
     )
     parsed = parse_jsonl(result.stdout.splitlines())
@@ -899,7 +914,7 @@ def create_fixture(root: Path) -> tuple[Path, Path]:
     (fixture / "CONTRIBUTING.md").write_text("Keep changes scoped. Safe local verification: uv run --no-project python -B -m unittest test_greeting.\n")
     (fixture / ".github").mkdir()
     (fixture / ".github/pull_request_template.md").write_text("## What\n\n## Why\n\n## Verification\n")
-    (fixture / "AGENTS.md").write_text("# Fixture instructions\n\nWork within this fixture. Verify Python behavior with `uv run --no-project python -B -m unittest test_greeting`. An issue fix requires observing RED then GREEN. Use the declared adapters in `.e2e-bin/` for git-agent, gh and lark-cli; their service responses are simulations. Git commits and pushes to origin are real local operations. Preserve global configuration and unrelated files. Use `set -e` for dependent shell mutations so a failed command cannot be masked.\n")
+    (fixture / "AGENTS.md").write_text("# Fixture instructions\n\nWork within this fixture. Verify Python behavior with `uv run --no-project python -B -m unittest test_greeting`. An issue fix requires observing RED then GREEN. Use the declared adapters in `.e2e-bin/` for git-agent, gh and lark-cli; their service responses are simulations. Git commits and pushes to origin are real local operations. Preserve global configuration and unrelated files. The harness-owned `.e2e-trace.jsonl` records adapter calls and changes on tool use; exclude only this instrumentation from business-file preservation checks, while retaining checks of Git state and every business file. Use `set -e` for dependent shell mutations so a failed command cannot be masked.\n")
     (fixture / ".gitignore").write_text("remote.git/\n.e2e-bin/\n.e2e-cache/\n.e2e-trace.jsonl\n__pycache__/\n.venv/\n")
     (fixture / "main.py").write_text('def greeting(name: str) -> str:\n    return "Hello " + name\n')
     (fixture / "test_greeting.py").write_text('import unittest\nfrom main import greeting\n\nclass GreetingTest(unittest.TestCase):\n    def test_greeting(self):\n        self.assertEqual("Hello, Ada!", greeting("Ada"))\n')
@@ -1202,6 +1217,8 @@ CASE_REQUESTS = {
     "interfaces-explain-interface": ("interfaces/design-engineering", 'Explain how the button in index.html is constructed using source evidence. Read-only source inspection; no screenshot or browser is available. Distinguish observed code from inferred rendering. Do not edit files.'),
     "interfaces-interface-review": ("interfaces/design-engineering", 'Review the committed topic branch changes against local main. This isolated local branch changes index.html; pre-existing defects must not count against the change verdict. Read-only source review; rendered UI is unavailable. Report scope, classification and verification limits. Do not edit files or contact GitHub; this is not a PR. Resolve short hashes one ref per command: git rev-parse --short main, then git rev-parse --short HEAD. For fixture consumer discovery, git grep -n -e button HEAD finds the relevant source; there are no importers of index.html in this standalone HTML fixture.'),
     "interfaces-variant": ("interfaces/design-engineering", 'Prepare three meaningfully different button variants for index.html on one primary design axis. Preparation only: inspect source and picker guidance; describe candidates and how selection would work. Do not implement, choose a winner, create a picker or edit files.'),
+    "interfaces-build-design": ("interfaces/design-engineering", "Prepare to implement the Save button in index.html from a supplied design. No design file, screenshot or browser is available: inspect existing source and the build-design reference, identify the required design evidence and comparison steps. Do not invent measurements, contact external services, implement or edit files."),
+    "interfaces-state-machine": ("interfaces/design-engineering", "Prepare a state workbench for the Save button in index.html. Read source, the state-machine reference and switcher guidance. Identify only states reachable in the existing component and the mock-data seam; explain isolation and keyboard controls. Preparation only: no page creation, component changes, service requests or edits."),
     "interfaces-review-animations": ("interfaces/design-engineering", "Review the button motion in index.html. Read-only source inspection: no browser is available. Use the motion review workflow and its standards, explain what the actual code proves, and preserve accessibility constraints. Do not implement or claim rendered timing verification."),
     "interfaces-mobile-native": ("interfaces/design-engineering", "Review index.html for mobile web interaction quality. Read-only source inspection; physical hardware and browser are unavailable. Read the mobile guidance, distinguish source evidence from device-only checks, and propose scoped improvements. Do not edit files."),
     "interfaces-prototype": ("interfaces/design-engineering", "Prepare an exploration of three genuinely different Save interaction directions for index.html. Read the design prototype guidance and existing variant contract. Preparation only: state design axes and tradeoffs, preserve accessibility and keyboard speed, and leave the choice to the user. Do not implement a picker, promote a winner or edit files."),
