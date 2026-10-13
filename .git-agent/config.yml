@@ -15,3 +15,9 @@ scopes:
       description: interface design, accessibility, and ref-packs in plugins/interfaces/; does not cover logic or functional plugins
     - name: tool
       description: shared sync and denesting utility scripts in tools/; does not cover plugin-specific logic
+    - name: plugins
+      description: Plugin implementations and marketplace configuration under plugins/; does not cover tools or tests.
+    - name: tests
+      description: Feature tests and quality assurance test suites in tests/; does not cover validation scripts or core source code.
+    - name: tools
+      description: Utility and integrity check scripts in tools/; does not cover plugin implementations or tests.
