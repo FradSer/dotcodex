@@ -42,9 +42,10 @@ EXPECTED_SKILLS: tuple[str, ...] = (
     "git/setup",
     "git-agent/git-agent",
     "interfaces/design-engineering",
+    "sdlc/sdlc",
     "lark/lark",
 )
-EXPECTED_PLUGINS = ("git", "github", "git-agent", "interfaces", "lark")
+EXPECTED_PLUGINS = ("git", "github", "git-agent", "interfaces", "sdlc", "lark")
 
 
 @dataclass(frozen=True)
@@ -862,7 +863,8 @@ def run_exec_case(
         # Only isolated Git Agent acceptance cases opt into this invocation flag.
         # It never persists user hook trust or alters the user's configuration.
         prefix.append("--dangerously-bypass-hook-trust")
-    argv = [*prefix, "-a", "never", "exec", "--strict-config", "--json", "--ephemeral", "-C", str(fixture)]
+    argv = [*prefix, "-a", "never", "exec", "--strict-config", "--json", "--ephemeral", "-C", str(fixture),
+            "-c", 'plugins."sdlc@frad-dotcodex".enabled=false']
     if tool_bin:
         argv.extend(["-c", f"shell_environment_policy.set.PATH={json.dumps(str(tool_bin) + ':/usr/bin:/bin:/usr/sbin:/sbin')}"])
         argv.extend(["-c", f"shell_environment_policy.set.UV_CACHE_DIR={json.dumps(str(fixture / '.e2e-cache'))}"])
@@ -945,6 +947,12 @@ def fixture_state(fixture: Path) -> dict[str, Any]:
             raise RuntimeError(f"fixture state failed: {name}")
         state[name] = result.stdout
     return state
+
+
+def interface_reference(domain: str) -> str:
+    """Installed reference path for an Interfaces quality domain or mode name."""
+    relocated = {"review-animations": "motion/review-animations", "mobile-native": "platform/mobile-native", "prototype": "variant/prototype"}
+    return f"references/{relocated.get(domain, domain)}/overview.md"
 
 
 def verify_case_artifacts(name: str, fixture: Path, remote: Path, before: Mapping[str, Any], log_path: Path, skill_path: Path) -> tuple[list[str], dict[str, Any]]:
@@ -1064,9 +1072,7 @@ def verify_case_artifacts(name: str, fixture: Path, remote: Path, before: Mappin
         if not source_reads or not final_text.strip():
             errors.append("interface_source_or_result_missing")
         domain = name.removeprefix("interfaces-").removeprefix("better-")
-        reference = f"references/{domain}/overview.md"
-        if domain in {"review-animations", "mobile-native", "prototype"}:
-            reference = f"references/emil/{domain}/overview.md"
+        reference = interface_reference(domain)
         if not any(item.get("exit_code") == 0 and reference in str(item.get("command", ""))
                    and re.search(r"\b(cat|sed|head|nl|read_text)\b", str(item.get("command", ""))) for item in commands):
             errors.append("interface_mode_reference_missing")
