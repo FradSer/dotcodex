@@ -322,6 +322,19 @@ class MirrorPluginTests(unittest.TestCase):
         for path in sync["curated"]:
             self.assertTrue((ROOT / "plugins/interfaces/skills" / path).is_file(), path)
 
+    def test_every_shipped_reference_path_resolves(self) -> None:
+        taste = _skill_sync_module("taste")
+        root = ROOT / "plugins/interfaces/skills/design-engineering"
+        dangling: dict[str, set[str]] = {}
+        for path in sorted(root.rglob("*")):
+            if not path.is_file() or path.suffix not in taste.TEXT_SUFFIXES:
+                continue
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            for mention in re.findall(r"references/[A-Za-z0-9_./-]+\.md", text):
+                if not (root / mention).is_file():
+                    dangling.setdefault(str(path.relative_to(root)), set()).add(mention)
+        self.assertEqual({}, dangling, "a shipped file names a reference path that does not exist")
+
     def test_scene_library_absence_is_stated_not_implied(self) -> None:
         router = ROOT / "plugins/interfaces/skills/design-engineering"
         references = router / "references"
