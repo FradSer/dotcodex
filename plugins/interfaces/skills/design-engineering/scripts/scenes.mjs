@@ -3,7 +3,7 @@
 //
 //   node scenes.mjs <url | path/to/file.html> [--out DIR] [--steps 10] [--scene "#id"] [--wait 900]
 //
-// For each <section class="scene"> (references/scenes.md): the screen before it, 0, 10, … 100% of its
+// For each <section class="scene"> (references/motion/scenes.md): the screen before it, 0, 10, … 100% of its
 // hold, and the screen after it, on desktop (1440x900) and on a phone (390x844), as labelled contact
 // sheets; then the reduced-motion page screen by screen. Prints each scene's height in screens, frame
 // timing while the page is wheeled through its scenes, and console errors. Read every sheet it writes.

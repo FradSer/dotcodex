@@ -350,7 +350,7 @@ the first study.
 For dashboards and app screens (v2.1), a separate study of 23 real product screens chosen by the
 owner (17 products, 17 light and 6 dark, at 1440–1512px): each screen measured from its pixels by a
 reader with full-resolution crops, six cross-cutting reports (shell, data and charts, tables and
-forms, visual language, taste, styles), and a synthesis into `references/app-screens.md` and
+forms, visual language, taste, styles), and a synthesis into `references/app-screens/overview.md` and
 `library/app.json` (seven styles, five shells, screen patterns). The screenshots stay private; the
 skill carries only the measurements and the rules. Blind test rounds of app screens built with and
 without the skill then shaped the warnings at the top of that file.

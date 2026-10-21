@@ -1,6 +1,6 @@
 /* design engineering / app.css
    A neutral foundation for app screens (dashboards, admin, settings, inboxes), set to the defaults
-   measured in the study of real product screens (references/app-screens.md). Copy it into the project,
+   measured in the study of real product screens (references/app-screens/overview.md). Copy it into the project,
    replace the token values with the ones on the app sheet (draw.mjs --app), and build on top.
    Delete what you do not use. It has no brand of its own: neutral grounds, one quiet line, one accent. */
 
@@ -20,7 +20,7 @@
   --accent: #1f6f5c;          /* one hue: data, focus, the selected thing */
   --primary: #1d1f20;         /* the primary button is near-black unless the style says otherwise */
   --primary-ink: #ffffff;
-  --positive: #247b50; --negative: #c4242a; --warning: #92400e;  /* references/app-screens.md §9.5; a green accent is also --positive */
+  --positive: #247b50; --negative: #c4242a; --warning: #92400e;  /* references/app-screens/overview.md §9.5; a green accent is also --positive */
   --pill-positive-bg: #dcfae5; --pill-positive-ink: #04250e;
   --pill-negative-bg: #ffedea; --pill-negative-ink: #831c1e;
   --pill-warning-bg: #fffbeb; --pill-warning-ink: #92400e;

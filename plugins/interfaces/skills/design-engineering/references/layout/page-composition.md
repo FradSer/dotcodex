@@ -222,7 +222,7 @@ points this way, including several above 7.5.
 - **Break the system once.** After the page has established its rule, one planned exception (a single
   centred line, one inverted section, one image at a different scale) is what makes the rule visible.
 - **Short pages are fine.** A quarter of the studied sites are one or two screens. Do not add sections
-  to seem complete; each one must carry a claim (see `references/writing/overview.md` §1).
+  to seem complete; each one must carry a claim (see `references/writing/page-copy.md` §1).
 
 ## 7. Navigation
 

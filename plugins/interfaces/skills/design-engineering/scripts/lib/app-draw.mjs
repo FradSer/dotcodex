@@ -137,7 +137,7 @@ function render(s) {
   if (s.input.brief) p(`Brief: ${s.input.brief}`);
   p();
   p('This is the style for this product. Adopt it whole and keep its move intact; everything the sheet does not fix comes from the');
-  p('shared defaults in references/app-screens.md. Redraw only for a reason you can state (it contradicts the brand, or the product is');
+  p('shared defaults in references/app-screens/overview.md. Redraw only for a reason you can state (it contradicts the brand, or the product is');
   p('used in a way the style does not suit) and say why in your report. The values were measured on real product screens: use them');
   p('as given rather than rounding them towards your habits.');
   p();
@@ -146,7 +146,7 @@ function render(s) {
   if (st.avoid?.length) p('**Off-style here:** ' + st.avoid.join('; ') + '.');
   if (st.basis) p(`Distilled from ${st.basis}.${st.notes ? ' ' + st.notes : ''}`);
   p();
-  // the style makes a screen correct; its face makes it this product's (references/app-screens.md, §2.3)
+  // the style makes a screen correct; its face makes it this product's (references/app-screens/overview.md, §2.3)
   if (st.identity?.length) {
     p('**Its face.** Choose one of these (or one of your own of the same weight) before you build, write it in your notes next to');
     p('the screen\'s question, and check that it shows on the first screen. Without one the screen reads as a well-applied kit.');
@@ -187,7 +187,7 @@ function render(s) {
   p('## 5. Screens');
   for (const sc of s.screens) {
     p();
-    if (!sc.pattern) { p(`### ${sc.name}`); p('No pattern in the library for this screen. Compose it from the rules in references/app-screens.md.'); continue; }
+    if (!sc.pattern) { p(`### ${sc.name}`); p('No pattern in the library for this screen. Compose it from the rules in references/app-screens/overview.md.'); continue; }
     p(`### ${sc.name} — ${sc.pattern.name}`); p(sc.pattern.blueprint); if (sc.pattern.phone) p(`On a phone: ${sc.pattern.phone}`);
   }
   p();

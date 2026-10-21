@@ -1,4 +1,4 @@
-// design engineering / scenes / stage.js — the shared stage every scroll scene runs on (references/scenes.md).
+// design engineering / scenes / stage.js — the shared stage every scroll scene runs on (references/motion/scenes.md).
 //
 // A scene is a tall section whose stage sticks to the viewport while the page scrolls past it; a GSAP
 // timeline is scrubbed by that scroll. The page always scrolls natively (no wheel capture), the

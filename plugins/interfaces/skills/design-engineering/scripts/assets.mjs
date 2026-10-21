@@ -680,7 +680,7 @@ async function search(query, opts) {
   console.log('');
   if (results.every((r) => r.error)) {
     console.log('No source could be reached. Check the network and try again; if this machine has no internet access, draw the');
-    console.log('pictures instead (references/imagery.md) and say in your report that the open collections could not be searched.');
+    console.log('pictures instead (references/imagery/overview.md) and say in your report that the open collections could not be searched.');
     return 1;
   }
   if (!shown && opts.video) {
@@ -819,7 +819,7 @@ async function getVideo(it, src, id, opts) {
   console.log(`  page     ${it.page}`);
   console.log(`  credit   ${entry.credit}`);
   console.log(`  markup   <video autoplay muted loop playsinline preload="metadata"${entry.poster ? ` poster="${esc(entry.poster)}"` : ''}${w ? ` width="${w}" height="${h}"` : ''} aria-hidden="true"><source src="${esc(entry.file)}" type="${head.type}"></video>`);
-  console.log('           (a silent loop is decoration: pause it or show the poster under prefers-reduced-motion; references/imagery.md "Video")');
+  console.log('           (a silent loop is decoration: pause it or show the poster under prefers-reduced-motion; references/imagery/overview.md "Video")');
   for (const x of entry.notes) console.log(`  note     ${x}`);
 }
 async function getAll(refs, opts) {

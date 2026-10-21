@@ -86,12 +86,12 @@ against 57% of weak ones.
 | Tell | Status | Do instead |
 | --- | --- | --- |
 | Headline as a full sentence at display size, three or four lines | banned (over two lines) | A title of about five words; the rest goes below |
-| Stock section order: hero, logos, features, testimonial, pricing, CTA | no rule; see references/writing/overview.md §1 | The order of the argument |
+| Stock section order: hero, logos, features, testimonial, pricing, CTA | no rule; see references/writing/page-copy.md §1 | The order of the argument |
 | Every section the same layout family | references/page-build/critique.md pass 9 | Different composition per section, from the sheet |
 | Everything centred | warned over 72% | Left-anchored, one centred moment |
 | One medium border radius (12–16px) on everything | none | Square or fully round, chosen once |
 | Nine nearly equal font sizes | warned over 9 | Five sizes, far apart |
-| Invented social proof: logos, quotes, star rows, "10,000+ teams" | references/writing/overview.md §5 | Real proof, or none |
+| Invented social proof: logos, quotes, star rows, "10,000+ teams" | references/writing/page-copy.md §5 | Real proof, or none |
 | Text or a CSS box where a picture belongs | references/page-build/critique.md cap | A real picture, or a design that needs none |
 
 ## 6. Copy tells
@@ -99,7 +99,7 @@ against 57% of weak ones.
 Flagged by `lint.mjs`: the genre's verbs and adjectives (unlock, supercharge, seamless, elevate,
 effortless, cutting-edge, all-in-one …); the correction ("not just X, it's Y"); tricolon headlines;
 "Get started" and "Learn more" as labels; more than a handful of em dashes; lorem ipsum. See
-`references/writing/overview.md` §6.
+`references/writing/page-copy.md` §6.
 
 ## 7. Motion tells
 

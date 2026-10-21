@@ -10,7 +10,7 @@ import { join, extname, relative, resolve } from 'node:path';
 
 const args = process.argv.slice(2);
 const asJson = args.includes('--json');
-// App screens (references/app-screens.md) keep quiet table and panel lines, faint shadows, data labels
+// App screens (references/app-screens/overview.md) keep quiet table and panel lines, faint shadows, data labels
 // and their own typefaces; a sheet dealt with draw.mjs --app switches this on by itself.
 let appMode = args.includes('--app');
 try { if (JSON.parse(readFileSync('.design-engineering/direction.json', 'utf8')).kind === 'app') appMode = true; } catch {}
