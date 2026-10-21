@@ -9,14 +9,68 @@ Feature: Mirrored plugin skills remain safe and discoverable
     And its sidecar requires the lark-cli binary and explicitly invokes lark
     And the router points agents to shared authentication before any operation
 
-  Scenario: Interfaces exposes one router with all upstream reference packs
+  Scenario: Interfaces exposes one router with every domain and mode reference
     Given the Interfaces mirrored skill tree
     When Codex metadata is inspected
     Then only design-engineering is independently discoverable
-    And all thirteen upstream workflows and their resources remain available as references
+    And all twelve quality domains and seven mode references remain available
     And the local design-engineering router is preserved
-    And each reference pack is linked from the router and has no nested SKILL.md
+    And each quality domain and mode reference is linked from the router and has no nested SKILL.md
     And its sidecar supplies an explicit prompt and allows matching review requests
+
+  Scenario: Interfaces dissolves every upstream namespace by subject
+    Given the Interfaces mirrored skill tree
+    When the reference tree is inspected
+    Then no reference directory is named after an upstream or its author
+    And retention workflows live inside the domain that owns their subject
+    And animation topics live under the motion domain rather than the ui domain
+
+  Scenario: Every retained upstream workflow is reachable from its owning domain
+    Given the Interfaces mirrored skill tree
+    When the reference tree is inspected
+    Then every retained workflow has an overview and its supporting resources
+    And the overview of its owning domain links it
+    And no workflow keeps its own discoverable entry point
+
+  Scenario: Design taste content lands in the domains that own its subject
+    Given the complete design taste upstream
+    When the Interfaces mirror is rebuilt
+    Then page build guidance holds the run, the house rules and the critique method
+    And imagery, app screen and study evidence content each have their own domain
+    And the study numbers are stated once and cited from the domains that use them
+    And every upstream reference file is either derived, consumed or explicitly dropped
+
+  Scenario: An upstream claim about unpublished files is corrected, not repeated
+    Given a scene library and its per-scene demo pages that upstream has not published
+    When the Interfaces mirror is rebuilt
+    Then no reference claims a scene demo page
+    And the scene references state that the library has not shipped
+    And the draw tool reports that no scene library exists
+
+  Scenario: A required correction cannot go silent
+    Given a locally declared correction of upstream wording
+    When that upstream wording changes
+    Then the build fails and names the unmatched correction
+    And no stale claim reaches the installed tree
+
+  Scenario: Upstream inputs behind a local file are watched for drift
+    Given a local reference file that merges upstream content by hand
+    When that upstream file changes
+    Then the drift check reports the file and fails before replacing installed content
+    And the local reference file is never overwritten by the transform
+
+  Scenario: Runtime brand of the ingested tooling becomes local
+    Given the design taste scripts and their documentation
+    When the mirror is rebuilt
+    Then their working directory, history variable, scratch variable and escape-hatch comment carry the local skill name
+    And the eval cases name the installed skill
+    And the upstream project URL stays only as provenance in the user agent
+
+  Scenario: A locally owned file survives every sync
+    Given a hand-merged reference whose upstream file keeps the same name
+    When the mirror is synchronized with unchanged upstream content
+    Then the installed file keeps its local content
+    And the candidate tree never carries that path
 
   Scenario: Derived mirrors are checked without mutating local routers
     Given a denested or reference-packed mirror
@@ -27,7 +81,9 @@ Feature: Mirrored plugin skills remain safe and discoverable
     Given the Lark and Interfaces sync documents
     When source provenance is inspected
     Then each document names its upstream repository, branch, source path and commit field
+    And the Interfaces document names all three of its upstreams
     And each document explains the local transformation and router preservation rule
+    And the Interfaces document names the local files that a sync must never overwrite
 
   Scenario: Cross-skill links remain valid at every nesting depth
     Given a mirrored reference nested inside a sub-skill
@@ -81,13 +137,13 @@ Feature: Mirrored plugin skills remain safe and discoverable
     Then the URL parameter remains variant and the skill reference becomes a local path
     And variant generation loads the full upstream escalation triggers
 
-  Scenario: Two upstreams share one coherent Interfaces entry
-    Given complete Jakub interface workflows and Emil design engineering workflows
+  Scenario: Three upstreams share one coherent Interfaces entry
+    Given complete Jakub interface workflows, Emil design engineering workflows and design taste content
     When the combined mirror is rebuilt
     Then only design-engineering is discoverable
-    And every Emil body and supporting resource remains in a namespaced reference pack
-    And animation, prototypes and stress workflows complement the existing quality review
-    And malformed second-upstream content cannot replace installed references
+    And every upstream body and supporting resource remains reachable by subject
+    And animation, prototypes, stress and page build workflows complement the existing quality review
+    And malformed content from any upstream cannot replace installed references
 
   Scenario: Incomplete upstream router cannot replace the combined mirror
     Given missing or malformed better-interface discovery metadata upstream

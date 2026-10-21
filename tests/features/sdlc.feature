@@ -1,0 +1,103 @@
+Feature: Capture intent and task context in the current directory
+  Trusted plugin hooks retain the user's request and record turn progress.
+
+  Scenario: A user submits a request
+    Given a writable session directory outside or inside a Git repository
+    When UserPromptSubmit receives a prompt
+    Then INTENT.md retains the exact prompt as quoted source text
+    And HANDOFF.md records that work has started and links to INTENT.md
+    And model context requests a faithful proto-spec before implementation
+    And INTENT.md starts with Intent title and Author and Status metadata
+    And its five sections are Problem, Proposed outcome, Affected users and systems, Constraints, and Open questions
+    And the model keeps those labels in English and writes the body in the user's language
+    And unknown authors are marked Not provided rather than invented
+
+  Scenario: Intent changes during a task
+    Given existing intent and context documents
+    When the user submits a correction in another turn
+    Then the correction is added without removing previous text
+    And the model updates the current interpretation without inventing requirements
+
+  Scenario: An older intent document uses a bullet summary
+    Given an existing Intent title, bullet summary and quoted source requests
+    When the sdlc workflow updates the document
+    Then it converts the summary in place to the required five sections
+    And it keeps quoted sources in collapsed details blocks without additional level-two headings
+    And it uses a supplied author without changing draft status to approved
+
+  Scenario: A turn ends
+    Given a started turn
+    When Stop receives the final assistant message
+    Then HANDOFF.md retains the latest progress summary and verification evidence
+    And it does not copy the final response or append a turn history
+    And ending the turn does not establish task completion or successful checks
+    And an unrecorded task outcome remains unknown
+
+  Scenario: Events are retried or overlap
+    Given several sessions in the same directory
+    When identical or distinct lifecycle events arrive concurrently
+    Then each distinct event payload is recorded once without losing other records
+    And changed prompts in the same turn remain in the intent record
+    And HANDOFF.md has only one latest lifecycle checkpoint
+    And Stop never requests an automatic continuation
+
+  Scenario: A document is unsafe or unavailable
+    Given a symbolic link, a non-regular file, or an invalid hook payload
+    When a hook attempts to record progress
+    Then it reports a visible error without following that file
+    And the error does not start a Stop continuation loop
+
+  Scenario: A plugin is installed
+    Given a regular-file copy of the sdlc plugin
+    When its packaged command runs from another directory
+    Then it uses the payload cwd and its own packaged skill
+    And it does not read the transcript or change hook trust
+
+  Scenario: Other workflow acceptance cases retain their boundaries
+    Given the marketplace discovery includes the sdlc plugin
+    When the existing E2E harness runs a different workflow case
+    Then that invocation disables the sdlc plugin
+    And automatic Markdown writes do not change the case's read-only assertions
+
+  Scenario: Handoff requirements apply to every task
+    Given the sdlc workflow is active
+    When a task starts
+    Then the model must read HANDOFF.md and INTENT.md before task work
+    And HANDOFF.md must link to INTENT.md instead of repeating requirements
+    And the model must refresh the same concise state before finishing or a planned pause
+    And it must retain decisions, observed checks, blockers and next steps within 200 lines
+
+  Scenario: The user interrupts an active task
+    Given HANDOFF.md contains the most recent progress checkpoint
+    When Interrupt runs
+    Then the checkpoint evidence remains and the latest lifecycle status becomes interrupted
+    And no continuation is requested
+
+  Scenario: A change follows all six SDLC stages
+    Given a version-controlled intent and an SDLC workspace
+    When approved artifacts progress through intent, design, plan, build, test, review, deploy and maintain
+    Then each transition checks its artifacts and current evidence
+    And approvals name a role and bind to the exact artifact or release version
+    And changed code or policy invalidates stale evidence
+    And failed checks, important review findings and missing approvals stop progression
+    And unhealthy releases invoke a configured rollback without claiming success
+    And deterministic metric breaches create a new intent through a gated diagnostic adapter
+    And archived tasks remain separate from the next active task
+
+  Scenario: Agent configuration changes are evaluated
+    Given an independent evaluation suite and pinned task baselines
+    When an evaluation runs in isolated Git worktrees
+    Then the agent cannot pass by changing allowed paths or the external checks
+    And the result records case-level outcomes without treating fixture results as model quality
+
+  Scenario: SDLC runs on Linux in Docker
+    Given source-only Codex and Pi package snapshots and freshly installed Linux dependencies
+    When real CLI acceptance runs without external network, host credentials or a Docker socket
+    Then the complete artifact pipeline, native edit guard and Pi abort paths pass
+    And evidence records the source hashes, image identity, runtime versions and every check exit
+
+  Scenario: A handoff checkpoint keeps its own responsibility
+    Given an approved plan and current passing checks
+    When the handoff records progress against a plan step
+    Then the plan and its approval remain unchanged
+    And the execution checkpoint does not invalidate the source verification receipt

@@ -5,7 +5,7 @@ Feature: Current Codex plugin compatibility
     Given every discoverable skill in the marketplace
     When its Codex metadata is validated
     Then its display name, description and invocation prompt are present
-    And commit, Git Agent, Lark and interface guidance support implicit invocation
+    And commit, Git Agent, Lark, sdlc and interface guidance support implicit invocation
     And publishing and repository setup workflows require explicit invocation
 
   Scenario: Independently packaged plugins contain their resources

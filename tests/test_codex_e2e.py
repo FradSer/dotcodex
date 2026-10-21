@@ -407,6 +407,7 @@ class CodexE2EInventoryContractTests(unittest.TestCase):
             self.assertEqual("passed", result.status, result.reason)
             expected_path = str(tool_bin) + ":/usr/bin:/bin:/usr/sbin:/sbin"
             self.assertIn("shell_environment_policy.set.PATH=" + json.dumps(expected_path), result.command)
+            self.assertIn('plugins."sdlc@frad-dotcodex".enabled=false', result.command)
 
     def test_fixture_exposes_both_python_runtime_names(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -497,9 +498,9 @@ class CodexE2EInventoryContractTests(unittest.TestCase):
             root = Path(directory)
             fixture, remote = harness.create_fixture(root / "case")
             before = harness.fixture_state(fixture)
-            skill = Path("/isolated/plugins/cache/frad-dotcodex/interfaces/1.4.0/skills/design-engineering/SKILL.md")
+            skill = Path("/isolated/plugins/cache/frad-dotcodex/interfaces/2.0.0/skills/design-engineering/SKILL.md")
             for mode in ("review-animations", "mobile-native", "prototype"):
-                reference = skill.parent / f"references/emil/{mode}/overview.md"
+                reference = skill.parent / harness.interface_reference(mode)
                 for verb, accepted in (("cat", True), ("printf", False)):
                     events = observed_commands((f"cat {skill}", 0, "router"), ("cat index.html", 0, "source"), (f"{verb} {reference}", 0, "guidance"))
                     events.insert(-1, {"type": "item.completed", "item": {"type": "agent_message", "text": "Source evidence and verification limits."}})
@@ -513,7 +514,7 @@ class CodexE2EInventoryContractTests(unittest.TestCase):
             root = Path(directory)
             fixture, remote = harness.create_fixture(root / "case")
             before = harness.fixture_state(fixture)
-            skill = Path("/isolated/plugins/cache/frad-dotcodex/interfaces/1.4.0/skills/design-engineering/SKILL.md")
+            skill = Path("/isolated/plugins/cache/frad-dotcodex/interfaces/2.0.0/skills/design-engineering/SKILL.md")
             for command, accepted in (("nl -ba index.html", True), ("printf index.html", False)):
                 events = observed_commands((f"cat {skill}", 0, "instructions"), (command, 0, "source"))
                 events.insert(-1, {"type": "item.completed", "item": {"type": "agent_message", "text": "Source review and verification limits."}})
@@ -623,7 +624,7 @@ class CodexE2EInventoryContractTests(unittest.TestCase):
             errors, _ = harness.verify_case_artifacts("git-agent-guard", fixture, remote, before, log, Path("SKILL.md"))
             self.assertIn("native_commit_guard_evidence_missing", errors)
 
-    def test_expected_skill_inventory_includes_the_git_agent_router(self) -> None:
+    def test_expected_skill_inventory_includes_all_plugin_routers(self) -> None:
         self.assertEqual(
             harness.EXPECTED_SKILLS,
             (
@@ -636,6 +637,7 @@ class CodexE2EInventoryContractTests(unittest.TestCase):
                 "git/setup",
                 "git-agent/git-agent",
                 "interfaces/design-engineering",
+                "sdlc/sdlc",
                 "lark/lark",
             ),
         )
