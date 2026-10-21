@@ -1,7 +1,7 @@
 {
   "name": "interfaces",
-  "version": "1.5.1",
-  "description": "Agent skills for building great product interfaces, from typography and color to accessibility and UX writing.",
+  "version": "2.0.0",
+  "description": "Agent skills for building great product interfaces, from typography and color to accessibility, motion, imagery and UX writing.",
   "author": {
     "name": "Jakub Krehel",
     "email": "jakub@kbo.sk"
@@ -15,6 +15,8 @@
     "typography",
     "colors",
     "layout",
+    "motion",
+    "imagery",
     "writing",
     "interface",
     "review"
@@ -23,8 +25,8 @@
   "interface": {
     "displayName": "Interfaces",
     "shortDescription": "Skills for building great product interfaces.",
-    "longDescription": "One design-engineering skill combines Jakub Krehel\u2019s interface quality workflows with Emil Kowalski\u2019s design engineering taste: coherent visual choices, purposeful motion, accessible interactions and working prototypes. Both upstreams remain complete reference packs behind a single router.",
-    "developerName": "Jakub Krehel and Emil Kowalski",
+    "longDescription": "One design-engineering skill combines three upstreams behind a single router: Jakub Krehel\u2019s interface quality domains, Emil Kowalski\u2019s design engineering and motion workflows, and the design taste study with its art-direction tooling. Each reference lives in the domain that owns its subject, so coherent visual choices, purposeful motion, accessible interactions, real imagery and working prototypes read as one skill.",
+    "developerName": "Jakub Krehel, Emil Kowalski and Leonxlnx",
     "category": "Development",
     "capabilities": [],
     "defaultPrompt": [

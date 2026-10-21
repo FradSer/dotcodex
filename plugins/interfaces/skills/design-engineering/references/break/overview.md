@@ -78,3 +78,7 @@ The page is half the report, so it outlives the findings table. Leave it running
 | The viewport resized scenario by scenario | Widths are fixed containers on the page; one load shows them all |
 | A break in the table but unmarked on the page | Note it under the scenario's label; the page reads as the report on its own |
 | Page deleted in the same turn as the report | The page is half the report; delete only on the user's word |
+
+## Hostile data
+
+`references/break/break-ui/overview.md` extends this file's scenarios with hostile real content: the worst realistic value for everything the surface renders, behind a toggle against the demo data. Its catalog supplies the fixtures. Observe the tested component before changing it; the harness and evidence contract in this file still own the run.

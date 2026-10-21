@@ -1,5 +1,11 @@
 # Interfaces 1.4.0 — integrated design engineering
 
+> Superseded by the 2.0.0 mirror: upstream workflows are no longer kept in a
+> `references/emil/` pack. Each one now lives in the domain that owns its
+> subject, and animation topics moved from `ui` to `motion`. See
+> [plugins/interfaces/SYNC.md](../../plugins/interfaces/SYNC.md). This record is
+> kept as the state that version 1.4.0 shipped.
+
 The sole discoverable skill remains `interfaces:better-interface`. It combines
 Jakub Krehel's eleven quality/review workflows with Emil Kowalski's fourteen
 design engineering workflows, rather than exposing another skill or adding a

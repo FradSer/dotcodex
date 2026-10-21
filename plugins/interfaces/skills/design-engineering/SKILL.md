@@ -7,19 +7,21 @@ description: "Design, build, polish or review product interfaces with coherent v
 
 Build or review the whole experience: establish the product’s personality and interaction needs, make deliberate visual and motion choices, then test those choices against usability and accessibility. Design taste and interface correctness inform the same decisions, not separate audits.
 
-This skill owns orchestration only. Accessibility rules belong to `references/accessibility/overview.md`; structure to `references/layout/overview.md`; copy to `references/writing/overview.md`; type to `references/typography/overview.md`; color to `references/colors/overview.md`; visual polish and motion to `references/ui/overview.md`. Never duplicate or override their rules here.
+This skill owns orchestration only. Accessibility rules belong to `references/accessibility/overview.md`; structure to `references/layout/overview.md`; copy to `references/writing/overview.md`; type to `references/typography/overview.md`; color to `references/colors/overview.md`; surfaces and icons to `references/ui/overview.md`; everything that moves to `references/motion/overview.md`; pictures to `references/imagery/overview.md`; platform behaviour to `references/platform/overview.md`; technical drawings to `references/technical-drawing/overview.md`; the numbers behind the rules to `references/evidence/overview.md`. Never duplicate or override their rules here.
 
 ## Route the requested capability
 
-This is the only discoverable Interfaces skill. The other upstream skills are
-reference workflows, not separately installed commands. Choose the requested
-mode before reviewing; do not turn an explanation, variant build or stress test
+This is the only discoverable Interfaces skill. Every other reference is a
+domain or a mode, not a separately installed command. Choose the requested mode
+before reviewing; do not turn an explanation, a variant build or a stress test
 into a holistic review.
 
 | Request | Read and apply | Output contract |
 | --- | --- | --- |
-| Holistic screen/flow review | Six domain references below | This router's quick/full review format |
-| One domain only | Matching accessibility, layout, writing, typography, colors or ui reference | That domain's reporting format |
+| Holistic screen/flow review | The quality domains below | This router's quick/full review format |
+| One domain only | The matching domain reference | That domain's reporting format |
+| Build or redesign a public page | [Page build](references/page-build/overview.md), plus the domains it names | That mode's run, gate and report |
+| Build an app screen | [App screens](references/app-screens/overview.md) | That mode's own run, rules and checks |
 | Explain construction or animation | [Explanation](references/explain-interface/overview.md) | Evidence-based explanation; no review verdict |
 | Build design alternatives | [Variants](references/variant/overview.md), its picker reference, and the escalation triggers in [upstream.md](upstream.md) | Working candidates and tradeoffs; user chooses |
 | Implement supplied design frames | [Build design](references/build-design/overview.md) and its source-tool guidance | Scoped implementation, measured comparison and disclosed deviations |
@@ -62,14 +64,14 @@ mentions an owning skill, load the corresponding domain reference below.
 ## Combine taste with interface quality
 
 For design, implementation, polish and visual review, read the relevant sections
-of [Design Engineering](references/emil/emil-design-eng/overview.md): core
+of [Craft principles](references/ui/craft-principles.md): core
 philosophy, component principles and cohesion. Use the existing product, audience,
 frequency of use and neighboring surfaces to choose a coherent direction before
 changing type, spacing, surfaces or motion. Explain consequential choices through
 what they help users perceive or do. Preserve a deliberate brand or density;
 personal taste alone is not a defect.
 
-Use the six quality domains to constrain and refine that direction. A beautiful
+Use the quality domains to constrain and refine that direction. A beautiful
 surface must still communicate hierarchy, survive real content and provide focus,
 contrast, usable targets and reduced motion. When motion is relevant, decide
 whether it earns its repetition cost before choosing easing or duration. A
@@ -77,49 +79,41 @@ frequent keyboard workflow may need immediate feedback; a rare state change may
 benefit from continuity. Test interruption and reduced motion, not just the happy
 path. Do not add motion merely to demonstrate the new references.
 
+A page built from a brief carries its own house rules, which
+[Page build](references/page-build/overview.md) states and scopes to that mode
+alone. Everywhere else, the domain rules here and the project's own conventions
+govern, and platform accessibility always takes precedence over a stylistic
+absolute.
+
 ### Choose one workflow, add the relevant craft lens
+
+Each domain reference routes to the workflows it owns. These are the entries to
+reach for when the request names one of them.
 
 | Task | Additional reference | Relationship to the existing workflow |
 | --- | --- | --- |
-| Build or refine web motion | [Animate](references/emil/animate/overview.md) | Apply domain accessibility and UI constraints while implementing the requested interaction |
-| React Native / Expo gestures or motion | [Animate Expo](references/emil/animate-expo/overview.md) | Use native thread/gesture guidance instead of web CSS recipes |
-| Review specific motion | [Review Animations](references/emil/review-animations/overview.md) and its standards | Use its motion evidence; consolidate duplicates with UI findings |
-| Plan improvements across existing motion | [Improve Animations](references/emil/improve-animations/overview.md) and audit/template | Produce plans; do not silently implement them |
-| Find worthwhile new motion | [Opportunities](references/emil/find-animation-opportunities/overview.md) | Read-only proposals, including what should stay instant |
-| Describe an animation precisely | [Vocabulary](references/emil/animation-vocabulary/overview.md) | Translate the desired feel into implementation decisions |
-| Explore alternatives | [Prototype](references/emil/prototype/overview.md) | Extend the existing variant workflow with genuine divergence and an isolated surface; use one picker, not two |
-| Stress real content and states | [Break UI](references/emil/break-ui/overview.md) and catalog | Extend the existing break scenarios with hostile data; observe before changing the tested component |
-| Mobile web / PWA interactions | [Mobile Native](references/emil/mobile-native/overview.md) | Combine browser/device behavior with accessibility and layout checks |
-| Explicit Apple-inspired interface | [Apple Design](references/emil/apple-design/overview.md) | Translate relevant principles for the actual platform; do not impose this aesthetic on unrelated products |
-| Choose a UI dependency | [Library Selection](references/emil/pick-ui-library/overview.md) | Check existing dependencies and current official APIs; preserve user choice and avoid unrequested replacement |
-| Implement or troubleshoot Sonner | [Sonner](references/emil/ask-sonner/overview.md) and API | Load only when the project uses or requests Sonner |
-| Swift interface implementation | [Swift](references/emil/write-swift/overview.md) | Supporting implementation guidance; do not broaden a UI request into unrelated Swift work |
+| Build or refine web motion | [Motion](references/motion/overview.md) → `references/motion/animate/overview.md` | Apply domain accessibility and UI constraints while implementing the requested interaction |
+| React Native / Expo gestures or motion | `references/motion/animate-expo/overview.md` | Use native thread/gesture guidance instead of web CSS recipes |
+| Diagnose a dropping animation | `references/motion/animation-performance/overview.md` | Find which frame misses its budget before changing the easing |
+| Review specific motion | `references/motion/review-animations/overview.md` and its standards | Use its motion evidence; consolidate duplicates with UI findings |
+| Plan improvements across existing motion | `references/motion/improve-animations/overview.md` and audit/template | Produce plans; do not silently implement them |
+| Find worthwhile new motion | `references/motion/find-animation-opportunities/overview.md` | Read-only proposals, including what should stay instant |
+| Describe an animation precisely | `references/motion/animation-vocabulary/overview.md` | Translate the desired feel into implementation decisions |
+| Explore alternatives | [Variants](references/variant/overview.md) → `references/variant/prototype/overview.md` | Extend the existing variant workflow with genuine divergence and an isolated surface; use one picker, not two |
+| Stress real content and states | [Break](references/break/overview.md) → `references/break/break-ui/overview.md` and catalog | Extend the existing break scenarios with hostile data; observe before changing the tested component |
+| Mobile web / PWA interactions | `references/platform/mobile-native/overview.md` | Combine browser/device behavior with accessibility and layout checks |
+| Explicit Apple-inspired interface | `references/platform/apple-design/overview.md` | Translate relevant principles for the actual platform; do not impose this aesthetic on unrelated products |
+| Implement a Swift interface | `references/platform/write-swift/overview.md` | Supporting implementation guidance; do not broaden a UI request into unrelated Swift work |
+| Choose a UI dependency | `references/ui/library-selection.md` | Check existing dependencies and current official APIs; preserve user choice and avoid unrequested replacement |
+| Implement or troubleshoot Sonner | `references/ui/sonner.md` and its API | Load only when the project uses or requests Sonner |
+| Find, credit or treat a picture | [Imagery](references/imagery/overview.md) | Search open collections, respect licences, keep the credit on the page |
+| Draw a physical object precisely | [Technical drawing](references/technical-drawing/overview.md) | Build the geometry, inspect the render, package the viewer page |
+| Quote a measured number | [Evidence](references/evidence/overview.md) → [the study](references/evidence/study.md) | Cite the study rather than restating a figure |
 
-The reference bodies preserve upstream standalone instructions for provenance.
-Their greeting-only initial responses, skill names and explicit-invocation metadata
+The reference bodies preserve upstream workflow instructions for provenance.
+Their greeting-only initial responses and explicit-invocation metadata
 are not a second discovery or conversational protocol: follow the actual request
-through this router. Load named Emil workflows from the table above.
-
-For stress testing, the existing Break workflow owns the harness and evidence
-contract: put supported cases and width constraints on one scenario page, observe
-that page, and report only failures actually seen. Emil's catalog enriches the
-schema-backed fixtures; it does not turn inferred CSS risks into observed failures
-or authorize extra viewport/zoom runs. If broader device testing is requested,
-perform and report those runs separately. Preserve the original tested component;
-fixing it is a subsequent implementation task unless requested together.
-
-The chosen task owns its output. Holistic and change reviews keep their existing
-severity, scope and verdict contracts; use a Before/After/Why table within craft
-recommendations when useful, not a second competing verdict. Motion-only requests
-use the motion workflow's report. Prototypes use the existing URL selection and
-focus-scoped shortcuts even if an upstream picker example binds global character
-keys. Keep every candidate accessible and working, and let the user choose before
-promotion. Implement only within the request's scope. Reviews and opportunity searches stay
-read-only. Improvement planning may write requested plan documents, but must not
-modify application source or execute those plans; explicit no-write preparation
-requests remain no-write. User requirements and platform
-accessibility take precedence over stylistic absolutes or copied examples; explain
-any consequential tradeoff and verify it on the available platform.
+through this router. Load named workflows from the domain reference that owns them.
 
 ## Core Principles
 
@@ -130,7 +124,7 @@ Infer the screen, flow, feature, or repository scope from the request and curren
 | Mode | Coverage | Finding cap |
 | --- | --- | --- |
 | `quick` | Primary user path and highest-traffic states; report only `HIGH` and `MEDIUM` issues | 5 |
-| `full` | Entire requested scope across all six domain references, including empty, loading, error, and narrow-width states when present | 15 |
+| `full` | Entire requested scope across all quality domains, including empty, loading, error, and narrow-width states when present | 15 |
 
 If the requested scope is too large to inspect credibly, narrow it to the highest-traffic complete flow and state the boundary. Never imply uninspected surfaces were reviewed.
 
@@ -140,7 +134,7 @@ Identify the framework, styling system, component library, design tokens, suppor
 
 ### 3. Use Domain References as the Sources of Truth
 
-Before reviewing, read all six domain references below. Load and apply every available reference. In `quick` mode, inspect all six domains but spend depth only where the primary flow has evidence. In `full` mode, complete each available domain review before consolidation.
+Before reviewing, read the domain references below. Load and apply every available reference. In `quick` mode, inspect all domains but spend depth only where the primary flow has evidence. In `full` mode, complete each available domain review before consolidation.
 
 Review in this order so foundational failures are not hidden by polish:
 
@@ -150,6 +144,12 @@ Review in this order so foundational failures are not hidden by polish:
 4. `references/typography/overview.md`
 5. `references/colors/overview.md`
 6. `references/ui/overview.md`
+7. `references/motion/overview.md`
+8. `references/imagery/overview.md`
+9. `references/app-screens/overview.md` — only where the scope contains a screen people work in
+10. `references/platform/overview.md` — only where the scope depends on a platform
+11. `references/technical-drawing/overview.md` — only where the scope draws a physical object
+12. `references/evidence/overview.md` — when a finding quotes a measured figure
 
 This skill owns the final response. Apply each domain reference's principles and topic files, then consolidate into the format, shared severity, and finding cap defined in this file.
 
@@ -191,7 +191,7 @@ Treat a review request as read-only. Do not edit source code unless the user als
 
 | Mistake | Fix |
 | --- | --- |
-| Six disconnected domain reports | Consolidate into one ranked findings table |
+| Disconnected domain reports | Consolidate into one ranked findings table |
 | Same issue reported by multiple references | Assign it to the reference that owns the underlying rule |
 | Finding with no exact location | Cite `path/to/file:line` and the current implementation |
 | Visual claim inferred only from source | Inspect the rendered state or mark it not verified |
@@ -200,6 +200,8 @@ Treat a review request as read-only. Do not edit source code unless the user als
 | Missing owning reference silently treated as covered | Mark the domain `Not reviewed` and name the unavailable reference |
 | No rejected candidates | Include the required considered-but-rejected table |
 | Review silently edits code | Stay read-only unless implementation was requested |
+| House rules applied to a product interface or a review | Keep them in the page-build mode, which owns them |
+| Motion judged against a stylistic absolute instead of its repetition cost | Decide from frequency of use, then choose the values |
 | “Approve” with pending actionable findings | Use `Needs changes` or `Block` |
 
 ## Review Output Format
@@ -214,7 +216,7 @@ State the mode, exact scope, stack and styling conventions, and any review bound
 | --- | --- | --- |
 | Accessibility | Files, components, states, or checks | Findings count or `Clear` |
 
-Include all six domains. `Clear` means inspected with no actionable finding; `Not reviewed` must explain why.
+Include every domain you loaded. `Clear` means inspected with no actionable finding; `Not reviewed` must explain why.
 
 ### Findings
 
@@ -224,7 +226,7 @@ Use one table ordered by severity, then reach and leverage:
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | HIGH | Accessibility | `src/Dialog.tsx:42` | `<button><XIcon /></button>` | Add `aria-label="Close"` and hide the icon from the accessibility tree | The icon-only control has no accessible name |
 
-Each row is one root cause. The **Domain** value is the owning domain (accessibility, layout, writing, typography, colors, or ui). Respect the mode's finding cap. If there are no findings, omit the table and state "No actionable interface findings."
+Each row is one root cause. The **Domain** value is the owning domain (accessibility, layout, writing, typography, colors, ui, motion, imagery, app-screens, platform, technical-drawing, or evidence). Respect the mode's finding cap. If there are no findings, omit the table and state "No actionable interface findings."
 
 ### Considered but Rejected
 
@@ -250,7 +252,4 @@ End with exactly one:
 
 ## Upstream provenance
 
-All thirteen upstream workflows are retained as references under this one entry.
-The upstream holistic contract is [upstream.md](upstream.md); its shared review
-format is [review-format.md](review-format.md). Apply them in change-review mode
-as described above, while holistic screen reviews retain this router's format.
+All upstream workflows from all three sources are retained as references under this one entry, grouped by the subject each one owns. The upstream holistic contract is [upstream.md](upstream.md); its shared review format is [review-format.md](review-format.md). Apply them in change-review mode as described above, while holistic screen reviews retain this router's format.

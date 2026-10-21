@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 #
 # Interfaces Skills 同步脚本
-# 从 jakubkrehel/skills 仓库镜像 skills/ 目录到本地 interfaces/skills/
+# 从 jakubkrehel/skills、emilkowalski/skills 与 Leonxlnx/taste-skill 三个上游
+# 镜像到本地 interfaces/skills/，按主题并入而不是按 vendor 分目录
 #
-# Preserve the local router; mirror every upstream workflow as a reference.
+# Preserve the local router and every locally owned reference; mirror every upstream workflow by subject.
 
 set -euo pipefail
 
@@ -17,15 +18,25 @@ NC='\033[0m' # No Color
 UPSTREAM_REPO="https://github.com/jakubkrehel/skills.git"
 UPSTREAM_BRANCH="main"
 UPSTREAM_PATH="skills"
-# 本地路由器 skill（本地自有 SKILL.md，同步时保留；references/ 派生内容整树重建）
+# 第二上游：Emil Kowalski 的设计工程流程
+EMIL_UPSTREAM_REPO="https://github.com/emilkowalski/skills.git"
+# 第三上游：design taste（Leonxlnx/taste-skill），单个 skill 目录
+TASTE_UPSTREAM_REPO="https://github.com/Leonxlnx/taste-skill.git"
+TASTE_UPSTREAM_BRANCH="main"
+TASTE_UPSTREAM_PATH="skills/taste-skill"
+# 本地路由器 skill（本地自有 SKILL.md，同步时保留；其余自有文件由 interfaces-sync.json 声明）
 ROUTER="design-engineering"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 TARGET_DIR="$SCRIPT_DIR/../skills"
 BACKUP_DIR="$SCRIPT_DIR/../../../.backup/interfaces"
+SYNC_JSON="$SCRIPT_DIR/../../../tools/skill-sync/interfaces-sync.json"
+TRANSFORM="$SCRIPT_DIR/../../../tools/skill-sync/interfaces.py"
 TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/dotcodex-interfaces-sync.XXXXXX")"
 
 # 本地保留的顶层条目（不被覆盖）；SYNC.md 位于插件根，不在本树内
 LOCAL_FILES=("$ROUTER")
+# 本地自有路径，由 interfaces-sync.json 声明；main 启动时填充
+OWNED_PATHS=()
 
 log_info()    { printf "${BLUE}[INFO]${NC} %s\n" "$1"; }
 log_success() { printf "${GREEN}[SUCCESS]${NC} %s\n" "$1"; }
@@ -75,10 +86,50 @@ clone_upstream() {
     fi
 
     git clone --depth 1 --filter=blob:none --sparse --branch main \
-        "https://github.com/emilkowalski/skills.git" "$TEMP_DIR/emil" 2>/dev/null
+        "$EMIL_UPSTREAM_REPO" "$TEMP_DIR/emil" 2>/dev/null
     git -C "$TEMP_DIR/emil" sparse-checkout set --skip-checks skills 2>/dev/null
+
+    git clone --depth 1 --filter=blob:none --sparse --branch "$TASTE_UPSTREAM_BRANCH" \
+        "$TASTE_UPSTREAM_REPO" "$TEMP_DIR/taste" 2>/dev/null
+    git -C "$TEMP_DIR/taste" sparse-checkout set --skip-checks "$TASTE_UPSTREAM_PATH" LICENSE 2>/dev/null
+    if [ ! -f "$TEMP_DIR/taste/$TASTE_UPSTREAM_PATH/SKILL.md" ]; then
+        log_error "上流仓库中未找到 $TASTE_UPSTREAM_PATH"
+        return 1
+    fi
+
     log_success "上游文件获取完成"
     return 0
+}
+
+# 本地自有路径（同步不覆盖、不删除，上游漂移由 --drift 报告）
+owned_paths() {
+    uv run --locked --project "$SCRIPT_DIR/../../.." python "$TRANSFORM" --owned
+}
+
+is_owned() {
+    local relative="$1"
+    local owned
+    for owned in "${OWNED_PATHS[@]}"; do
+        [ "$relative" = "$owned" ] && return 0
+        case "$relative" in "$owned"/*) return 0 ;; esac
+    done
+    return 1
+}
+
+# 本地手工并入的文件：上游源文件变化时中止同步，要求人工再并入
+check_curated_drift() {
+    uv run --locked --project "$SCRIPT_DIR/../../.." python "$TRANSFORM" --drift \
+        --jakub "$TEMP_DIR/repo/$UPSTREAM_PATH" \
+        --emil "$TEMP_DIR/emil/skills" \
+        --taste "$TEMP_DIR/taste/$TASTE_UPSTREAM_PATH"
+}
+
+record_curated_drift() {
+    uv run --locked --project "$SCRIPT_DIR/../../.." python "$TRANSFORM" --drift --record \
+        --jakub "$TEMP_DIR/repo/$UPSTREAM_PATH" \
+        --emil "$TEMP_DIR/emil/skills" \
+        --taste "$TEMP_DIR/taste/$TASTE_UPSTREAM_PATH" >/dev/null
+    log_info "已记录本地自有文件的上游摘要"
 }
 
 # 创建备份
@@ -106,13 +157,15 @@ check_diff() {
     log_info "检查文件差异..."
 
     local compare_dir="$TEMP_DIR/refpacked"
-    uv run --locked --project "$SCRIPT_DIR/../../.." python "$SCRIPT_DIR/../../../tools/skill-sync/interfaces.py" "$upstream_skills" "$compare_dir" --emil "$TEMP_DIR/emil/skills" || return 2
+    uv run --locked --project "$SCRIPT_DIR/../../.." python "$TRANSFORM" "$upstream_skills" "$compare_dir" \
+        --emil "$TEMP_DIR/emil/skills" --taste "$TEMP_DIR/taste/$TASTE_UPSTREAM_PATH" || return 2
     upstream_skills="$compare_dir"
 
     # 检查新增和变更的文件
     while IFS= read -r -d '' upstream_file; do
         local rel_path="${upstream_file#"$upstream_skills"/}"
-        [[ "$rel_path" == "$ROUTER/SKILL.md" || "$rel_path" == "$ROUTER/agents/"* ]] && continue
+        is_owned "$rel_path" && continue
+
         local local_file="$TARGET_DIR/$rel_path"
 
         if [ ! -f "$local_file" ]; then
@@ -132,11 +185,10 @@ check_diff() {
 
         local skip=false
         [[ "$rel_path" == .backup* ]] && skip=true
+        is_owned "$rel_path" && skip=true
         for lf in "${LOCAL_FILES[@]}"; do
             [ "$basename" = "$lf" ] && [ "$(dirname "$rel_path")" = "." ] && skip=true && break
         done
-        # 路由器入口与 Codex sidecar 是本地自有文件；references/ 属于派生上游内容，必须比较。
-        [[ "$rel_path" == "$ROUTER/SKILL.md" || "$rel_path" == "$ROUTER/agents/"* ]] && skip=true
         [ "$skip" = true ] && continue
 
         local upstream_file="$upstream_skills/$rel_path"
@@ -182,11 +234,14 @@ sync_files() {
         rm -rf "$item"
     done < <(find "$TARGET_DIR" -maxdepth 1 -mindepth 1 -print0)
 
-    # Rebuild generated router resources and all standalone skills.
-    while IFS= read -r -d '' resource; do
-        [[ "$(basename "$resource")" == SKILL.md || "$(basename "$resource")" == agents ]] && continue
-        rm -rf "$resource"
-    done < <(find "$TARGET_DIR/$ROUTER" -maxdepth 1 -mindepth 1 -print0)
+    # Remove every generated file under the router. Locally owned files are kept
+    # at any depth, including a hand-merged topic file whose upstream name matches.
+    while IFS= read -r -d '' generated; do
+        local relative="${generated#"$TARGET_DIR"/}"
+        is_owned "$relative" && continue
+        rm -f "$generated"
+    done < <(find "$TARGET_DIR/$ROUTER" -type f -print0)
+    find "$TARGET_DIR/$ROUTER" -depth -type d -empty -exec rmdir {} +
     cp -R "$TEMP_DIR/refpacked/." "$TARGET_DIR/"
 
     # 更新 SYNC.md 元数据：同步日期 / 上游分支 / 同步到的 commit
@@ -199,6 +254,7 @@ sync_files() {
         update_sync_md_field "$sync_md" "Last sync" "$today"
         update_sync_md_field "$sync_md" "Synced commit" "$synced_commit"
         update_sync_md_field "$sync_md" "Emil synced commit" "$(git -C "$TEMP_DIR/emil" rev-parse HEAD)"
+        update_sync_md_field "$sync_md" "Taste synced commit" "$(git -C "$TEMP_DIR/taste" rev-parse HEAD)"
         log_info "已更新 SYNC.md (date=$today, commit=$synced_commit)"
     fi
 }
@@ -223,9 +279,13 @@ ${GREEN}示例:${NC}
 
 ${GREEN}上游仓库:${NC}
     $UPSTREAM_REPO (branch: $UPSTREAM_BRANCH, path: $UPSTREAM_PATH)
+    $EMIL_UPSTREAM_REPO (branch: main, path: skills)
+    $TASTE_UPSTREAM_REPO (branch: $TASTE_UPSTREAM_BRANCH, path: $TASTE_UPSTREAM_PATH)
 
 ${GREEN}本地变换:${NC}
-    仅 design-engineering 可发现；全部上游能力保留为参考流程
+    仅 design-engineering 可发现；全部上游能力按主题保留为参考
+    本地自有文件由 tools/skill-sync/interfaces-sync.json 声明，同步不覆盖
+    本地手工并入文件的上游输入变化时，同步以退出码 3 中止
 
 EOF
 }
@@ -264,7 +324,24 @@ main() {
     log_info "开始同步 Interfaces skills..."
 
     check_requirements
+    mapfile_owned=()
+    while IFS= read -r owned_path; do
+        [ -n "$owned_path" ] && mapfile_owned+=("$owned_path")
+    done < <(owned_paths)
+    OWNED_PATHS=("${mapfile_owned[@]}")
+    if [ ${#OWNED_PATHS[@]} -eq 0 ]; then
+        log_error "未能读取本地自有路径清单 ($SYNC_JSON)"
+        exit 1
+    fi
     clone_upstream
+
+    local drift_output=""
+    if ! drift_output=$(check_curated_drift 2>&1); then
+        log_error "本地自有文件的上游输入已变化，需人工再并入："
+        printf '%s\n' "$drift_output" | sed 's/^/    /'
+        log_error "本地文件未被修改。完成再并入后运行：bash $0 --force"
+        exit 3
+    fi
 
     local has_diff=0
     check_diff || has_diff=$?
@@ -297,12 +374,13 @@ main() {
     fi
 
     sync_files "$no_backup"
+    record_curated_drift
 
     log_success "同步完成!"
     log_info "建议执行以下命令提交更改:"
     echo ""
     echo "    git add plugins/interfaces/"
-    echo "    git-agent commit --no-stage --intent \"sync interfaces skills from upstream jakubkrehel/skills\""
+    echo "    git-agent commit --no-stage --intent \"sync interfaces skills from the jakubkrehel, emilkowalski and Leonxlnx upstreams\""
     echo ""
 }
 

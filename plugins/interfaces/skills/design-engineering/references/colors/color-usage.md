@@ -1,6 +1,6 @@
 # Color usage
 
-Deploying color once the system exists: meaning, emphasis, gradients and appearance variants. For picking values see [palette-generation.md](palette-generation.md), for naming them [token-naming.md](token-naming.md), for checking pairs [contrast.md](contrast.md).
+Deploying color once the system exists: meaning, emphasis, proportion, surfaces, appearance variants and gradients. For picking values see [palette-generation.md](palette-generation.md), for naming them [token-naming.md](token-naming.md), for checking pairs [contrast.md](contrast.md).
 
 ## One color, one meaning
 
@@ -47,6 +47,50 @@ The role inventory in [token-naming.md](token-naming.md) is the list of roles a 
 
 Selected states may use the accent on the glyph and label. An active tab or a checked segment is state, not emphasis.
 
+## How much color a screen carries
+
+Decide the shares before coloring anything, then check them in the rendered screenshot:
+
+- **Ground:** 70–90% of the surface.
+- **Ink:** text and perhaps one inverted section, where the ink becomes the ground.
+- **Accent:** under 5% of any screen. It marks the action and at most one other recurring thing. An accent that appears in five places stops meaning "here".
+
+An accent is not for headings, icons, bullets, borders or underlines unless the design says so. A headline is ink.
+
+A palette with section fields works differently: each section is one field at full strength, and the proportion rule applies inside each section. Field ink is the field's own assigned ink at full strength, not a muted tone from another field. Neighbouring fields differ in lightness, not only in hue, or the page vibrates. Fields meet edge to edge with a hard line and nothing fades between them.
+
+## Surfaces separated by tone
+
+Where a design separates surfaces without lines or shadows, tone alone carries it:
+
+```css
+.panel { background: var(--color-surface); }          /* one small step from the page background */
+.field { background: var(--color-surface); border: 0; }
+.field:focus-visible { outline: 2px solid var(--color-accent-solid); outline-offset: 2px; }
+```
+
+- One step is enough. If a panel does not read, increase padding or separate with space before reaching for a second tone.
+- Do not nest a panel inside a panel.
+- A light photograph that melts into a light ground needs a different crop or the surface tone, not an outline. Outlining images is [ui](../ui/overview.md)'s.
+- A bar of `4px` or more in ink or accent is a graphic element. A `1px` line is a border.
+
+A project whose style uses borders, shadows or layers keeps them. One tone step is the default here, not a universal rule.
+
+## Color and photographs
+
+- When photographs carry the color, the interface stays neutral and takes its ink from the darkest tone in the imagery.
+- Do not wash a photograph with the brand color. Either leave it alone, or commit to one real treatment for every image on the page.
+- Text over a photograph needs a calm region. If there is none, move the text off the image. A neutral scrim is the one exception to **Gradients** below.
+- A flat field sampled from a photograph, such as its sky or its shadow, makes a section sit with that image.
+
+## Dark appearances
+
+- Put `color-scheme: dark` on the root so form controls and scrollbars follow.
+- The ground is a deep tone with a slight tint from the palette, and the ink is a soft light rather than pure white on pure black, unless the palette is a deliberate two-tone.
+- Secondary text is where dark appearances fail: measure it against the ground.
+- Depth on dark comes from a lighter surface step, never from glows or colored light.
+- Lighter font weights read better on a dark ground than the same weight on a light one.
+
 ## Gradients
 
 **The interpolation space is a look, not a correctness setting.** Three are worth knowing, and the difference between them is most visible in the middle of the gradient:
@@ -79,6 +123,19 @@ background: linear-gradient(in oklch longer hue, #3b82f6, #ec4899);
 **Banding shows up on large areas.** A gradient spanning a hero with little contrast between its stops steps visibly on 8-bit displays. Widen the contrast, shrink the area or overlay a subtle noise texture.
 
 **Keep text off gradients where you can.** Contrast varies continuously across one, so a single measurement does not describe it. Where text must sit on a gradient, measure the worst region rather than the average, or put a scrim behind it.
+
+A page built from a brief applies the house rules in [page build](../page-build/overview.md), which allow no gradient fill or gradient text. Component surfaces in a product interface keep this section's guidance. The rule that applies is the one the active mode owns.
+
+## Banned color families for a public page
+
+The colors below are house rules for a page built from a brief, and the inspector measures them:
+
+- **Cream with terracotta.** A yellow-cream ground with a rust, clay or burnt-orange accent is the house look of generated pages. Either half alone is suspect; together they are unmistakable.
+- **Violet and indigo.** The first wave of generated pages was purple, and it still reads that way.
+
+Where a brief asks for warmth, take it from a low-chroma stone, bone or putty ground, from a deep green, brown or oxblood ink, from photographs, or from one flat warm field used with conviction. Warmth is not beige.
+
+A brand that owns one of these colors keeps it: pass the brand colors through, keep the brand asset, and record the exception in the report.
 
 ## Color across cultures
 

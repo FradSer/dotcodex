@@ -27,9 +27,13 @@ Git commit and preparation cases first read `core`, `cli` and the version from t
 
 ## Coverage and evidence
 
+Discovery includes the sdlc plugin. Existing workflow cases disable it for each
+invocation so automatic Markdown writes cannot affect their read-only assertions.
+Those cases do not establish intent hook or summary behavior.
+
 Command evidence requires a nonempty ID and command, one ordered start/completion pair with matching ID and command, and an integer exit code. Duplicate IDs, missing fields, unmatched completions and missing completions block acceptance.
 
-Discovery must expose all ten namespaced skills with enabled status, correct plugin identity and complete interface metadata. Explicit cases use the actual default prompt returned by app-server. Every regular file in each installed plugin cache, including manifests, sidecars, hooks and references, must match the frozen source export and version before and after the cases. Installation must succeed without relying on omitted symbolic links. Each case must expose a distinct observed thread ID. The harness defines 39 scenarios; selected-case runs cover only the selected scenarios.
+Discovery must expose all eleven namespaced skills with enabled status, correct plugin identity and complete interface metadata. Explicit cases use the actual default prompt returned by app-server. Every regular file in each installed plugin cache, including manifests, sidecars, hooks and references, must match the frozen source export and version before and after the cases. Installation must succeed without relying on omitted symbolic links. Each case must expose a distinct observed thread ID. The harness defines 39 scenarios; selected-case runs cover only the selected scenarios.
 
 | Cases | Required evidence |
 | --- | --- |

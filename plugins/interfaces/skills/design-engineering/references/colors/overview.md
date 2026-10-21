@@ -89,3 +89,9 @@ Three symptoms are `HIGH` on sight whatever the surface, matching `better-interf
 `Location` is `path/to/file:line`. `Why` names the principle and the user impact.
 
 End with `Block` when any `HIGH` remains, `Approve` otherwise, leaving the rest in the table as work to do. Never `Approve` coverage you did not inspect. With nothing to report, state "No actionable color findings" and report verification.
+
+## Public page colour
+
+A page built from a brief deploys its palette by proportion rather than by component: the ground holds most of the surface, the ink carries the text, and the accent stays under a twentieth of any screen. [Color usage](color-usage.md) carries the proportions, the tone-separated surfaces, the section fields, the treatment of colour in photographs, the dark-appearance rules, and the two colour families the inspector bans for this mode.
+
+Those rules govern the page-build mode. A product interface keeps this domain's token, role and theme guidance, including borders and shadows where its system uses them.
