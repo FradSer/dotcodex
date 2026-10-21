@@ -52,6 +52,18 @@ class Mapping:
             (re.compile(rule["pattern"]), rule["replacement"], rule["pattern"])
             for rule in sync["rewrites"]
         ]
+        # One table drives both the path form and the bare name, so a relocated
+        # reference is rewritten wherever it appears: prose, scripts or assets.
+        names = [
+            (re.compile(rf"(?<![\w/.-]){re.escape(source)}"), target)
+            for source, target in sync["reference_rewrites"].items()
+            if "/" in source
+        ]
+        bare = [
+            (re.compile(rf"(?<![\w/.-]){re.escape(source.rsplit('/', 1)[-1])}"), target)
+            for source, target in sync["reference_rewrites"].items()
+        ]
+        self.reference_rewrites = names + [rule for rule in bare if rule not in names]
         self.required = {rule["pattern"] for rule in sync["rewrites"] if rule.get("required")}
         self.matched = {pattern: 0 for pattern in self.required}
         self.brand = [(re.compile(rule["pattern"]), rule["replacement"]) for rule in self.data["brand"]]
@@ -106,6 +118,8 @@ class Mapping:
 
     def apply_rewrites(self, text: str, original: str) -> str:
         for pattern, replacement in self.brand:
+            text = pattern.sub(replacement, text)
+        for pattern, replacement in self.reference_rewrites:
             text = pattern.sub(replacement, text)
         for pattern, replacement, source in self.rewrites:
             text = pattern.sub(replacement, text)

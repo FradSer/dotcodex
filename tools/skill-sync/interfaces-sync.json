@@ -258,65 +258,23 @@
       "pattern": "`library/scenes\\.json` when the library has scenes for the brief;",
       "replacement": "`library/scenes.json` when the library has scenes for the brief (it has not shipped yet, so the draw deals none);",
       "required": true
-    },
-    {
-      "pattern": "`references/scenes\\.md`",
-      "replacement": "`references/motion/scenes.md`"
-    },
-    {
-      "pattern": "`references/motion\\.md`",
-      "replacement": "`references/motion/page-motion.md`"
-    },
-    {
-      "pattern": "(?<![\\w/.-])scenes\\.md",
-      "replacement": "references/motion/scenes.md"
-    },
-    {
-      "pattern": "(?<![\\w/.-])motion\\.md",
-      "replacement": "references/motion/page-motion.md"
-    },
-    {
-      "pattern": "(?<![\\w/.-])type\\.md",
-      "replacement": "references/typography/overview.md"
-    },
-    {
-      "pattern": "(?<![\\w/.-])colour\\.md",
-      "replacement": "references/colors/overview.md"
-    },
-    {
-      "pattern": "(?<![\\w/.-])layout\\.md",
-      "replacement": "references/layout/overview.md"
-    },
-    {
-      "pattern": "(?<![\\w/.-])copy\\.md",
-      "replacement": "references/writing/overview.md"
-    },
-    {
-      "pattern": "(?<![\\w/.-])imagery\\.md",
-      "replacement": "references/imagery/overview.md"
-    },
-    {
-      "pattern": "(?<![\\w/.-])app-screens\\.md",
-      "replacement": "references/app-screens/overview.md"
-    },
-    {
-      "pattern": "(?<![\\w/.-])research\\.md",
-      "replacement": "references/evidence/study.md"
-    },
-    {
-      "pattern": "(?<![\\w/.-])critique\\.md",
-      "replacement": "references/page-build/critique.md"
-    },
-    {
-      "pattern": "(?<![\\w/.-])tells\\.md",
-      "replacement": "references/page-build/tells.md"
-    },
-    {
-      "pattern": "(?<![\\w/.-])SKILL\\.md",
-      "replacement": "references/page-build/overview.md"
     }
   ],
   "taste_notes": {
     "skill_folder": "`<skill>` is the installed `design-engineering` folder. Run every command from the project root, so the working files land in `.design-engineering/` there."
+  },
+  "reference_rewrites": {
+    "references/scenes.md": "references/motion/scenes.md",
+    "references/motion.md": "references/motion/page-motion.md",
+    "references/imagery.md": "references/imagery/overview.md",
+    "references/app-screens.md": "references/app-screens/overview.md",
+    "references/copy.md": "references/writing/page-copy.md",
+    "references/critique.md": "references/page-build/critique.md",
+    "references/tells.md": "references/page-build/tells.md",
+    "references/type.md": "references/typography/overview.md",
+    "references/colour.md": "references/colors/overview.md",
+    "references/layout.md": "references/layout/overview.md",
+    "references/research.md": "references/evidence/study.md",
+    "SKILL.md": "references/page-build/overview.md"
   }
 }
