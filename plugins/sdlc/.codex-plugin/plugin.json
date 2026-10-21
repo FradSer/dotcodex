@@ -1,0 +1,28 @@
+{
+  "name": "sdlc",
+  "version": "0.2.0",
+  "description": "Run the full artifact-driven SDLC with intent, design, plan, verification, review, release and metric feedback.",
+  "author": {
+    "name": "Frad LEE"
+  },
+  "license": "MIT",
+  "keywords": [
+    "intent",
+    "handoff",
+    "hooks",
+    "sdlc"
+  ],
+  "skills": "./skills/",
+  "hooks": "./hooks/hooks.json",
+  "interface": {
+    "displayName": "SDLC",
+    "shortDescription": "Run a staged SDLC with intent and handoff.",
+    "longDescription": "Capture intent, maintain handoff, and follow all six SDLC stages with artifact checks, approval adapters, independent evaluations, release health checks, rollback and metric feedback.",
+    "developerName": "Frad LEE",
+    "category": "Development",
+    "capabilities": [],
+    "defaultPrompt": [
+      "Run this change through the SDLC workflow, starting from its intent and current handoff."
+    ]
+  }
+}

@@ -1,0 +1,6 @@
+interface:
+  display_name: "SDLC"
+  short_description: "Run the full SDLC with intent, evidence and handoff."
+  default_prompt: "$sdlc:sdlc Read the current intent and handoff, then run this task through the SDLC playbook."
+policy:
+  allow_implicit_invocation: true

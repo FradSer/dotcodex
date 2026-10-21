@@ -1,0 +1,53 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${PLUGIN_ROOT}/hooks/record.py\"",
+            "timeout": 10,
+            "statusMessage": "Recording intent and refreshing handoff status"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${PLUGIN_ROOT}/hooks/record.py\"",
+            "timeout": 10,
+            "statusMessage": "Refreshing handoff status"
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${PLUGIN_ROOT}/hooks/record.py\"",
+            "timeout": 3,
+            "statusMessage": "Preserving interrupted task handoff"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "apply_patch|Edit|Write|mcp__.*__release",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${PLUGIN_ROOT}/hooks/record.py\"",
+            "timeout": 10,
+            "statusMessage": "Checking the SDLC stage"
+          }
+        ]
+      }
+    ]
+  }
+}
