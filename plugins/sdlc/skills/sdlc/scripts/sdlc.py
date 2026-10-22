@@ -258,6 +258,19 @@ def evaluate(cwd: Path, cfg: dict[str, Any]) -> list[dict[str, Any]]:
     for case in suite:
         require(all(k in case for k in ('name', 'from', 'prompt', 'mayChange', 'runner', 'checks')), 'Invalid evaluation case')
         require(bool(case['checks']) and isinstance(case['mayChange'], list), 'Evaluation checks and allowed paths are required')
+        self_test_exit = None
+        if 'selfTest' in case:
+            try:
+                probe = run(case['selfTest'], suite_path.parent, {'case': case['name']}, case.get('timeout', 120))
+                self_test_exit = probe['code']
+                error = probe['stderr']
+            except (OSError, ValueError, TypeError, subprocess.SubprocessError) as failure:
+                self_test_exit = -1
+                error = (type(failure).__name__ + ': ' + str(failure))[:32_000]
+            if self_test_exit != 0:
+                results.append({'name': case['name'], 'passed': False, 'selfTestExit': self_test_exit,
+                                'error': error, 'stray': [], 'runnerExit': None, 'checkExits': []})
+                continue
         with tempfile.TemporaryDirectory(prefix='sdlc-eval-') as folder:
             checkout = Path(folder) / 'work'
             git(cwd, 'worktree', 'add', '--detach', str(checkout), case['from'])
@@ -281,7 +294,7 @@ def evaluate(cwd: Path, cfg: dict[str, Any]) -> list[dict[str, Any]]:
                 stray = sorted(p for p in changed if p and not any(p == a or p.startswith(a.rstrip('/') + '/') for a in case['mayChange']))
                 checks = [run(command, checkout, {'baseline': baseline, 'case': case['name']}) for command in case['checks']]
                 results.append({'name': case['name'], 'passed': output['code'] == 0 and not stray and all(c['code'] == 0 for c in checks),
-                                'stray': stray, 'runnerExit': output['code'], 'checkExits': [c['code'] for c in checks]})
+                                'selfTestExit': self_test_exit, 'stray': stray, 'runnerExit': output['code'], 'checkExits': [c['code'] for c in checks]})
             finally:
                 git(cwd, 'worktree', 'remove', '--force', str(checkout))
     return results

@@ -100,6 +100,7 @@ agent. Example case (`checks` run from the grader's external installation):
   "prompt":"Add request diagnostics without logging personal information.",
   "mayChange":["src/routes","tests/routes"],
   "runner":["/managed/sdlc/run-agent"],
+  "selfTest":["/managed/sdlc/check-no-pii", "--self-test"],
   "checks":[["/managed/sdlc/check-no-pii"]],
   "timeout":120
 }]
@@ -112,6 +113,27 @@ baseline, copies configured current agent files, and detects tracked, untracked,
 deleted and committed changes outside `mayChange`. It grades from the independent
 suite, records per-case exit codes and removes only the worktree it created.
 Do not point a grader at an agent-editable helper or use a fixture to claim model quality.
+
+`selfTest` is an optional argv command for backward compatibility; configure it
+for critical graders. It must verify that positive reference implementations pass
+and negative references with the targeted defect fail. It runs from the external
+suite directory, receives `{"case":"<name>"}` on stdin, and uses the case timeout
+(default 120 seconds). It must use disposable reference workspaces, not modify the
+active checkout, and require no model call. On nonzero exit, invalid command,
+startup failure or timeout, the case fails before its agent or graders run.
+Results record `selfTestExit` (null when not configured, -1 on invocation error),
+`runnerExit` (null when skipped), `checkExits`, and bounded error details on self-test
+failure. A zero exit establishes only that the configured self-test passed; the
+administrator must protect and review the references and assertions themselves.
+
+For skill changes, select cases covering existing behavior reuse, shared-cause fixes,
+complete renames, entry-point wiring and safe simplification. Assert observable
+outcomes rather than exact implementation text. Keep correctness, completeness and
+safety gates separate from size or cost observations. Static document tests prove
+instruction packaging; scripted fixtures prove runner behavior. Neither establishes
+model performance. Comparative model evaluations must document actual injected
+configuration for each arm, isolate unrelated skill/memory context and report run
+counts and limitations. Retain the current configuration in the treatment arm.
 
 ## Host guards and limits
 
