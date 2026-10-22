@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -150,6 +151,70 @@ else:
         runner.write_text("import subprocess,pathlib; pathlib.Path('outside.txt').write_text('stray'); subprocess.run(['git','add','-A'],check=True); subprocess.run(['git','-c','user.name=fixture','-c','user.email=f@local','commit','-qm','stray'],check=True)")
         result=self.cli('eval',passed=False)
         self.assertIn('outside.txt',result['receipts']['eval']['results'][0]['stray'])
+
+    def test_eval_selftest_failure_stops_case_before_agent_or_grader(self) -> None:
+        for command in ([sys.executable, '-c', 'raise SystemExit(7)'],
+                        [str(self.base/'missing-selftest')], [],
+                        [sys.executable, '-c', 'import time; time.sleep(5)', 'x' * 40_000]):
+            with self.subTest(command=command):
+                self.suite_value[0]['selfTest'] = command
+                self.suite_value[0]['timeout'] = 1
+                self.suite.write_text(json.dumps(self.suite_value))
+                if not (self.cwd/'.sdlc/state.json').exists():
+                    self.build()
+                else:
+                    self.cli('rewind', {'stage': 'plan'})
+                    self.cli('advance')
+                marker = self.base/'agent-started'
+                grader_marker = self.base/'grader-started'
+                (self.base/'runner.py').write_text(f'import pathlib; pathlib.Path({str(marker)!r}).touch()')
+                (self.base/'grader.py').write_text(f'import pathlib; pathlib.Path({str(grader_marker)!r}).touch()')
+                result = self.cli('eval', passed=False)['receipts']['eval']
+                self.assertFalse(result['passed'])
+                case = result['results'][0]
+                self.assertFalse(case['passed'])
+                self.assertNotEqual(case['selfTestExit'], 0)
+                self.assertLessEqual(len(case['error']), 32_000)
+                self.assertIsNone(case['runnerExit'])
+                self.assertEqual(case['checkExits'], [])
+                self.assertFalse(marker.exists())
+                self.assertFalse(grader_marker.exists())
+
+    def test_eval_selftest_success_and_legacy_cases_record_outcomes(self) -> None:
+        selftest = self.base/'selftest.py'
+        selftest.write_text('''import json, pathlib, sys
+assert json.load(sys.stdin)['case'] == 'historical-change'
+assert pathlib.Path.cwd().resolve() == pathlib.Path(__file__).resolve().parent
+
+def grader(value):
+    return value == 'accepted'
+
+assert grader('accepted')
+assert not grader('wrong result')
+''')
+        self.suite_value[0]['selfTest'] = [sys.executable, str(selftest)]
+        self.suite_value.append({k: v for k, v in self.suite_value[0].items() if k != 'selfTest'})
+        self.suite_value[1]['name'] = 'legacy-case'
+        self.suite.write_text(json.dumps(self.suite_value))
+        self.build()
+        cases = self.cli('eval')['receipts']['eval']['results']
+        self.assertEqual([0, None], [case['selfTestExit'] for case in cases])
+        self.assertTrue(all(case['passed'] and case['runnerExit'] == 0 and case['checkExits'] == [0] for case in cases))
+
+    def test_quality_contract_is_reachable_without_new_template_sections(self) -> None:
+        skill = (SCRIPT.parents[1]/'SKILL.md').read_text()
+        playbook = (SCRIPT.parents[1]/'references/playbook.md').read_text()
+        review = (ASSETS/'REVIEW.md').read_text()
+        commands = (SCRIPT.parents[1]/'references/commands.md').read_text()
+        self.assertIn('references/playbook.md', skill)
+        for phrase in ('smallest complete change', 'shared root cause', 'revisit trigger', 'positive and negative reference'):
+            self.assertIn(phrase, playbook)
+        for phrase in ('callers', 'expected load', 'trigger', 'consequence', 'Not checked'):
+            self.assertIn(phrase, review)
+        self.assertIn('selfTest', commands)
+        for name, expected in {'PLAN.md': ['Changes', 'Sequence', 'Verification', 'Risks and alternatives', 'Policy versions'],
+                               'SPEC.md': ['Requirements', 'Design', 'Constraint mapping', 'Open questions', 'Areas of concern', 'Policy versions']}.items():
+            self.assertEqual(re.findall(r'^## (.+)$', (ASSETS/name).read_text(), re.M), expected)
 
     def test_eval_rejects_historical_parent_symlink(self) -> None:
         outside=self.base/'outside';outside.mkdir();(outside/'AGENTS.md').write_text('preserve')

@@ -90,6 +90,39 @@ Feature: Capture intent and task context in the current directory
     Then the agent cannot pass by changing allowed paths or the external checks
     And the result records case-level outcomes without treating fixture results as model quality
 
+  Scenario: Implementation uses the smallest complete change
+    Given an approved requirement and the project's existing implementations
+    When the agent plans and implements a change
+    Then it identifies affected callers, tests, fixtures, configuration, registrations and exports
+    And it reuses suitable project behavior before adding code or dependencies
+    And it fixes shared causes without removing required validation, error handling, security or accessibility
+    And accepted limitations record their reason and a concrete revisit trigger in the existing plan
+    And a limitation comment never grants approval or exempts a defect from review
+
+  Scenario: Review follows the connected behavior
+    Given a change to a contract or shared implementation
+    When an independent reviewer checks bugs, security and compliance
+    Then it reads affected callers and judges concurrency and performance against evidenced load
+    And each finding names a concrete trigger, consequence, evidence and smallest sufficient fix
+    And it states assumptions, unread paths and checks not run
+    And line count and style preference alone do not block progression
+
+  Scenario: A critical evaluation grader validates itself
+    Given an external case with a selfTest command for positive and negative reference implementations
+    When selfTest fails or cannot start
+    Then evaluation fails before launching that case's agent runner or graders
+    And the receipt identifies the failed self-test without claiming model quality
+    When selfTest passes
+    Then evaluation runs the case and records both self-test and case outcomes
+    And existing cases without selfTest retain their evaluation behavior
+
+  Scenario: Skill changes are judged by observable behavior
+    Given representative cases for reuse, shared fixes, renames, entry points and safe simplification
+    When the agent configuration is evaluated
+    Then external checks exercise behavior instead of requiring particular source spellings
+    And completeness, correctness and safety take priority over source size
+    And local fixtures and static instruction checks are reported separately from real model measurements
+
   Scenario: SDLC runs on Linux in Docker
     Given source-only Codex and Pi package snapshots and freshly installed Linux dependencies
     When real CLI acceptance runs without external network, host credentials or a Docker socket
