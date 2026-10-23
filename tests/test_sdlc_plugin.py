@@ -58,6 +58,33 @@ class SdlcPluginTests(unittest.TestCase):
             self.assertTrue((self.cwd / name).read_text().startswith("Existing human content\n"))
         self.assertIn("更正：只检查，不修改。", (self.cwd / "INTENT.md").read_text())
 
+    def test_worktree_subdirectory_hooks_keep_parallel_sources_separate(self) -> None:
+        def git(*args: str) -> None:
+            subprocess.run(['git', *args], cwd=self.cwd, check=True, capture_output=True, text=True)
+        git('init', '-q')
+        git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', 'commit', '--allow-empty', '-qm', 'fixture')
+        with tempfile.TemporaryDirectory(prefix='linked intent ') as directory:
+            linked = Path(directory) / 'work'
+            git('worktree', 'add', '--detach', str(linked))
+            try:
+                paths = [self.cwd, linked]
+                for path in paths:
+                    (path / 'src').mkdir()
+                with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                    results = list(pool.map(lambda path: self.hook(cwd=str(path / 'src'), prompt='Request for ' + path.name), paths))
+                for path, result in zip(paths, results):
+                    output = json.loads(result.stdout)
+                    self.assertNotIn('systemMessage', output)
+                    intent = (path / 'INTENT.md').read_text()
+                    self.assertIn('Request for ' + path.name, intent)
+                    other = next(other for other in paths if other != path)
+                    self.assertNotIn('Request for ' + other.name, intent)
+                    self.assertFalse((path / 'src/INTENT.md').exists())
+                    self.hook('Interrupt', cwd=str(path / 'src'))
+                    self.assertIn('interrupted', (path / 'HANDOFF.md').read_text())
+            finally:
+                git('worktree', 'remove', '--force', str(linked))
+
     def test_stop_preserves_current_state_without_copying_the_final_response(self) -> None:
         self.hook()
         path = self.cwd / "HANDOFF.md"

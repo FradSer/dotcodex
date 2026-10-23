@@ -1,4 +1,4 @@
-Feature: Capture intent and task context in the current directory
+Feature: Capture intent and task context in the active workspace
   Trusted plugin hooks retain the user's request and record turn progress.
 
   Scenario: A user submits a request
@@ -52,6 +52,30 @@ Feature: Capture intent and task context in the current directory
     When its packaged command runs from another directory
     Then it uses the payload cwd and its own packaged skill
     And it does not read the transcript or change hook trust
+
+  Scenario: Sessions run in separate Git worktrees
+    Given two linked worktrees of the same repository
+    When their sessions initialize and record requests concurrently
+    Then each worktree owns its task, documents, lock and verification evidence
+    And editing or locking one worktree does not change or block the other
+    And evaluation from a linked worktree removes only its own temporary checkout
+
+  Scenario: A session starts in a worktree subdirectory
+    Given an active task at the worktree root
+    When hooks or engine commands run from a subdirectory
+    Then they use the nearest Git worktree root for artifacts and state
+    And CI evaluation and GitHub approval adapters use the same root
+    And root resolution preserves spaces in directory names
+    And broken Git metadata reports an error without creating another task
+    And relative edit paths retain their original tool working directory
+    And native edits cannot target another worktree even after plan approval
+    And directories outside Git retain their current-directory hook behavior
+
+  Scenario: A new worktree inherits task documents
+    Given committed task documents from an earlier change
+    When a fresh task is initialized in a linked worktree
+    Then initialization reports the preserved artifacts and their required refresh
+    And it preserves their contents without importing approvals or receipts
 
   Scenario: Other workflow acceptance cases retain their boundaries
     Given the marketplace discovery includes the sdlc plugin

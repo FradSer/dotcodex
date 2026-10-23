@@ -1,6 +1,8 @@
 """Observable full-playbook behavior through the packaged CLI and real processes."""
 from __future__ import annotations
 import importlib.util
+import concurrent.futures
+import fcntl
 import json
 import os
 import re
@@ -67,8 +69,8 @@ else:
     def commit(self) -> None:
         self.git('add','-A'); self.git('commit','--allow-empty','-qm','fixture')
 
-    def cli(self, action: str, args: dict | None=None, passed: bool=True) -> dict:
-        result = subprocess.run([sys.executable,str(SCRIPT),action,'--cwd',str(self.cwd),'--args',json.dumps(args or {})], env=self.env, text=True,capture_output=True,timeout=30)
+    def cli(self, action: str, args: dict | None=None, passed: bool=True, *, cwd: Path | None=None) -> dict:
+        result = subprocess.run([sys.executable,str(SCRIPT),action,'--cwd',str(cwd or self.cwd),'--args',json.dumps(args or {})], env=self.env, text=True,capture_output=True,timeout=30)
         if passed:
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
             return json.loads(result.stdout)
@@ -100,6 +102,137 @@ else:
         self.assertEqual(self.cli('init')['stage'],'intent')
         self.assertEqual((self.cwd/'INTENT.md').read_text(),'Human source\n')
         self.cli('advance',passed=False)
+
+    def linked_worktree(self, name: str) -> Path:
+        path = self.base / name
+        self.git('worktree', 'add', '-b', name, str(path))
+        self.assertTrue((path / '.git').is_file())
+        return path
+
+    def test_worktree_subdirectories_share_root_state(self) -> None:
+        worktree = self.linked_worktree('nested-session')
+        child = worktree / 'src'
+        child.mkdir()
+        state = self.cli('init', {'task': 'nested'}, cwd=child)
+        self.assertTrue((worktree / '.sdlc/state.json').is_file())
+        self.assertFalse((child / '.sdlc').exists())
+        self.assertFalse((child / 'INTENT.md').exists())
+        self.assertEqual(state['task'], self.cli('status', cwd=worktree)['task'])
+        self.assertEqual(self.cli('status', cwd=child), self.cli('status', cwd=worktree))
+        self.cli('init', cwd=worktree, passed=False)
+
+    def test_worktree_paths_preserve_trailing_spaces(self) -> None:
+        worktree = self.base / 'trailing space '
+        self.git('worktree', 'add', '--detach', str(worktree))
+        child = worktree / 'src'
+        child.mkdir()
+        self.assertEqual(str(worktree.resolve()), self.cli('init', cwd=child)['workspace'])
+        payload = {'hook_event_name': 'UserPromptSubmit', 'cwd': str(child), 'session_id': 'space', 'turn_id': 'turn', 'prompt': 'Preserve this request.'}
+        result = subprocess.run([sys.executable, str(SCRIPT.parents[3] / 'hooks/record.py')], input=json.dumps(payload),
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertNotIn('systemMessage', json.loads(result.stdout))
+        self.assertIn('Preserve this request.', (worktree / 'INTENT.md').read_text())
+
+    def test_worktree_guard_retains_tool_cwd_and_isolates_approved_edits(self) -> None:
+        sibling = self.linked_worktree('sibling')
+        child = self.cwd / 'src'
+        child.mkdir()
+        self.prepare()
+        self.cli('guard', {'tool': 'write', 'input': {'path': '../SPEC.md'}}, cwd=child)
+        self.cli('guard', {'tool': 'write', 'input': {'path': 'SPEC.md'}}, cwd=child, passed=False)
+        self.cli('guard', {'tool': 'write', 'input': {'path': '../code.txt'}}, cwd=child, passed=False)
+        for _ in range(3):
+            self.cli('advance')
+        self.cli('guard', {'tool': 'edit', 'input': {'path': '../code.txt'}}, cwd=child)
+        self.cli('guard', {'tool': 'edit', 'input': {'path': str(sibling / 'code.txt')}}, cwd=child, passed=False)
+
+    def test_worktree_approved_guard_rejects_sibling_and_nested_checkouts(self) -> None:
+        sibling = self.linked_worktree('other-task')
+        nested = self.cwd / '.worktrees/nested'
+        self.git('worktree', 'add', '--detach', str(nested))
+        self.prepare()
+        for _ in range(3):
+            self.cli('advance')
+        for path in (sibling / 'code.txt', nested / 'code.txt', nested / 'new/folder/file.txt'):
+            with self.subTest(path=path):
+                self.cli('guard', {'tool': 'edit', 'input': {'path': str(path)}}, passed=False)
+        self.cli('guard', {'tool': 'edit', 'input': {'path': 'new/folder/file.txt'}})
+
+    def test_worktree_resolution_failure_does_not_create_orphan_state(self) -> None:
+        worktree = self.linked_worktree('broken-metadata')
+        (worktree / '.git').write_text('gitdir: /missing/sdlc-worktree-metadata\n')
+        child = worktree / 'src'
+        child.mkdir()
+        self.assertIn('Cannot resolve', self.cli('init', cwd=child, passed=False)['error'])
+        self.assertFalse((child / '.sdlc').exists())
+        self.assertFalse((worktree / '.sdlc').exists())
+
+    def test_parallel_worktrees_isolate_state_locks_and_digests(self) -> None:
+        first = self.linked_worktree('first')
+        second = self.linked_worktree('second')
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            states = list(pool.map(lambda path: self.cli('init', {'task': path.name}, cwd=path), [first, second]))
+        self.assertEqual(['first', 'second'], [state['task'] for state in states])
+        self.assertFalse((self.cwd / '.sdlc').exists())
+        before = self.cli('status', cwd=second)
+        (first / 'code.txt').write_text('first worktree only\n')
+        self.assertEqual(before, self.cli('status', cwd=second))
+        with (first / '.sdlc/lock').open('r+') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.cli('status', cwd=first, passed=False)
+            self.assertEqual(before, self.cli('status', cwd=second))
+
+    def test_eval_from_linked_worktree_preserves_other_checkouts(self) -> None:
+        first = self.linked_worktree('evaluated')
+        second = self.linked_worktree('untouched')
+        self.cli('init', {'task': 'untouched'}, cwd=second)
+        other_state = self.cli('status', cwd=second)
+        self.cwd = first
+        self.build()
+        before = self.git('worktree', 'list', '--porcelain')
+        self.assertTrue(self.cli('eval')['receipts']['eval']['passed'])
+        self.assertEqual(before, self.git('worktree', 'list', '--porcelain'))
+        self.assertEqual(other_state, self.cli('status', cwd=second))
+        child = first / 'src'
+        child.mkdir()
+        report = self.base / 'ci-report.json'
+        result = subprocess.run([sys.executable, str(SCRIPT.with_name('ci_eval.py')), str(child), '--output', str(report)],
+                                env=self.env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertTrue(json.loads(report.read_text())['passed'])
+        self.assertEqual(before, self.git('worktree', 'list', '--porcelain'))
+        self.assertEqual(other_state, self.cli('status', cwd=second))
+
+    def test_worktree_init_reports_inherited_artifacts_without_overwriting(self) -> None:
+        names = ['INTENT.md', 'SPEC.md', 'PLAN.md', 'HANDOFF.md', 'REVIEW.md']
+        for name in names:
+            (self.cwd / name).write_text('Previous task: ' + name + '\n')
+        self.commit()
+        worktree = self.linked_worktree('inherited')
+        state = self.cli('init', {'task': 'fresh'}, cwd=worktree)
+        self.assertEqual(names, state['preservedArtifacts'])
+        self.assertIn('refresh', state['next'].lower())
+        self.assertEqual({}, state['approvals'])
+        self.assertEqual({}, state['receipts'])
+        for name in names:
+            self.assertEqual('Previous task: ' + name + '\n', (worktree / name).read_text())
+
+    def test_worktree_subdirectory_hooks_use_root_guard_and_handoff(self) -> None:
+        self.cli('init')
+        child = self.cwd / 'src'
+        child.mkdir()
+        hook = SCRIPT.parents[3] / 'hooks/record.py'
+        def event(name: str, **extra: object) -> dict:
+            payload = {'hook_event_name': name, 'cwd': str(child), 'session_id': 'nested', 'turn_id': 'turn', **extra}
+            result = subprocess.run([sys.executable, str(hook)], input=json.dumps(payload), text=True, capture_output=True, timeout=10)
+            self.assertEqual(0, result.returncode, result.stderr)
+            return json.loads(result.stdout)
+        output = event('PreToolUse', tool_name='Write', tool_input={'file_path': '../code.txt'})
+        self.assertEqual('deny', output['hookSpecificOutput']['permissionDecision'])
+        self.assertEqual({}, event('PreToolUse', tool_name='Write', tool_input={'file_path': '../SPEC.md'}))
+        self.assertIn('incomplete', event('Stop')['systemMessage'])
+        self.assertFalse((child / 'HANDOFF.md').exists())
 
     def test_full_chain_records_actual_evidence_and_archives(self) -> None:
         self.deploy_stage()
@@ -377,9 +510,12 @@ assert not grader('wrong result')
         roles=self.base/'roles.json';roles.write_text(json.dumps({'code-owner':['reviewer']}))
         request={'task':'fixture','stage':'review','role':'code-owner','digest':self.cli('status')['currentDigest']}
         command=[sys.executable,str(SCRIPT.with_name('github_approval.py')),'--repo','owner/repo','--pr','1','--roles',str(roles)]
-        result=subprocess.run(command,cwd=self.cwd,input=json.dumps(request),env={**self.env,'PATH':str(fake)+os.pathsep+os.environ['PATH']},text=True,capture_output=True)
-        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-        self.assertEqual(json.loads(result.stdout)['approver'],'reviewer')
+        child=self.cwd/'src';child.mkdir()
+        for cwd in (self.cwd, child):
+            with self.subTest(cwd=cwd):
+                result=subprocess.run(command,cwd=cwd,input=json.dumps(request),env={**self.env,'PATH':str(fake)+os.pathsep+os.environ['PATH']},text=True,capture_output=True)
+                self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+                self.assertEqual(json.loads(result.stdout)['approver'],'reviewer')
         roles.write_text(json.dumps({'code-owner':['author']}))
         denied=subprocess.run(command,cwd=self.cwd,input=json.dumps(request),env={**self.env,'PATH':str(fake)+os.pathsep+os.environ['PATH']},text=True,capture_output=True)
         self.assertNotEqual(denied.returncode,0)
