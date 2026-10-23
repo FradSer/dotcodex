@@ -15,6 +15,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator, TextIO
 
+SKILL_DIRECTORY = Path(__file__).resolve().parents[1] / 'skills/sdlc'
+sys.path.insert(0, str(SKILL_DIRECTORY / 'scripts'))
+from sdlc import workspace_root
+
 
 def required_text(payload: dict[str, Any], key: str) -> str:
     """Return a nonempty string from a hook payload."""
@@ -98,23 +102,23 @@ def quote(text: str) -> str:
 def handle(payload: dict[str, Any]) -> dict[str, Any]:
     """Persist a supported event and return Codex hook output."""
     event = required_text(payload, "hook_event_name")
+    if event not in {"PreToolUse", "UserPromptSubmit", "Stop", "Interrupt"}:
+        return {}
+    tool_cwd = Path(required_text(payload, "cwd"))
+    if not tool_cwd.is_absolute() or not tool_cwd.is_dir():
+        raise ValueError("cwd must be an existing absolute directory")
+    cwd = workspace_root(tool_cwd)
     if event == "PreToolUse":
-        cwd = Path(required_text(payload, "cwd"))
         if not (cwd / ".sdlc/state.json").exists():
             return {}
         engine = Path(__file__).resolve().parents[1] / "skills/sdlc/scripts/sdlc.py"
-        result = subprocess.run([sys.executable, str(engine), "guard", "--cwd", str(cwd), "--args",
+        result = subprocess.run([sys.executable, str(engine), "guard", "--cwd", str(tool_cwd), "--args",
                                  json.dumps({"tool": payload.get("tool_name"), "input": payload.get("tool_input", {})})],
                                 capture_output=True, text=True, timeout=8)
         if result.returncode:
             return {"hookSpecificOutput": {"hookEventName": event, "permissionDecision": "deny",
                     "permissionDecisionReason": result.stderr or "SDLC gate check failed"}}
         return {}
-    if event not in {"UserPromptSubmit", "Stop", "Interrupt"}:
-        return {}
-    cwd = Path(required_text(payload, "cwd"))
-    if not cwd.is_absolute() or not cwd.is_dir():
-        raise ValueError("cwd must be an existing absolute directory")
     session = required_text(payload, "session_id")
     turn = required_text(payload, "turn_id")
     content = required_text(payload, "prompt") if event == "UserPromptSubmit" else payload.get("last_assistant_message")
@@ -128,7 +132,7 @@ def handle(payload: dict[str, Any]) -> dict[str, Any]:
     reference = hashlib.sha256(json.dumps([session, turn]).encode()).hexdigest()[:16]
     if event == "UserPromptSubmit":
         prompt = content
-        skill_directory = Path(__file__).resolve().parents[1] / "skills/sdlc"
+        skill_directory = SKILL_DIRECTORY
         skill = (skill_directory / "SKILL.md").read_text(encoding="utf-8")
         template = (skill_directory / "assets/INTENT.md").read_text(encoding="utf-8")
         append_record(cwd / "INTENT.md", marker, f"User request {reference} — {timestamp}", quote(prompt),

@@ -1,6 +1,13 @@
 # Engine and integration contract
 
 Run `python3 <skill-directory>/scripts/sdlc.py ACTION --cwd <worktree>`.
+Inside Git, `--cwd` may name a subdirectory: artifacts and state use that Git
+worktree's root, including linked worktrees whose `.git` is a file. Hooks use the
+same rule. Outside Git, hooks retain their directory-scoped recording behavior.
+The CI evaluator and GitHub approval adapter resolve the same worktree root.
+Relative native edit paths still resolve from the tool's original working
+directory. Recognized native edits cannot cross into another worktree at any
+stage; this guard does not restrict shell commands or replace host permissions.
 On Pi, use the `sdlc` tool with `action` and optional `args` (a JSON object string).
 Python 3.11+ and Git are required on both hosts. The runner adds no model call
 unless a configured review, eval or diagnosis adapter makes one.
@@ -8,7 +15,9 @@ unless a configured review, eval or diagnosis adapter makes one.
 ## Actions
 
 - `init --args '{"task":"claim-status"}'`: preserve root intent and handoff;
-  create `.sdlc/state.json`, a default config and a scoped ignore file.
+  create `.sdlc/state.json`, a default config and a scoped ignore file. Output
+  includes `workspace`, `preservedArtifacts` and the next action. Refresh any
+  inherited summaries for the new task; initialization never approves them.
 - `status`: show current stage, approvals and receipts.
 - `advance`: check the current stage and enter the next one. Order:
   intent, design, plan, build, test, review, deploy, maintain.
@@ -21,6 +30,17 @@ unless a configured review, eval or diagnosis adapter makes one.
   classify at least 25 finite hourly readings and write a triage intent at tier 2+.
 - `archive`: snapshot a task that reached maintain. Do not delete the active files.
   Use another worktree for a new task, or replace summaries explicitly after archiving.
+
+Each worktree owns one active task, its documents, `.sdlc/lock`, state, receipts
+and archives. Run separate sessions in separate worktrees; matching session or
+turn IDs do not share files across them. Engine commands do not create development
+worktrees, aggregate tasks or coordinate shared deployment environments. Create
+and manage development worktrees through Git. Prefer sibling directories; if
+worktrees live inside another checkout, ignore their container directory in that
+checkout so Git status and source verification exclude those nested repositories.
+Do not share `.sdlc` through a symlink or copy an active state file between tasks.
+Existing subdirectory task files created by older versions remain untouched;
+reconcile their intent and progress into the root artifacts before continuing.
 
 ## Project config
 

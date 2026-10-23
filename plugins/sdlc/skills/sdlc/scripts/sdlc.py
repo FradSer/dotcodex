@@ -95,6 +95,21 @@ def git(cwd: Path, *args: str) -> str:
     return result['stdout'].strip()
 
 
+def workspace_root(cwd: Path) -> Path:
+    """Use the current Git worktree, retaining directory-scoped non-Git hooks."""
+    cwd = cwd.resolve(strict=True)
+    require(cwd.is_dir(), 'cwd must be an existing directory')
+    result = run(['git', 'rev-parse', '--show-toplevel'], cwd, timeout=5)
+    if result['code'] == 0:
+        root = Path(result['stdout'].removesuffix('\n')).resolve(strict=True)
+        require(cwd.is_relative_to(root), 'Git root does not contain cwd')
+        return root
+    # Do not silently create a second task when existing Git metadata is broken.
+    require(not any((parent / '.git').exists() or (parent / '.git').is_symlink()
+                    for parent in (cwd, *cwd.parents)), 'Cannot resolve the Git worktree: ' + result['stderr'])
+    return cwd
+
+
 def confined(base: Path, name: str) -> Path:
     relative = Path(name)
     require(not relative.is_absolute() and '..' not in relative.parts, 'Path escapes the workspace')
@@ -332,7 +347,7 @@ def detect_metric(cwd: Path, args: dict[str, Any]) -> dict[str, Any]:
     return {**detection, 'actionsExecuted': False}
 
 
-def execute(cwd: Path, action: str, args: dict[str, Any]) -> dict[str, Any]:
+def execute(cwd: Path, action: str, args: dict[str, Any], *, tool_cwd: Path | None = None) -> dict[str, Any]:
     root = local(cwd)
     state_path = root / 'state.json'
     if action == 'init':
@@ -342,6 +357,7 @@ def execute(cwd: Path, action: str, args: dict[str, Any]) -> dict[str, Any]:
         require(isinstance(task, str) and re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}', task), 'Invalid task id')
         require(not confined(root, 'tasks/' + task).exists(), 'This task id already has an archive')
         state = {'version': 1, 'task': task, 'stage': 'intent', 'created': stamp(), 'approvals': {}, 'receipts': {}}
+        preserved = [name for name in DOCS if (cwd / name).exists()]
         for name in ('INTENT.md', 'HANDOFF.md'):
             if not (cwd / name).exists():
                 write(cwd / name, read(ASSETS / name))
@@ -350,7 +366,8 @@ def execute(cwd: Path, action: str, args: dict[str, Any]) -> dict[str, Any]:
         if not (root / '.gitignore').exists():
             write(root / '.gitignore', '*\n!.gitignore\n!config.json\n')
         write(state_path, state)
-        return state
+        return {**state, 'workspace': str(cwd), 'preservedArtifacts': preserved,
+                'next': 'Refresh preserved artifact summaries for this task before requesting approval.' if preserved else 'Capture the current intent before requesting approval.'}
     if action == 'metric':
         return detect_metric(cwd, args)
     state = json.loads(read(state_path))
@@ -367,15 +384,20 @@ def execute(cwd: Path, action: str, args: dict[str, Any]) -> dict[str, Any]:
             paths = [data.get('path', data.get('file_path', ''))]
         elif tool == 'apply_patch':
             paths = re.findall(r'^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$', data.get('command', data.get('patch', '')), re.M)
-        if paths and state['stage'] in ('intent', 'design', 'plan'):
+        if paths:
             for name in paths:
-                target = (cwd / name).resolve()
+                target = ((tool_cwd or cwd) / name).resolve()
                 require(target.is_relative_to(cwd), 'Write outside the active worktree is not allowed by the SDLC guard')
+                parent = target.parent
+                while not parent.exists():
+                    parent = parent.parent
+                require(workspace_root(parent) == cwd, 'Write into another Git worktree is not allowed by the SDLC guard')
                 relative = str(target.relative_to(cwd))
-                require(relative in DOCS or relative == '.sdlc/config.json', 'Approve the implementation plan before editing source files')
+                if state['stage'] in ('intent', 'design', 'plan'):
+                    require(relative in DOCS or relative == '.sdlc/config.json', 'Approve the implementation plan before editing source files')
         return {'passed': True}
     if action == 'status':
-        return {**state, 'currentDigest': binding(cwd, state['stage'])}
+        return {**state, 'workspace': str(cwd), 'currentDigest': binding(cwd, state['stage'])}
     if action == 'handoff':
         valid_doc(cwd, 'HANDOFF.md')
         return {'passed': True, 'digest': digest(doc(cwd, 'HANDOFF.md'))}
@@ -513,11 +535,12 @@ def main() -> int:
         raise KeyboardInterrupt('SDLC command interrupted')
     signal.signal(signal.SIGTERM, interrupted)
     try:
-        cwd = options.cwd.resolve(strict=True)
+        tool_cwd = options.cwd.resolve(strict=True)
+        cwd = workspace_root(tool_cwd)
         args = json.loads(options.args)
         require(isinstance(args, dict), 'Action arguments must be an object')
         with locked(cwd):
-            result = execute(cwd, options.action, args)
+            result = execute(cwd, options.action, args, tool_cwd=tool_cwd)
         print(json.dumps(result, ensure_ascii=False))
         if options.action in ('check', 'eval', 'review', 'deploy') and result.get('receipts', {}).get(options.action, {}).get('passed') is not True:
             return 1

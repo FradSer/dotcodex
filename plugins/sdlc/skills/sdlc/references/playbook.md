@@ -16,6 +16,10 @@ Update existing artifacts in place. Archive a finished task before starting the
 next one. `.sdlc/tasks/<task>` keeps the artifact snapshot; add that snapshot to
 version control explicitly if the team uses it as an audit record. Git commits,
 reviews and protected service records remain the durable audit trail.
+Inside Git, all hooks and engine actions use the worktree root, including when
+started from a subdirectory. Each parallel session needs its own worktree and
+task. Inherited documents are preserved, reported by `init`, and must be refreshed
+for the new change; they do not carry approval or verification evidence.
 
 ## 1. Plan: capture the intent
 
