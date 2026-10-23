@@ -66,8 +66,14 @@ The native edit guard checks planning-stage writes and release-tool routing.
 Shell and alternate write routes still need CI, managed permissions and
 service-side approval enforcement. These local checks are not a process sandbox.
 
-For each prompt, the hook appends the user's original text to `INTENT.md` in the
-session working directory and refreshes the lifecycle checkpoint in `HANDOFF.md`. Text with
+For each prompt, the hook appends the user's original text to `INTENT.md` at the
+current Git worktree root and refreshes the lifecycle checkpoint in `HANDOFF.md`.
+Subdirectory sessions use the same root artifacts and task state. Outside Git,
+hooks use the session working directory. Parallel sessions in separate worktrees
+have independent documents, locks, approvals and receipts. `init` reports existing
+artifacts that need refreshing for the new task and preserves their contents.
+Native edit guards retain the tool's relative paths and reject writes into other
+worktrees at every stage; shell commands still require host-side controls. Text with
 carriage returns uses a JSON string to preserve its original characters safely.
 The hook injects the [intent workflow](plugins/sdlc/skills/sdlc/SKILL.md) so the
 model updates the intent before implementation and maintains one current handoff. The summary follows the
