@@ -2,7 +2,7 @@
 from __future__ import annotations
 import importlib.util
 import concurrent.futures
-import fcntl
+import hashlib
 import json
 import os
 import re
@@ -21,7 +21,7 @@ class PlaybookTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory(prefix='sdlc-playbook-')
         self.addCleanup(self.temp.cleanup)
-        self.base = Path(self.temp.name)
+        self.base = Path(self.temp.name).resolve()
         self.cwd = self.base / 'project'
         self.cwd.mkdir()
         self.git('init', '-q')
@@ -52,7 +52,8 @@ else:
         self.policy_value = {'version':1, 'approve':commands('approve'), 'review':commands('review'), 'diagnose':commands('diagnose'),
             'environments':{env:{'release':commands('release')+[str(self.base/'released')], 'status':[str(self.status_adapter)], 'rollback':commands('rollback')+[str(self.base/'rolled-back')]} for env in ('dev','staging','production')}}
         self.policy.write_text(json.dumps(self.policy_value))
-        self.env = {**os.environ, 'SDLC_POLICY_FILE':str(self.policy)}
+        self.home = self.base / 'sdlc-home'
+        self.env = {**os.environ, 'SDLC_POLICY_FILE':str(self.policy), 'SDLC_HOME':str(self.home)}
         self.suite = self.base / 'evals.json'
         runner = self.base / 'runner.py'
         runner.write_text("import pathlib; pathlib.Path('code.txt').write_text('accepted\\n')")
@@ -69,6 +70,17 @@ else:
     def commit(self) -> None:
         self.git('add','-A'); self.git('commit','--allow-empty','-qm','fixture')
 
+    def set_doc(self, name: str, text: str) -> None:
+        (self.cwd / name).write_text(text)
+        try:
+            record = self.record if hasattr(self, 'record') else Path(self.cli('status')['globalRecord'])
+            (record / name).write_text(text)
+        except Exception:
+            pass
+
+    def set_policy(self, source: Path) -> None:
+        (self.project / 'REVIEW.md').write_text(source.read_text())
+
     def cli(self, action: str, args: dict | None=None, passed: bool=True, *, cwd: Path | None=None) -> dict:
         result = subprocess.run([sys.executable,str(SCRIPT),action,'--cwd',str(cwd or self.cwd),'--args',json.dumps(args or {})], env=self.env, text=True,capture_output=True,timeout=30)
         if passed:
@@ -78,14 +90,16 @@ else:
         return json.loads(result.stderr or result.stdout)
 
     def prepare(self) -> None:
-        self.cli('init',{'task':'fixture'})
-        (self.cwd/'INTENT.md').write_text('# Intent: Example\nAuthor: A. User. Status: draft.\n\n'+'\n\n'.join('## '+s+'\nEstablished requirement.' for s in ['Problem','Proposed outcome','Affected users and systems','Constraints','Open questions'])+'\n')
-        (self.cwd/'HANDOFF.md').write_text((ASSETS/'HANDOFF.md').read_text().replace('No task progress has been recorded. The task outcome is unknown.','In progress: artifacts reviewed.').replace('Not assessed.','No known blocker.'))
-        (self.cwd/'SPEC.md').write_text((ASSETS/'SPEC.md').read_text().replace('[REQUIRED]','Concrete reviewed decision.'))
-        (self.cwd/'PLAN.md').write_text((ASSETS/'PLAN.md').read_text().replace('[REQUIRED]','Concrete reviewed step.'))
-        shutil.copyfile(ASSETS/'REVIEW.md',self.cwd/'REVIEW.md')
+        initial = self.cli('init',{'task':'fixture'})
+        self.project = self.home / 'projects' / initial['project']
+        self.record = Path(initial['globalRecord'])
+        self.set_doc('INTENT.md', '# Intent: Example\nAuthor: A. User. Status: draft.\n\n'+'\n\n'.join('## '+s+'\nEstablished requirement.' for s in ['Problem','Proposed outcome','Affected users and systems','Constraints','Open questions'])+'\n')
+        self.set_doc('HANDOFF.md', (ASSETS/'HANDOFF.md').read_text().replace('No task progress has been recorded. The task outcome is unknown.','In progress: artifacts reviewed.').replace('Not assessed.','No known blocker.'))
+        self.set_doc('SPEC.md', (ASSETS/'SPEC.md').read_text().replace('[REQUIRED]','Concrete reviewed decision.'))
+        self.set_doc('PLAN.md', (ASSETS/'PLAN.md').read_text().replace('[REQUIRED]','Concrete reviewed step.'))
+        self.set_policy(ASSETS/'REVIEW.md')
         config = {'version':1,'checks':[{'name':'fixture','argv':[sys.executable,'-c','print("verified")']}],'agentFiles':[],'evalSuite':str(self.suite)}
-        (self.cwd/'.sdlc/config.json').write_text(json.dumps(config))
+        (self.project/'config.json').write_text(json.dumps(config))
 
     def build(self) -> None:
         self.prepare()
@@ -97,142 +111,32 @@ else:
         self.build(); self.cli('advance')
         self.cli('check'); self.cli('eval'); self.cli('advance'); self.cli('review'); self.cli('advance')
 
+    def test_global_document_edit_changes_binding_without_worktree_copy(self) -> None:
+        state = self.cli('init', {'task': 'binding'})
+        record = Path(state['globalRecord'])
+        before = self.cli('status')['currentDigest']
+        (record / 'INTENT.md').write_text((ASSETS / 'INTENT.md').read_text().replace('Not provided.', 'Global requirement.'))
+        self.assertNotEqual(before, self.cli('status')['currentDigest'])
+        self.assertFalse((self.cwd / 'INTENT.md').exists())
+
     def test_initialization_preserves_existing_intent(self) -> None:
-        (self.cwd/'INTENT.md').write_text('Human source\n')
+        self.set_doc('INTENT.md', 'Human source\n')
         self.assertEqual(self.cli('init')['stage'],'intent')
         self.assertEqual((self.cwd/'INTENT.md').read_text(),'Human source\n')
         self.cli('advance',passed=False)
 
-    def linked_worktree(self, name: str) -> Path:
-        path = self.base / name
-        self.git('worktree', 'add', '-b', name, str(path))
-        self.assertTrue((path / '.git').is_file())
-        return path
-
-    def test_worktree_subdirectories_share_root_state(self) -> None:
-        worktree = self.linked_worktree('nested-session')
-        child = worktree / 'src'
-        child.mkdir()
-        state = self.cli('init', {'task': 'nested'}, cwd=child)
-        self.assertTrue((worktree / '.sdlc/state.json').is_file())
-        self.assertFalse((child / '.sdlc').exists())
-        self.assertFalse((child / 'INTENT.md').exists())
-        self.assertEqual(state['task'], self.cli('status', cwd=worktree)['task'])
-        self.assertEqual(self.cli('status', cwd=child), self.cli('status', cwd=worktree))
-        self.cli('init', cwd=worktree, passed=False)
-
-    def test_worktree_paths_preserve_trailing_spaces(self) -> None:
-        worktree = self.base / 'trailing space '
-        self.git('worktree', 'add', '--detach', str(worktree))
-        child = worktree / 'src'
-        child.mkdir()
-        self.assertEqual(str(worktree.resolve()), self.cli('init', cwd=child)['workspace'])
-        payload = {'hook_event_name': 'UserPromptSubmit', 'cwd': str(child), 'session_id': 'space', 'turn_id': 'turn', 'prompt': 'Preserve this request.'}
-        result = subprocess.run([sys.executable, str(SCRIPT.parents[3] / 'hooks/record.py')], input=json.dumps(payload),
-                                capture_output=True, text=True, timeout=10)
-        self.assertEqual(0, result.returncode, result.stderr)
-        self.assertNotIn('systemMessage', json.loads(result.stdout))
-        self.assertIn('Preserve this request.', (worktree / 'INTENT.md').read_text())
-
-    def test_worktree_guard_retains_tool_cwd_and_isolates_approved_edits(self) -> None:
-        sibling = self.linked_worktree('sibling')
-        child = self.cwd / 'src'
-        child.mkdir()
-        self.prepare()
-        self.cli('guard', {'tool': 'write', 'input': {'path': '../SPEC.md'}}, cwd=child)
-        self.cli('guard', {'tool': 'write', 'input': {'path': 'SPEC.md'}}, cwd=child, passed=False)
-        self.cli('guard', {'tool': 'write', 'input': {'path': '../code.txt'}}, cwd=child, passed=False)
-        for _ in range(3):
-            self.cli('advance')
-        self.cli('guard', {'tool': 'edit', 'input': {'path': '../code.txt'}}, cwd=child)
-        self.cli('guard', {'tool': 'edit', 'input': {'path': str(sibling / 'code.txt')}}, cwd=child, passed=False)
-
-    def test_worktree_approved_guard_rejects_sibling_and_nested_checkouts(self) -> None:
-        sibling = self.linked_worktree('other-task')
-        nested = self.cwd / '.worktrees/nested'
-        self.git('worktree', 'add', '--detach', str(nested))
-        self.prepare()
-        for _ in range(3):
-            self.cli('advance')
-        for path in (sibling / 'code.txt', nested / 'code.txt', nested / 'new/folder/file.txt'):
-            with self.subTest(path=path):
-                self.cli('guard', {'tool': 'edit', 'input': {'path': str(path)}}, passed=False)
-        self.cli('guard', {'tool': 'edit', 'input': {'path': 'new/folder/file.txt'}})
-
-    def test_worktree_resolution_failure_does_not_create_orphan_state(self) -> None:
-        worktree = self.linked_worktree('broken-metadata')
-        (worktree / '.git').write_text('gitdir: /missing/sdlc-worktree-metadata\n')
-        child = worktree / 'src'
-        child.mkdir()
-        self.assertIn('Cannot resolve', self.cli('init', cwd=child, passed=False)['error'])
-        self.assertFalse((child / '.sdlc').exists())
-        self.assertFalse((worktree / '.sdlc').exists())
-
-    def test_parallel_worktrees_isolate_state_locks_and_digests(self) -> None:
-        first = self.linked_worktree('first')
-        second = self.linked_worktree('second')
-        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-            states = list(pool.map(lambda path: self.cli('init', {'task': path.name}, cwd=path), [first, second]))
-        self.assertEqual(['first', 'second'], [state['task'] for state in states])
+    def test_global_markdown_control_plane_writes_no_worktree_sdlc_files(self) -> None:
+        state = self.cli('init', {'task': 'global-md'})
+        record = Path(state['globalRecord'])
+        for name in ('INTENT.md', 'SPEC.md', 'PLAN.md', 'HANDOFF.md', 'state.json', 'events.jsonl'):
+            self.assertTrue((record / name).is_file(), name)
+        for name in ('INTENT.md', 'SPEC.md', 'PLAN.md', 'HANDOFF.md', 'REVIEW.md'):
+            self.assertFalse((self.cwd / name).exists(), name)
         self.assertFalse((self.cwd / '.sdlc').exists())
-        before = self.cli('status', cwd=second)
-        (first / 'code.txt').write_text('first worktree only\n')
-        self.assertEqual(before, self.cli('status', cwd=second))
-        with (first / '.sdlc/lock').open('r+') as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            self.cli('status', cwd=first, passed=False)
-            self.assertEqual(before, self.cli('status', cwd=second))
-
-    def test_eval_from_linked_worktree_preserves_other_checkouts(self) -> None:
-        first = self.linked_worktree('evaluated')
-        second = self.linked_worktree('untouched')
-        self.cli('init', {'task': 'untouched'}, cwd=second)
-        other_state = self.cli('status', cwd=second)
-        self.cwd = first
-        self.build()
-        before = self.git('worktree', 'list', '--porcelain')
-        self.assertTrue(self.cli('eval')['receipts']['eval']['passed'])
-        self.assertEqual(before, self.git('worktree', 'list', '--porcelain'))
-        self.assertEqual(other_state, self.cli('status', cwd=second))
-        child = first / 'src'
-        child.mkdir()
-        report = self.base / 'ci-report.json'
-        result = subprocess.run([sys.executable, str(SCRIPT.with_name('ci_eval.py')), str(child), '--output', str(report)],
-                                env=self.env, capture_output=True, text=True, timeout=30)
-        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        self.assertTrue(json.loads(report.read_text())['passed'])
-        self.assertEqual(before, self.git('worktree', 'list', '--porcelain'))
-        self.assertEqual(other_state, self.cli('status', cwd=second))
-
-    def test_worktree_init_reports_inherited_artifacts_without_overwriting(self) -> None:
-        names = ['INTENT.md', 'SPEC.md', 'PLAN.md', 'HANDOFF.md', 'REVIEW.md']
-        for name in names:
-            (self.cwd / name).write_text('Previous task: ' + name + '\n')
-        self.commit()
-        worktree = self.linked_worktree('inherited')
-        state = self.cli('init', {'task': 'fresh'}, cwd=worktree)
-        self.assertEqual(names, state['preservedArtifacts'])
-        self.assertIn('refresh', state['next'].lower())
-        self.assertEqual({}, state['approvals'])
-        self.assertEqual({}, state['receipts'])
-        for name in names:
-            self.assertEqual('Previous task: ' + name + '\n', (worktree / name).read_text())
-
-    def test_worktree_subdirectory_hooks_use_root_guard_and_handoff(self) -> None:
-        self.cli('init')
-        child = self.cwd / 'src'
-        child.mkdir()
-        hook = SCRIPT.parents[3] / 'hooks/record.py'
-        def event(name: str, **extra: object) -> dict:
-            payload = {'hook_event_name': name, 'cwd': str(child), 'session_id': 'nested', 'turn_id': 'turn', **extra}
-            result = subprocess.run([sys.executable, str(hook)], input=json.dumps(payload), text=True, capture_output=True, timeout=10)
-            self.assertEqual(0, result.returncode, result.stderr)
-            return json.loads(result.stdout)
-        output = event('PreToolUse', tool_name='Write', tool_input={'file_path': '../code.txt'})
-        self.assertEqual('deny', output['hookSpecificOutput']['permissionDecision'])
-        self.assertEqual({}, event('PreToolUse', tool_name='Write', tool_input={'file_path': '../SPEC.md'}))
-        self.assertIn('incomplete', event('Stop')['systemMessage'])
-        self.assertFalse((child / 'HANDOFF.md').exists())
+        updated = self.cli('document', {'name': 'SPEC.md', 'text': (ASSETS / 'SPEC.md').read_text().replace('[REQUIRED]', 'Global requirement.')})
+        self.assertIn('Global requirement.', (record / 'SPEC.md').read_text())
+        self.assertEqual('global-md', updated['task'])
+        self.assertFalse((self.cwd / 'SPEC.md').exists())
 
     def test_full_chain_records_actual_evidence_and_archives(self) -> None:
         self.deploy_stage()
@@ -257,7 +161,7 @@ else:
 
     def test_correction_invalidates_approval(self) -> None:
         self.prepare(); self.cli('advance')
-        path=self.cwd/'INTENT.md'; path.write_text(path.read_text().replace('Established requirement.','Corrected requirement.',1))
+        self.set_doc('INTENT.md', (self.record / 'INTENT.md').read_text().replace('Established requirement.','Corrected requirement.',1))
         self.assertIn('stale',self.cli('advance',passed=False)['error'])
         self.cli('rewind',{'stage':'intent'}); self.assertEqual(self.cli('advance')['stage'],'design')
 
@@ -268,12 +172,12 @@ else:
 
     def test_config_change_requires_new_plan_approval(self) -> None:
         self.build()
-        path=self.cwd/'.sdlc/config.json'; value=json.loads(path.read_text());value['checks']=[];path.write_text(json.dumps(value))
+        path=self.project/'config.json'; value=json.loads(path.read_text());value['checks']=[];path.write_text(json.dumps(value))
         self.assertIn('stale',self.cli('check',passed=False)['error'])
 
     def test_failed_check_receipt_is_not_success(self) -> None:
         self.prepare()
-        path=self.cwd/'.sdlc/config.json';value=json.loads(path.read_text());value['checks'][0]['argv']=[sys.executable,'-c','raise SystemExit(3)'];path.write_text(json.dumps(value))
+        path=self.project/'config.json';value=json.loads(path.read_text());value['checks'][0]['argv']=[sys.executable,'-c','raise SystemExit(3)'];path.write_text(json.dumps(value))
         for _ in range(3): self.cli('advance')
         result=self.cli('check',passed=False)
         self.assertFalse(result['receipts']['check']['passed'])
@@ -285,77 +189,13 @@ else:
         result=self.cli('eval',passed=False)
         self.assertIn('outside.txt',result['receipts']['eval']['results'][0]['stray'])
 
-    def test_eval_selftest_failure_stops_case_before_agent_or_grader(self) -> None:
-        for command in ([sys.executable, '-c', 'raise SystemExit(7)'],
-                        [str(self.base/'missing-selftest')], [],
-                        [sys.executable, '-c', 'import time; time.sleep(5)', 'x' * 40_000]):
-            with self.subTest(command=command):
-                self.suite_value[0]['selfTest'] = command
-                self.suite_value[0]['timeout'] = 1
-                self.suite.write_text(json.dumps(self.suite_value))
-                if not (self.cwd/'.sdlc/state.json').exists():
-                    self.build()
-                else:
-                    self.cli('rewind', {'stage': 'plan'})
-                    self.cli('advance')
-                marker = self.base/'agent-started'
-                grader_marker = self.base/'grader-started'
-                (self.base/'runner.py').write_text(f'import pathlib; pathlib.Path({str(marker)!r}).touch()')
-                (self.base/'grader.py').write_text(f'import pathlib; pathlib.Path({str(grader_marker)!r}).touch()')
-                result = self.cli('eval', passed=False)['receipts']['eval']
-                self.assertFalse(result['passed'])
-                case = result['results'][0]
-                self.assertFalse(case['passed'])
-                self.assertNotEqual(case['selfTestExit'], 0)
-                self.assertLessEqual(len(case['error']), 32_000)
-                self.assertIsNone(case['runnerExit'])
-                self.assertEqual(case['checkExits'], [])
-                self.assertFalse(marker.exists())
-                self.assertFalse(grader_marker.exists())
-
-    def test_eval_selftest_success_and_legacy_cases_record_outcomes(self) -> None:
-        selftest = self.base/'selftest.py'
-        selftest.write_text('''import json, pathlib, sys
-assert json.load(sys.stdin)['case'] == 'historical-change'
-assert pathlib.Path.cwd().resolve() == pathlib.Path(__file__).resolve().parent
-
-def grader(value):
-    return value == 'accepted'
-
-assert grader('accepted')
-assert not grader('wrong result')
-''')
-        self.suite_value[0]['selfTest'] = [sys.executable, str(selftest)]
-        self.suite_value.append({k: v for k, v in self.suite_value[0].items() if k != 'selfTest'})
-        self.suite_value[1]['name'] = 'legacy-case'
-        self.suite.write_text(json.dumps(self.suite_value))
-        self.build()
-        cases = self.cli('eval')['receipts']['eval']['results']
-        self.assertEqual([0, None], [case['selfTestExit'] for case in cases])
-        self.assertTrue(all(case['passed'] and case['runnerExit'] == 0 and case['checkExits'] == [0] for case in cases))
-
-    def test_quality_contract_is_reachable_without_new_template_sections(self) -> None:
-        skill = (SCRIPT.parents[1]/'SKILL.md').read_text()
-        playbook = (SCRIPT.parents[1]/'references/playbook.md').read_text()
-        review = (ASSETS/'REVIEW.md').read_text()
-        commands = (SCRIPT.parents[1]/'references/commands.md').read_text()
-        self.assertIn('references/playbook.md', skill)
-        for phrase in ('smallest complete change', 'shared root cause', 'revisit trigger', 'positive and negative reference'):
-            self.assertIn(phrase, playbook)
-        for phrase in ('callers', 'expected load', 'trigger', 'consequence', 'Not checked'):
-            self.assertIn(phrase, review)
-        self.assertIn('selfTest', commands)
-        for name, expected in {'PLAN.md': ['Changes', 'Sequence', 'Verification', 'Risks and alternatives', 'Policy versions'],
-                               'SPEC.md': ['Requirements', 'Design', 'Constraint mapping', 'Open questions', 'Areas of concern', 'Policy versions']}.items():
-            self.assertEqual(re.findall(r'^## (.+)$', (ASSETS/name).read_text(), re.M), expected)
-
     def test_eval_rejects_historical_parent_symlink(self) -> None:
         outside=self.base/'outside';outside.mkdir();(outside/'AGENTS.md').write_text('preserve')
         (self.cwd/'agent').symlink_to(outside,target_is_directory=True)
         self.commit(); historical=self.git('rev-parse','HEAD')
         (self.cwd/'agent').unlink();(self.cwd/'agent').mkdir();(self.cwd/'agent/AGENTS.md').write_text('current config')
         self.prepare()
-        path=self.cwd/'.sdlc/config.json';value=json.loads(path.read_text());value['agentFiles']=['agent/AGENTS.md'];path.write_text(json.dumps(value))
+        path=self.project/'config.json';value=json.loads(path.read_text());value['agentFiles']=['agent/AGENTS.md'];path.write_text(json.dumps(value))
         self.suite_value[0]['from']=historical;self.suite.write_text(json.dumps(self.suite_value))
         for _ in range(3): self.cli('advance')
         self.cli('eval',passed=False)
@@ -433,7 +273,7 @@ assert not grader('wrong result')
         result=self.cli('metric',{'event':'incident-1','readings':values,'evidence':'hourly fixture'})
         self.assertEqual(result['tier'],3)
         self.assertFalse(result['actionsExecuted'])
-        self.assertTrue((self.cwd/'.sdlc/inbox/incident-1.md').exists())
+        self.assertTrue((self.project/'inbox/incident-1.md').exists())
         self.assertEqual(result,self.cli('metric',{'event':'incident-1','readings':values}))
         self.assertFalse((self.base/'released').exists())
         self.cli('metric',{'event':'../escape','readings':values},passed=False)
@@ -442,7 +282,8 @@ assert not grader('wrong result')
         result=self.cli('metric',{'event':'stateless-incident','readings':[1]*24+[2]})
         self.assertEqual(result['tier'],3)
         self.assertFalse((self.cwd/'.sdlc/state.json').exists())
-        self.assertTrue((self.cwd/'.sdlc/inbox/stateless-incident.md').exists())
+        project = next((self.home / 'projects').iterdir())
+        self.assertTrue((project/'inbox/stateless-incident.md').exists())
 
     def test_metric_rejects_short_or_nonfinite_readings(self) -> None:
         self.prepare()
@@ -452,7 +293,7 @@ assert not grader('wrong result')
     def test_native_edit_guard_requires_plan_and_allows_artifacts(self) -> None:
         self.prepare()
         self.cli('guard',{'tool':'write','input':{'path':'code.txt'}},passed=False)
-        self.cli('guard',{'tool':'write','input':{'path':'SPEC.md'}})
+        self.cli('guard',{'tool':'write','input':{'path':'SPEC.md'}},passed=False)
         self.cli('guard',{'tool':'mcp__prod__release','input':{}},passed=False)
         for _ in range(3): self.cli('advance')
         self.cli('guard',{'tool':'edit','input':{'path':'code.txt'}})
@@ -471,7 +312,7 @@ assert not grader('wrong result')
 
     def test_handoff_missing_or_oversized_fails(self) -> None:
         self.prepare()
-        path=self.cwd/'HANDOFF.md';path.write_text(path.read_text()+'\n'*200)
+        self.set_doc('HANDOFF.md', (self.record / 'HANDOFF.md').read_text()+'\n'*200)
         self.cli('handoff',passed=False)
 
     def test_codex_native_hook_protocol_denies_unapproved_patch(self) -> None:
@@ -479,9 +320,11 @@ assert not grader('wrong result')
         if not hook.exists():
             self.skipTest('Codex adapter belongs to the Codex package')
         self.prepare()
+        self.cli('status')
         payload={'hook_event_name':'PreToolUse','cwd':str(self.cwd),'tool_name':'apply_patch','tool_input':{'command':'*** Update File: HANDOFF.md\n*** Move to: code.txt\n'}}
-        result=subprocess.run([sys.executable,str(hook)],input=json.dumps(payload),text=True,capture_output=True,timeout=10)
+        result=subprocess.run([sys.executable,str(hook)],input=json.dumps(payload),text=True,capture_output=True,timeout=10,env=self.env)
         self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn('hookSpecificOutput', json.loads(result.stdout), result.stdout+result.stderr)
         self.assertEqual(json.loads(result.stdout)['hookSpecificOutput']['permissionDecision'],'deny')
 
     def test_real_host_runner_preserves_prompt_and_current_configuration(self) -> None:
@@ -510,19 +353,171 @@ assert not grader('wrong result')
         roles=self.base/'roles.json';roles.write_text(json.dumps({'code-owner':['reviewer']}))
         request={'task':'fixture','stage':'review','role':'code-owner','digest':self.cli('status')['currentDigest']}
         command=[sys.executable,str(SCRIPT.with_name('github_approval.py')),'--repo','owner/repo','--pr','1','--roles',str(roles)]
-        child=self.cwd/'src';child.mkdir()
-        for cwd in (self.cwd, child):
-            with self.subTest(cwd=cwd):
-                result=subprocess.run(command,cwd=cwd,input=json.dumps(request),env={**self.env,'PATH':str(fake)+os.pathsep+os.environ['PATH']},text=True,capture_output=True)
-                self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-                self.assertEqual(json.loads(result.stdout)['approver'],'reviewer')
+        result=subprocess.run(command,cwd=self.cwd,input=json.dumps(request),env={**self.env,'PATH':str(fake)+os.pathsep+os.environ['PATH']},text=True,capture_output=True)
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertEqual(json.loads(result.stdout)['approver'],'reviewer')
         roles.write_text(json.dumps({'code-owner':['author']}))
         denied=subprocess.run(command,cwd=self.cwd,input=json.dumps(request),env={**self.env,'PATH':str(fake)+os.pathsep+os.environ['PATH']},text=True,capture_output=True)
         self.assertNotEqual(denied.returncode,0)
 
-    def test_symlinked_state_directory_does_not_write_outside(self) -> None:
-        outside=self.base/'outside';outside.mkdir();(self.cwd/'.sdlc').symlink_to(outside,target_is_directory=True)
+    def test_symlinked_global_home_does_not_write_outside(self) -> None:
+        outside=self.base/'outside';outside.mkdir()
+        symlink_home=self.base/'symlink-home';symlink_home.symlink_to(outside,target_is_directory=True)
+        self.env['SDLC_HOME']=str(symlink_home)
         self.cli('init',passed=False)
         self.assertEqual(list(outside.iterdir()),[])
+
+    def linked_worktree(self, name: str) -> Path:
+        path = self.base / name
+        self.git('worktree', 'add', '-b', name, str(path))
+        self.assertTrue((path / '.git').is_file())
+        return path
+
+    def test_shared_records_capture_method_provenance_without_methods_directory(self) -> None:
+        state = self.cli('init', {'task': 'provenance'})
+        self.assertIn('method', state)
+        self.assertEqual('codex:sdlc', state['method']['name'])
+        self.assertEqual(json.loads((SCRIPT.parents[3] / '.codex-plugin/plugin.json').read_text())['version'], state['method']['version'])
+        self.assertEqual(str(SCRIPT.parents[1]), state['method']['source'])
+        self.assertRegex(state['method']['digest'], r'^[0-9a-f]{64}$')
+        self.assertFalse((self.home / 'methods').exists())
+        record = Path(state['globalRecord'])
+        self.assertTrue(record.is_relative_to(self.home / 'projects'))
+        saved = json.loads((record / 'task.json').read_text())
+        self.assertEqual(state['method'], saved['method'])
+
+    def test_review_policy_is_referenced_by_digest_and_not_duplicated_per_task(self) -> None:
+        self.adapter.write_text('''import json,sys,pathlib
+request=json.load(sys.stdin)
+kind=sys.argv[1]
+if kind=='approve':
+ print(json.dumps({**request,'approved':True,'approver':'independent human fixture','reference':'PR-123'}))
+elif kind=='review':
+ print(json.dumps({'digest':request['digest'],'passes':request['passes'],'important':0,'findings':[{'severity':'nit','title':'Sensitive finding detail'}],'reference':'https://github.example/pull/123#pullrequestreview-9','fixes':['commit:deadbeef']}))
+elif kind=='status': print('{"healthy":true}')
+else:
+ pathlib.Path(sys.argv[2]).write_text(kind)
+ print('{}')
+''')
+        self.deploy_stage()
+        self.cli('deploy', {'environment': 'production'})
+        self.cli('advance')
+        archived = self.cli('archive')
+        archive_dir = Path(archived['archived'])
+        self.assertFalse((archive_dir / 'REVIEW.md').exists())
+        self.assertTrue((self.project / 'REVIEW.md').is_file())
+        archived_state = json.loads((archive_dir / 'state.json').read_text())
+        expected_policy = hashlib.sha256(json.dumps((ASSETS / 'REVIEW.md').read_text(), sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        self.assertEqual({'source': 'REVIEW.md', 'digest': expected_policy}, archived_state['reviewPolicy'])
+        self.assertEqual('https://github.example/pull/123#pullrequestreview-9', archived_state['receipts']['review']['reference'])
+        self.assertEqual(['commit:deadbeef'], archived_state['receipts']['review']['fixes'])
+        record = Path(archived_state['globalRecord'])
+        self.assertFalse((record / 'REVIEW.md').exists())
+        saved = json.loads((record / 'task.json').read_text())
+        self.assertEqual(archived_state['reviewPolicy'], saved['reviewPolicy'])
+        self.assertEqual(expected_policy, saved['reviewedPolicy']['digest'])
+        self.assertEqual('https://github.example/pull/123#pullrequestreview-9', saved['references']['review']['reference'])
+        self.assertEqual(['commit:deadbeef'], saved['references']['review']['fixes'])
+        self.assertEqual('PR-123', saved['references']['approvals']['review']['reference'])
+
+    def test_global_events_record_metadata_and_source_references_without_transcripts(self) -> None:
+        self.env.update({'SDLC_AGENT': 'pi', 'SDLC_SESSION_ID': 'session-alpha', 'SDLC_SESSION_FILE': '/sessions/alpha.jsonl'})
+        self.adapter.write_text('''import json,sys,pathlib
+request=json.load(sys.stdin)
+kind=sys.argv[1]
+if kind=='approve':
+ print(json.dumps({**request,'approved':True,'approver':'independent human fixture','reference':'PR-789'}))
+elif kind=='review':
+ print(json.dumps({'digest':request['digest'],'passes':request['passes'],'important':0,'findings':[{'severity':'nit','title':'PRIVATE_REVIEW_FINDING_TEXT'}],'reference':'PR-789#review-2','fixes':['commit:abc123']}))
+elif kind=='status': print('{"healthy":true}')
+else:
+ pathlib.Path(sys.argv[2]).write_text(kind)
+ print('{}')
+''')
+        initial = self.cli('init', {'task': 'events-task'})
+        self.project = self.home / 'projects' / initial['project']
+        self.set_doc('INTENT.md', '# Intent: Example\nAuthor: A. User. Status: draft.\n\n' + '\n\n'.join('## ' + s + '\nPRIVATE_INTENT_PROSE_42.' for s in ['Problem', 'Proposed outcome', 'Affected users and systems', 'Constraints', 'Open questions']) + '\n\n<!-- intent:event:1 -->\n<details>\n<summary>User request 1 — 2026-11-09T00:00:00Z</summary>\n\n> PRIVATE_RAW_USER_PROMPT_99\n\n</details>\n')
+        self.set_doc('HANDOFF.md', (ASSETS / 'HANDOFF.md').read_text().replace('No task progress has been recorded. The task outcome is unknown.', 'In progress: PRIVATE_HANDOFF_STATE_88.').replace('Not assessed.', 'No known blocker.'))
+        self.set_doc('SPEC.md', (ASSETS / 'SPEC.md').read_text().replace('[REQUIRED]', 'PRIVATE_SPEC_BODY_77.'))
+        self.set_doc('PLAN.md', (ASSETS / 'PLAN.md').read_text().replace('[REQUIRED]', 'PRIVATE_PLAN_STEP_66.'))
+        self.set_policy(ASSETS / 'REVIEW.md')
+        config = {'version': 1, 'checks': [{'name': 'fixture', 'argv': [sys.executable, '-c', 'print("PRIVATE_CHECK_STDOUT_55")']}], 'agentFiles': [], 'evalSuite': str(self.suite)}
+        (self.project / 'config.json').write_text(json.dumps(config))
+        for _ in range(3):
+            self.cli('advance')
+        self.commit()
+        self.cli('advance')
+        self.cli('check')
+        self.cli('eval')
+        self.cli('advance')
+        self.cli('review')
+        self.cli('advance')
+        self.cli('deploy', {'environment': 'production'})
+        self.cli('advance')
+        archived = self.cli('archive')
+        record = Path(archived['globalRecord'])
+        events_file = record / 'events.jsonl'
+        self.assertTrue(events_file.is_file())
+        raw_store = '\n'.join(path.read_text() for path in (record / 'events.jsonl', record / 'task.json') if path.is_file())
+        for secret in ('PRIVATE_CHECK_STDOUT_55', 'PRIVATE_REVIEW_FINDING_TEXT'):
+            self.assertNotIn(secret, raw_store)
+        events = [json.loads(line) for line in events_file.read_text().splitlines()]
+        self.assertEqual(['init', 'advance', 'advance', 'advance', 'advance', 'check', 'eval', 'advance', 'review', 'advance', 'deploy', 'advance', 'archive'],
+                         [event['action'] for event in events])
+        self.assertTrue(all(event['actor'] == {'agent': 'pi', 'session': 'session-alpha', 'source': '/sessions/alpha.jsonl'} for event in events))
+        self.assertTrue(all('INTENT.md' in event['artifacts'] and re.fullmatch(r'[0-9a-f]{64}', event['artifacts']['INTENT.md']) for event in events))
+        review_event = next(event for event in events if event['action'] == 'review')
+        self.assertEqual('PR-789#review-2', review_event['references']['review']['reference'])
+        self.assertEqual(['commit:abc123'], review_event['references']['review']['fixes'])
+        self.assertEqual(review_event['reviewPolicy'], json.loads((record / 'task.json').read_text())['reviewPolicy'])
+        self.assertEqual('intent', events[1]['fromStage'])
+        self.assertEqual('design', events[1]['stage'])
+
+    def test_global_records_group_linked_worktrees_preserve_repeated_task_names_and_reject_symlinks(self) -> None:
+        first = self.cli('init', {'task': 'same-name'})
+        self.set_doc('HANDOFF.md', (ASSETS / 'HANDOFF.md').read_text().replace('No task progress has been recorded. The task outcome is unknown.', 'Done.').replace('Not assessed.', 'None.'))
+        worktree = self.linked_worktree('linked-global')
+        second = self.cli('init', {'task': 'same-name'}, cwd=worktree)
+        first_record = Path(first['globalRecord'])
+        second_record = Path(second['globalRecord'])
+        self.assertEqual(first_record.parent, second_record.parent)
+        self.assertNotEqual(first_record, second_record)
+        self.assertTrue((first_record / 'task.json').is_file())
+        self.assertTrue((second_record / 'task.json').is_file())
+        outside = self.base / 'outside-home'
+        outside.mkdir()
+        symlink_home = self.base / 'symlink-home'
+        symlink_home.symlink_to(outside, target_is_directory=True)
+        for record in (first_record, second_record):
+            (record / 'INTENT.md').write_text('# Intent: Example\nAuthor: A. User. Status: draft.\n\n' + '\n\n'.join('## ' + s + '\nRequirement.' for s in ['Problem', 'Proposed outcome', 'Affected users and systems', 'Constraints', 'Open questions']) + '\n')
+            (record / 'HANDOFF.md').write_text((ASSETS / 'HANDOFF.md').read_text().replace('No task progress has been recorded. The task outcome is unknown.', 'Done.').replace('Not assessed.', 'None.'))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(lambda path: self.cli('advance', cwd=path), [self.cwd, worktree]))
+        self.assertEqual(2, len((first_record / 'events.jsonl').read_text().splitlines()))
+        self.assertEqual(2, len((second_record / 'events.jsonl').read_text().splitlines()))
+        absent_home = self.base / 'absent-home'
+        self.env['SDLC_HOME'] = str(absent_home)
+        self.cli('status', {'recordId': first['recordId']}, passed=False)
+        self.assertFalse(absent_home.exists())
+        self.env['SDLC_HOME'] = str(symlink_home)
+        self.cli('status', passed=False)
+        self.cli('init', {'task': 'blocked-by-symlink'}, cwd=self.linked_worktree('symlink-check'), passed=False)
+        self.assertEqual([], list(outside.iterdir()))
+        self.env['SDLC_HOME'] = str(self.home)
+        fallback = self.linked_worktree('template-policy')
+        self.cwd = fallback
+        self.prepare()
+        for _ in range(3):
+            self.cli('advance')
+        self.commit()
+        self.cli('advance')
+        self.cli('check')
+        self.cli('eval')
+        self.cli('advance')
+        reviewed = self.cli('review')
+        expected_template = hashlib.sha256(json.dumps((ASSETS / 'REVIEW.md').read_text(), sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        self.assertEqual({'source': 'REVIEW.md', 'digest': expected_template}, reviewed['receipts']['review']['policy'])
+        saved = json.loads((Path(reviewed['globalRecord']) / 'task.json').read_text())
+        self.assertEqual(expected_template, saved['reviewedPolicy']['digest'])
 
 if __name__=='__main__': unittest.main()

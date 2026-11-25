@@ -158,3 +158,10 @@ Feature: Capture intent and task context in the active workspace
     When the handoff records progress against a plan step
     Then the plan and its approval remain unchanged
     And the execution checkpoint does not invalidate the source verification receipt
+
+  Scenario: Shared records retain method provenance, review policy references and metadata-only events
+    Given a user SDLC home directory and an initialized Git worktree task
+    When stage actions and host hooks record progress through review, deploy and archive
+    Then the global task record stores the installed method version, source and digest without a methods directory
+    And the task and archive record the REVIEW.md policy version and external review or approval references without copying a second editable review policy
+    And global events.jsonl records stage transitions, artifact digests, actors and session references without copying prompts, assistant replies, artifact prose or findings
