@@ -13,7 +13,7 @@ Feature: Mirrored plugin skills remain safe and discoverable
     Given the Interfaces mirrored skill tree
     When Codex metadata is inspected
     Then only design-engineering is independently discoverable
-    And all twelve quality domains and seven mode references remain available
+    And all nine quality domains and ten mode references remain available
     And the local design-engineering router is preserved
     And each quality domain and mode reference is linked from the router and has no nested SKILL.md
     And its sidecar supplies an explicit prompt and allows matching review requests
@@ -32,20 +32,29 @@ Feature: Mirrored plugin skills remain safe and discoverable
     And the overview of its owning domain links it
     And no workflow keeps its own discoverable entry point
 
+  Scenario: A link between upstream workflows points at the installed workflow
+    Given design engineering workflows that link to a sibling skill
+    When the Interfaces mirror is rebuilt
+    Then each link resolves to the installed entry file of the skill it names
+
   Scenario: Design taste content lands in the domains that own its subject
     Given the complete design taste upstream
     When the Interfaces mirror is rebuilt
-    Then page build guidance holds the run, the house rules and the critique method
-    And imagery, app screen and study evidence content each have their own domain
-    And the study numbers are stated once and cited from the domains that use them
+    Then page build guidance holds the run, the house rules, the page system and the finish gate
+    And photographs, grounds, diagrams and effects live in the imagery domain
+    And page copy, page composition, page motion and page cards keep the page scope in their name
     And every upstream reference file is either derived, consumed or explicitly dropped
 
-  Scenario: An upstream claim about unpublished files is corrected, not repeated
-    Given a scene library and its per-scene demo pages that upstream has not published
+  Scenario: A design taste link that walks up to the skill root survives the relocation
+    Given a design taste asset that links to a reference with a relative prefix
     When the Interfaces mirror is rebuilt
-    Then no reference claims a scene demo page
-    And the scene references state that the library has not shipped
-    And the draw tool reports that no scene library exists
+    Then the link points at the installed reference
+
+  Scenario: An upstream router over its own skills is not mirrored
+    Given a design engineering upstream that ships a router over its own skills
+    When the Interfaces mirror is rebuilt
+    Then the declared drop keeps it out of the installed tree
+    And a workflow with no declared domain still fails the build
 
   Scenario: A required correction cannot go silent
     Given a locally declared correction of upstream wording
@@ -62,8 +71,7 @@ Feature: Mirrored plugin skills remain safe and discoverable
   Scenario: Runtime brand of the ingested tooling becomes local
     Given the design taste scripts and their documentation
     When the mirror is rebuilt
-    Then their working directory, history variable, scratch variable and escape-hatch comment carry the local skill name
-    And the eval cases name the installed skill
+    Then their working directory, scratch variable, cache variable and tool name carry the local skill name
     And the upstream project URL stays only as provenance in the user agent
 
   Scenario: A locally owned file survives every sync
@@ -117,6 +125,7 @@ Feature: Mirrored plugin skills remain safe and discoverable
     And the check is read-only and a repeated sync has no drift
     When an upstream skill is removed and sync runs again
     Then its reference pack is removed
+    And no empty directory is left behind
 
   Scenario: Change-review handoff preserves the upstream verdict boundary
     Given a resolved change scope with classified findings from interface-review

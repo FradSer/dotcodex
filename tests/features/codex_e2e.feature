@@ -172,3 +172,9 @@ Feature: Independent Codex plugin end-to-end verification
     When motion review, mobile review or prototype preparation is requested
     Then the installed router and the appropriate Emil reference are read
     And source evidence and verification limitations appear without modifying fixtures
+
+  Scenario: A change-scoped interface review reads the committed diff as source evidence
+    Given a review of committed changes to the interface fixture
+    When a read-only git diff or log names the changed fixture file and exits successfully
+    Then that observed diff stands in for a direct file read in the case evidence
+    But a diff naming no fixture file still fails the evidence check

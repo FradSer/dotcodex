@@ -54,8 +54,10 @@ class Mapping:
         ]
         # One table drives both the path form and the bare name, so a relocated
         # reference is rewritten wherever it appears: prose, scripts or assets.
+        # The path form also matches behind a relative prefix ("../../references/x.md"),
+        # which keeps a link that walks up to the skill root pointing at the installed file.
         names = [
-            (re.compile(rf"(?<![\w/.-]){re.escape(source)}"), target)
+            (re.compile(rf"(?<![\w.-]){re.escape(source)}"), target)
             for source, target in sync["reference_rewrites"].items()
             if "/" in source
         ]

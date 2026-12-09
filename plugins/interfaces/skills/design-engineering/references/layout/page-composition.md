@@ -1,292 +1,299 @@
-# Layout
+# Layout: one section per screen, equal edges, heroes, type
 
-How the page is put together: margins, the grid, where text sits, how sections differ, navigation,
-endings and the phone. The direction sheet gives the specific compositions; this file gives the habits
-behind them, taken from the panel's notes on the 114 studied sites that scored 7.3 or higher (counts
-below are hand tallies from those notes, so read them as "about").
+`<skill>` is the installed `design-engineering` folder. Run every command from the project root, so the working files land in `.design-engineering/` there.
 
-## Contents
+The layout spec for every page (house rules 3, 4 and 6). `system.css` implements the tokens, the
+section box, the grid and the hero frame; `assets/layout/` holds the heroes (`layout.css`,
+`layout.js`, `heroes.json`, `hero-<id>.html`), the hero dealer (`deal.mjs`) and the check
+(`layout-check.js`, `check.mjs`). Link `layout.css` after `system.css`, `ui/cards.css`,
+`motion/motion.css` and (tech) `backgrounds/backgrounds.css`; load `layout.js` after `system.js`
+(`starter.html` does both). Tokens, buttons and the nav: `references/page-build/system.md`.
 
-1. What strong pages do
-2. Margins and the grid
-3. Where text sits
-4. Empty space
-5. The frame: margins, balance and titles
-6. Sections: carry the idea, vary the arrangement
-7. Navigation
-8. Endings
-9. The phone is a second composition
-10. How pages fail
+## 1. What the good sites do
 
-## 1. What strong pages do
+- figma.com and x.ai (the reference recording): the hero fills the first screen and nothing of the next
+  section shows at load; sections hold 0.45 to 1.25 screens of content with about a quarter screen
+  between them. Both still show a neighbour in a shot of one section: the look the house asks us to go
+  past.
+- A study of 327 sites at 1440x900 and 390x844: the hero is alone on the first screen on 78% of
+  company sites; a section shows alone more often the taller it is (0.29 under 0.6 screens, 0.80
+  at 0.95 to 1.1) and the wider the gap (0.42 under 60px, 0.82 at 220px and more). Its place sample
+  holds no local shops, so the place numbers below are the house's own ask and taste, not measurements.
+- So the look comes from heights and padding only: every section is exactly one or two screens.
 
-- **Tight margins, content to the edges.** About 45 of 114 use outer margins of 32px or less; only
-  about 8 use 80px or more. The centred 1100–1300px container is the minority among strong sites and
-  the usual frame of the ones the panel called stock.
-- **Text hangs from an off-centre line.** About 22 anchor text to one fixed line that is neither the
-  centre nor the margin: a third across, 42%, the midpoint.
-- **Two or three type sizes with nothing between** (about 30): one very large with one small, or
-  everything small with the scale given to the image.
-- **One thing per screen** (about 20): one statement, one object, one project.
-- **Sections told apart by their ground.** About 20 change the whole background colour at each
-  section; about 12 alternate light and dark; about 10 never change and separate by space alone.
-- **Sections recomposed, not repeated.** About 14 rearrange every section; about 12 alternate a
-  full-bleed image screen with a near-empty type screen.
-- **The system broken once, on purpose** (about 14): one centred line on a split page, one paper card
-  on a dark page, colour held back until the last screen.
-- **Often no navigation bar** (about 45), and endings that are a designed scene rather than link
-  columns.
-- **Few words.** Median 575 on the whole study; some of the best carry under 200.
+## 2. One section per screen
 
-## 2. Margins and the grid
+**The judge tile.** The "shot" is the screen at scrollY = k x H (k x 900 at 1440x900, k x 844
+at 390x844). Every tile shows exactly one section, the hero included. Plan the page as a list of
+screens before building. `html { scroll-padding-top: 0; scroll-behavior: auto }`, so an anchor jump
+lands on a tile (the fixed header covers the top of the section's padding).
 
-```css
-:root {
-  --margin: clamp(1rem, 2.2vw, 2rem);   /* 16–32px: tight, so content reaches the edges */
-  --gutter: clamp(0.75rem, 1.4vw, 1.5rem);
-}
-.wrap { padding-inline: var(--margin); }
-.grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: var(--gutter); }
+**The shell.** `body` renders only `header.nav`, `main`, `footer.closing` and, on a phone,
+`nav.actionbar` (plus script, style, template). No popups, newsletter modals, chat bubbles, help
+pills, back-to-top squares, badges, award strips or asks in a modal; nothing else is fixed.
+
+**The section box.** `main > section` and `footer.closing` are `height: calc(var(--h,1) * 100svh)`,
+padded `--padt` above and `--padb + --bar` below; `--h` is 1 or 2. Under 640px non-hero sections use
+`100lvh` and `--hm` (set it when stacking makes the content taller). `.wrap` is a section's only
+in-flow child (`z-index: 1`); a layer sits beside it. Never `min-height` alone, never `dvh`, never a
+third screen, never a height set by script.
+
+```html
+<section class="section" id="features" style="--h: 2"><div class="wrap"> the h2 first, then the content </div></section>
 ```
 
-- One pair of margins and one grid for the whole page. Every left edge is a column line.
-- Do not wrap the page in a `max-width: 1200px; margin: auto` container by reflex. Let large things
-  (type, images, colour fields) run the full width, and constrain only the measure of running text
-  (`max-width` in `ch` on the paragraph, not on the page).
-- On very wide screens cap the layout at about 1760–1920px, or let type sized in `vw` stop growing with
-  a `clamp()`.
-- Directions that call for wide margins (uneven photographs, the quiet instrument) say so on the
-  sheet; follow the sheet.
-- Never draw the grid. Column lines, crosshairs and guides are banned ornaments here even though they
-  are fashionable; the grid is felt through alignment.
+**Content windows** (content height c, the h2's top to the last content's bottom; one screen holds
+708px at 1440x900, y 120 to 828):
 
-## 3. Where text sits
+| c at 1440x900 | Screens |
+|---|---|
+| under 360 | merge into the section above, or add the picture it lacks |
+| 360 to 495 | one screen, a warning: give it its picture |
+| 495 to 708 | one screen |
+| 708 to 1,320 | no height fits: cut to 708, split into two sections (each 495+ with its own h2), or `.g2` |
+| 1,320 to 1,608 | two screens (1,200 to 1,320 warns) |
+| over 1,608 | split |
 
-- **Pick the anchor line and reuse it.** If the hero headline starts at column 5, the section
-  headings, the pricing figure and the footer links start there too. Two or three anchor lines on a
-  whole page; six means nothing was decided.
-- **Off-centre beats centred.** A heading in the left third with its paragraph in the far-right
-  column on the same baseline and nothing between; a headline in the bottom third under a deliberate
-  void; text docked in corners with the middle given to the picture.
-- **Opposite ends.** Two short texts at opposite ends of one baseline (name left, one-line description
-  right) is the commonest alternative to the centred stack.
-- **Centred is a decision.** When a strong page centres, it uses one axis with wide empty flanks and a
-  single element per screen, not a centred stack of heading, paragraph and two buttons.
-- **Rows for long copy:** heading in the left third, body in the right two-thirds, the same split for
-  every row on the page.
-- Stagger sparingly: a second line indented by a third so a two-line headline steps across the screen.
+At 390 (`--padt` 96, `--padb` 48 plus the bar): one screen holds 464 to 700 - bar, two hold 1,268
+to 1,544 - bar; between, use `.g2m` or cut the phone copy. Split or cut a long feature grid; never
+shrink it.
 
-## 4. Empty space
+**The tablet (640 to 1023; the judges hold it upright at 768x1024 and 820x1180).** There the box
+grows past its screens rather than overlap, so a section a little too tall pushes every later
+section off the screen grid and each tile shows one section's tail and the next one's head, cards
+cut by the tile's edge (seen at 768). Stacked content c at 768x1024 (the stricter):
 
-Empty space is placed, not left over. In the study of 97 Sites of the Day captured in October 2026,
-readers judged every large empty area either a rest, which something closes, or a hole, which nothing
-closes. Strong sites have plenty of rests. About half of them still leave at least one hole, and the
-holes are what visitors name ("big random blank spaces").
+| c at 768x1024 | Do |
+|---|---|
+| up to 832 | one screen |
+| 832 to 1,130 | cut to one screen: a lower `--p-h` for the group at tablet, the split's frame as `.fill` (it takes what is left), the grey line or a fourth card out |
+| 1,130 to 1,856 | two screens there, `@media (min-width: 640px) and (max-width: 1023px) { #<id> { --h: 2 } }` (the one page-CSS rule on a section), no card row across the screen line at 1024 |
 
-**A void is placed when something closes it.** In the readers' notes the closer is, most often:
+Run `consistency.mjs` with `--rhythm-widths 1440,820,768,390`: its SR-2 `section-height` then
+fails a section that is not one or two screens at the tablet too (the default runs 1440, 768 and 390; this adds 820). The system's 48px tablet gutter is right: never widen it.
 
-- the picture itself (sky, ground, the object, the film) with the type docked at its edge;
-- a picture across the void: the photograph at the far side of an empty band, the full-width row
-  rising under a statement, the opposite picture in a stagger;
-- the type: a headline large enough to span the space, or two short texts at the two ends of one
-  baseline;
-- on a one-screen page, the wordmark, the navigation and one fact in the corners, like a mount around
-  a print.
+- **Two screens as two groups:** `.g2` (or `.g2m`, phone only) makes the `.wrap` two rows, each at
+  most 708px; row 1 holds the h2 and the first group (360 to 708), row 2 the rest (420 to 708) with
+  no second h2, starting `--padt` under the second screen's top, so the second tile looks like any
+  other section. A total of 708 to 780 has no legal height: add or cut up to 72px.
+- **Top-aligned:** the one h2 is the first content, `--padt` (120, 96 on a phone) under the section
+  top, 48 under the header in the tile, like the hero's h1. Never centre content vertically; never a
+  second h2.
+- **Fill** 0.55 or more; the gap to the next content is then 2 x padding at least (192px; 144 + bar
+  on a phone). A short block is merged or given its picture, never centred alone in an empty screen.
+  A quote, logo row, stat row or FAQ that alone holds under 495px (464 at 390) merges into the
+  section above as its last element, with no heading or ground of its own. No strip sections.
+- **Separation** by a full-width ground change or space only: no rules, shadows or inner hairlines
+  between or inside sections, and no inset coloured box standing in for a ground. A list may close
+  each row with a 1px rule inside the content edges.
+- **The close and the footer are one section,** `footer.closing` (one screen; `.g2m` allowed on a
+  phone): `footer.closing > .wrap` holds exactly two children, row 1 the dealt close and row 2 the
+  links and the legal row. No separate closing band.
+- **No scroll tricks:** no scroll-snap, scroll-jacking or smooth-scroll library. The one exception:
+  the big scene (tech) and a dealt scroll moment (every kind, `references/motion/page-moments.md`) run inside their own
+  section (`data-big-scene`, `data-moment`), which stays exactly 1H or 2H (a scene with
+  `{"hold": 1}`: two screens live; its composition at rest one or two, `references/motion/scenes.md`, Its height),
+  except `photo-chapters`, which is (hold + 1) whole screens live (3H for three chapters, 4H for four
+  or five, set by the moment; no `--h` on it) and as tall as its chapters at rest; they may pin only
+  with `position: sticky` inside that box. Nothing else on any page is sticky.
 
-About one closer in five in the study is a hairline or grid line. That device is banned here; close the
-void with the picture, the type, a step in ground tone or a field of flat colour.
+## 3. The hero
 
-**Where holes come from.** In order of frequency in the study:
+- **Exactly the first screen,** `100svh`, `--h: 1; --hm: 1`, the fixed header over its top:
+  padding-top `--nav + --photo + --hgap` (120 at 1440, 96 on a phone), padding-bottom `--hpadb +
+  --bar` (64, 24 + bar on a phone). Content ends by y 836 at 1440x900. Nothing of the next section
+  shows at 1440, 1280, 1024, 820, 768 and 390.
+- **Content:** `.wrap > .hero-text` holds the composition: an optional notice line, the h1, the
+  sub-line (`p.hero__lead`, layout.css), at most two buttons (a place one), and the picture. One plain claim, never a slogan;
+  no caption under the picture, no second float card, no three button styles. The buttons sit above
+  the fold at every width.
+- **The h1** first, top at y 120 (96 on a phone), at most three lines at every width, never
+  smaller than an h2 (28 to 60px on a phone). A notice line (one 14px line in the body face with a
+  number, 4.5:1: changed hours, a delivery cut-off) sits 16px above it; never a bar above the header.
+- **The picture ends inside the hero:** a layer behind the words, beside them in a split, or above
+  or below them only if the whole hero ends by H - 24. A frame under the words ends by y 836 (about
+  296px under a 356px text block); larger becomes a layer. Never a first screen that ends on a
+  visual cut by the fold, never half a picture under the text.
+- **The first screen at 768 and 820.** The split stacks: the words, then the picture in what is
+  left. Its bottom edge ends on a whole element or clearly bleeds a large picture on purpose:
+  - whole: the picture (a fragment, a phone, a render) ends 24px or more above the hero's foot;
+  - a bleed: a photograph or ground filling its frame (`.frame--photo`, `object-fit: cover`), or a
+    fragment in `.frame > .stage` cut by the frame's bottom through 96px or more of its rows under
+    `.stage--fade-b`, the point (the comment, the button, the row worked on) above the fade.
+  Never a card, window or diff in a wrapper of your own whose lower edge the fold slices (in testing:
+  a 480x688 diff in `div.hero__art` lost its lower edge at 820, `fold-card` FAIL); never 1 to 95px
+  of a box under the fold. Below 1024 `.at-over` pieces hide; give the main piece a `.fit` width
+  (it narrows), never a fixed one. Shoot 820x1180 and 768x1024 and read the first screen's foot.
+- **Docked strip:** software and product may dock one row under the hero's content (real customer
+  logos with permission, a rating line the brief gives, or three facts), at most 96px, still, hidden
+  on a phone unless it ends by H - 24 - bar. Service and place dock nothing.
+- **Phone:** the text first; a photograph above it only when the whole hero ends by H - 24 - bar.
+  Hero buttons stack at one width, unless both fit on one line.
+- **Allowed types:** a full-bleed still photograph, a product whole on a stage, an inset frame, a
+  statement followed by the work. Tech only: a film in a frame or behind the text (muted, inline,
+  poster first, a pause button: the page's effect or loop) or a 3D hero (poster first, the canvas
+  swapped in when ready). On other a film is a still that plays on a click. Never a slider or
+  crossfade between screens or products, an entry gate, a loader or an entrance that hides words.
+- **Pictures in the hero are the work:** the client's product, place or work, never a colour field
+  or a mood.
 
-1. A gap between sections stretched too far: bands of 250–760px of plain ground.
-2. Text in one half of a section and nothing in the other.
-3. Content that arrives late: a reveal not yet fired, so the visitor scrolls onto bare ground while the
-   words fade in.
-4. A short block stretched to a full screen: a footer padded to the viewport height, a section title
-   alone on a whole screen.
-5. A pinned scene that holds almost nothing for several screens.
-6. Pictures of different heights top-aligned in a row, leaving a hole under the short one.
+### The eleven heroes
 
-**Rules**
+Dealt by kind and by the material the brief really has, never by taste, never the same within three
+pages; a place never deals (the place hero below):
 
-- Decide where the void is and name what closes it. If nothing does, it is a hole: move the section's
-  picture into it, make the main element bigger, or take the space out.
-- Keep the void clean: no stray caption, no decorative shape, no faint watermark, no grid lines.
-- Sections sit 120–240px apart on desktop, counted from the last line of one to the first line of the
-  next (the median in the study is about 230–250px), and 72–112px on a phone. A change of ground
-  colour lets the gap be a little smaller. More than about 40% of a screen of plain ground between two
-  sections is a hole.
-- The gap between sections is clearly larger than any gap inside one. Related things sit close and
-  unrelated things far; a heading has at least twice as much space above it as below.
-- No stretch of the page taller than about half a screen holds nothing at all. In the study, runs of a
-  screen or more with nothing in the page were almost always scroll distance for a pinned scene; the
-  pinned stage must then hold something at every scroll position.
-- Content is in place on the first paint. An entrance moves what is already there (see `references/motion/page-motion.md`);
-  it never leaves a screen of bare ground while the words arrive.
-- Size a section to its content. `min-height: 100vh` belongs to a section that fills the screen, not
-  to a footer or a lone heading.
-- In a row of pictures of different heights, align the bottoms or put something under the short one,
-  or crop the row to one ratio.
-- A rest is one thing on a screen: a single line, one object, one picture or a field of colour. Once
-  per page at most. A screen of nothing is never a rest, and the inspector fails two near-empty screens.
-- When a section looks empty, the answer is almost never "add something". Make the main element
-  bigger, or cut the section.
+```bash
+node <skill>/assets/layout/deal.mjs --type software|product|place|service [--kind gaming|tech] --has photo,ui,film,object,setting --history .design-engineering/layout-history.json
+```
 
-## 5. The frame: margins, balance and titles
+`--type` is the page type (`references/page-build/overview.md` section 1: a game is `software`, hardware `product`). A game
+adds `--kind gaming` (its own weights, never `ui`): `--has film,photo` when the brief supplies its
+trailer or key art, `--has setting` without art files (stand-in photographs of its setting from
+`photos.mjs search`: it prints the `photo` hero, the game's name set large on the calm side; a
+game never deals `statement` or `word`, and always passes `--has`); hardware adds `--kind tech`.
+A product or hardware with no photographs of its own passes `--has photo` for its stand-ins
+(`references/imagery/overview.md`, A product without photographs); `--has object` only for a cut-out or when the brief
+asks for 3D or a render, and it always prints the `product` hero: the product whole on the
+full-width stage, its widest view, never a `split` column or an order form alone (`references/page-build/sections.md`,
+Product). A product page is dealt only the `product`, `photo` and `film` heroes: a `split`,
+`word`, `statement` or `triptych` hero cannot show the product at 80% of the content width.
+Printed, never dealt: the place hero.
 
-The frame is what readers judge before any detail: "no good margin", "everything is shifted to one
-side", "no clear title", "random unclear sections". The inspector measures each of these. The numbers
-are from the study of 97 Sites of the Day (October 2026).
+It prints the hero (its demo, numbers, and the moment, ground and effect ids that fit the kind; on
+other only the hero itself counts). Copy only its `<section class="hero …">` from
+`assets/layout/hero-<id>.html`: each file is a whole demo page, and its nav, other sections, footer
+and credit line (which names photographers, against `references/writing/page-copy.md` Credits) never come with it;
+`hero-place.html`'s latte close-up is a demo, never the place hero. `word` and `statement` are
+dealt only without a strong photograph.
 
-**One pair of equal margins.**
+| id | composition at 1440 | at 390 | its motion |
+|---|---|---|---|
+| `split` | text span-5; the picture span-6 start-7, top-aligned with the h1, ending on the right line; one opaque float card on its lower left | text, then the picture (at least 240 tall) | the float card's dot (tech) |
+| `photo` | a full-bleed photograph layer, the words on its calm, dark side on six columns (h1 80, two lines), four facts at the foot | the photograph cut to the top, the words under it on the ground | none |
+| `product` | a head row (h1 cols 1-7 on two lines; the lead and the buttons stacked on cols 9-12, their foot on the h1's), then the product itself big, nothing on it (hotspots only when the brief asks for them): a product photograph edge to edge down to the fold, square corners; a cut-out or a render (its widest view, `data-product-place="stage"`, only when the brief asks for 3D) on the page's ground across the wrap, no box, gradient or radius, the stage down to 24 above the fold (1280x566 at 1440x900: the city bike's side 1046 wide, 82% of the wrap). A game names itself in the h1; a `[data-print]` or `[data-scene]` on the stage keeps the lit, rounded stage | stacked; the photograph the screen width, a render 86% of the column (294 of 342) | none; a render is a still (live only when asked, `data-product-mode="live"`) |
+| `editorial` | the headline is the picture: 156px on three lines across the wrap, one or two photographs set in the line as pills | 56px on four lines | the pills open once on load (tech); still elsewhere |
+| `collage` | text span-5; a lit frame span-6 start-7 with the product window cut by its bottom, one result card that loops | the window alone | one card loop (tech) |
+| `word` | an oversized h1 (144px, two lines) with one live word last, underlined; lead and buttons span-6, four facts span-5 start-8 | 54px on three lines | the live word, two rounds then rest (tech only) |
+| `film` | a cinema frame on the lines holding the poster, h1 white on a calm part, the play disc at its foot | the frame, then the words | plays on a click |
+| `statement` | one calm sentence (56px, two lines) over the page ground (tech: a dark ground on a dark page), lead, buttons, four facts | 34px on three lines | none |
+| `triptych` | h1 52 on span-3, a collage of three to five pieces on span-6 start-4 whose sets change every 2.8 s, one large button ending on the right line | collage 342 wide, button full width | set change (tech only; still elsewhere) |
+| `centred` | pill, centred h1 72 with the mark inline, lead, two pill buttons, then a lit frame across the wrap holding the product window, fading over its last 18% | the window less its list column | the window's story (tech) |
 
-- The left and right margins are the same, at every width. On the studied sites with scrolling
-  sections the two sides match to a few pixels: 16 and 16, 20 and 21, 32 and 32, 140 and 137. No
-  strong page in the study was pushed to one side.
-- The usual margin is tight: median about 28px at 1440, half the sites between about 18 and 45px, a
-  few at 80px or more. Here it is 16–32px (section 2), and never under 16px at any width, on the phone
-  included. About one award site in seven sets text 8–15px from the edge; that studio habit is
-  excluded here.
-- The navigation sits on the same margins as the content. The commonest small fault in the study is a
-  header on one inset and the page on another (40px against 20px, or 34px on the left against 10px on
-  the right).
-- A bleed is deliberate and starts from the margin: a row of pictures that runs off the right edge
-  begins on the left margin; a display line that bleeds starts or ends on one. A bleed never moves the
-  margin.
-- Asymmetry belongs inside the frame: an off-centre anchor line (a third across, 42%, the centre line)
-  on symmetric margins.
+Every hero is one screen, stands on the edge lines, has one h1 within its `maxChars`
+(`heroes.json`) and one motion of its own at most, which rests under reduced motion and on a phone.
+A hero fails with a picture out to one viewport edge, a hero taller than the screen, the visual
+above the text on a phone, words over the busy part of a picture, a second float card, a slogan, a
+caption under the picture.
 
-**Use the width the page has set up.**
+### The place hero
 
-- In the study about one text section in a hundred leaves half the width empty. Text that sits in one
-  half is common, in roughly one site in three, but the other half then holds the section's own
-  picture (most often), a full-bleed picture behind the text, a second column, a list or a figure.
-- When the text takes one side, put the picture, the second column, the list or the large number on
-  the other. Never leave the other half to plain ground.
-- The middle counts too: a card at the left edge and a lone button at the right with the middle third
-  empty is the same hole.
-- The first screen counts too. When the sentence and the button take the left third above a name
-  docked at the foot, the upper right holds something (the picture or film, one fact, the action) or
-  the name grows up to meet them; in testing, 60% of a first screen left as plain ground under the
-  navigation read as a hole, and the inspector now warns when one empty block takes 28% of the first
-  screen or more.
-- A display line fitted to the width is fitted by measurement (a small script that sets its size from
-  the content box, or SVG text with `textLength`), never by a size guessed for one face: a name that
-  starts on the margin and runs a few pixels off the other edge reads as a mistake.
-- A centred composition has one axis, equal flanks and one thing on it, not a stack of heading,
-  paragraph and two buttons.
+Every place page, never dealt: one still, full-bleed photograph of the place under the header with
+nothing on it (no text, scrim, gradient, fade or box), the words on the ground below. It enters
+once on load like every hero (`references/motion/page-motion.md`, The hero's entrance); no moment in the hero itself.
 
-**A title that says what this is, on the first screen.**
+- 1440: `.hero.hero--photo` on `html[data-type="place"]`, `--photo: 480px` (the photograph at y 72
+  to 552, its subject in the middle 640px), `--hgap: 40px`. Under it: the h1 at 48/53 on columns 1
+  to 6 (x 120 to 708, y 592, at most three lines); from the split line (x 732) the sub-line at 20/30
+  (the kind of place and where, with today's hours; at most two lines, 80 characters) and one filled
+  48px main-action button 24px under it. The row ends by about y 760, never past 836.
+- A shop or bookshop may take a letterbox inside the column instead: 1200 x 504, 24px under the
+  header (`--photo: 528px`).
+- 640 to 1023: the photograph at most 56vw tall, the words stacked under it, the hero ending by
+  H - 24. 390: the photograph at least 390 x 292 (a phone crop, subject centred); with
+  `data-phone-fill` on it (photos.mjs prints it with the 4:5 phone crop) it grows by whatever the
+  words leave of the screen, to 390 x 488 at most (about 390 x 480 at 390x844), so the screen ends
+  on the button and never on an empty band; `--hgap` 24, the h1 at 32/37 (three lines at most), the
+  sub-line at 18/28, one 342 x 48 button; the stack ends at H - 24 (the phone bar waits until the
+  button has scrolled away; without script, H - 24 - bar).
+- The photograph is real and of this place in daylight: the room from the door, the counter with
+  the machine, bread on shelves, the shopfront with customers, the workshop stand, an arrangement in
+  a real room, the best room or the house. Never a mood shot, scenery, a cut-out or a hazy file; a
+  florist never opens without flowers. The visit block is screen two, never inside the first.
 
-- Asked whether a stranger could say what the page is within five seconds, readers found that 40 of
-  the 97 first screens say it in words, 42 say it only through pictures, small print or a bare name,
-  and 15 do not say it at all. The last group lost usability and content points, not design points.
-- Size alone does not do it: 66 of the 97 first screens carry a display-size line, but 26 of those are
-  a name, a slogan or a place with nothing saying what is offered.
-- The first screen has one `h1`, at display size (32px or more on desktop; on the clear first
-  screens in the study mostly 50–150px), two lines at most, that says what this is: the name with
-  what it does, the product with what it is for, the event with its date and place. If the `h1` is
-  the name, the line under it, at 18px or more, says what the thing is.
-- It is there on the first paint. About a third of the studied pages still showed a loader or nothing readable 4.5
-  seconds.
+## 4. Equal edges and the grid
 
-**A heading on every section.**
+- **One `.wrap`** for the header, every section and the footer: `width: min(100% - 2 * var(--gut),
+  1280px)`. Lines at x 80 and 1360 at 1440 (a place: 1200 at x 120 to 1320), x 24 and 366 at 390.
+  The same all the way down.
+- **12 columns, 24px gutter** (12 on a phone). Column starts at 1440: 80, 189, 297, 406, 515, 623,
+  732, 841, 949, 1058, 1167, 1275; spans 3 = 302, 4 = 410, 5 = 519, 6 = 628, 7 = 737. On a place
+  (1200): starts 120, 222, 324, 426, 528, 630, 732, 834, 936, 1038, 1140, 1242; spans 282, 384, 486,
+  588, 690. On a phone one 342 column or two 165 tiles 12 apart; nothing narrower than 165.
+- **Every block starts on the left line or a column start,** and every block that ends on the right
+  ends on a column end, the last on the right line. Anything wider than half the `.wrap` runs the
+  full `.wrap`. Card rows (6+6, 4+4+4, 3+3+3+3): the first card on the left line, the last on the
+  right, all one height, every row full. Text inside a card or visual is not a page line.
+- **Two text lines:** the left line and the page's split line (the right column's start: k = 5, 6
+  or 7, x 623, 732 or 841; a place always 6/6 at 732). Pick the split pair before building and use
+  it on every split, the hero split, FAQ and visit included. Centred text moves left: the h1,
+  section heads, the close and pricing heads all start on the left line (the `centred` hero is the
+  one exception, on the page axis). No centred or right-aligned block wider than half the `.wrap`.
+- **Splits:** text left, the visual right, top-aligned, on every split of the page: never mirrored,
+  never alternating. The h2 and its intro sit on the left line above the grid. A filled column is a
+  card and may pad its text 48px; text never sits inset in a bare column. Phone: text, then the
+  visual, both 342.
+- **Pictures:** a photograph spans 0 to the viewport as a layer, or starts and ends on the column
+  lines (628, 410, 302 wide; place 588, 384, 282), one ratio per row (4:5, 4:3, 3:2 or 1:1; a place
+  4:5, 4:3, 1:1). No photograph taller than 708px outside the hero.
+- **Bleed:** full width only for layers: a section's photograph or ground behind its words
+  (`img.layer`, `aria-hidden`, covering 90% or more of the section; the hero holds one layer).
+  Never out to one side only: a cut window is cut by its frame inside the `.wrap`. A picture wall
+  is `.wall` (gap 0 or 2px), from line to line.
+- **Nothing** crosses a section edge, is cut off (no sliced heading, no ellipsis), staggered or
+  peeking out behind another, and there is no dead space beside a short text.
+- **1024 to 1279:** span-4 cards with a panel go two-up. **640 to 1023** (checked at 820 and 768):
+  splits stack text first, panel cards take the full row, no row half empty. Nothing scrolls
+  sideways at any width; no swipe rows.
 
-- 82% of the text sections on the studied sites open with a heading: median 57px (40–96px for the
-  middle half), about three and a half times the body size, one or two lines.
-- Headings start on the outer margin or on the page's inner anchor line (in the study about a third
-  each) and in the same place for every section. About a quarter of the headings in the study are
-  centred; centre one moment per page here.
-- Where a studied section has no heading, the usual stand-in is a small label: caps, mono or a number
-  in brackets. All three are banned here. Put the label's words in a heading in the heading face at the
-  section size ("The rooms", "How it works", "Prices"), set them on the anchor line, and let the first
-  sentence carry the rest.
-- A statement can open a section as its heading only when it names what the section holds.
+## 5. Type
 
-## 6. Sections: carry the idea, vary the arrangement
+- **Dealt, never picked:** `start.mjs deal --page <kind>` deals three Google pairings for the
+  kind; take the first (the next only when the first clashes with the client's own logo or
+  photographs, or the hero's stress test fails `hero-lines`), then `start.mjs css --page <kind>`. A `word` or
+  `editorial` hero needs a face with a weight or width axis: deal with `--axis`. Every pairing a
+  kind can be dealt, with its exact Google Fonts link: `start.mjs types --page <kind>`.
+  `library/type.json` is the one source of every face, weight, tracking and `--ly-scale`: keep the
+  `:root` block as start.mjs prints it. (`assets/layout/fonts.html` reads type.json and shows every
+  pairing; a hero demo's face is a specimen, not a source.) Load from Google
+  Fonts with `display=swap`; a fallback face never shows (`font-load` warns a family that
+  never loaded).
+- One family, or a display face plus a text face with fixed jobs; never three; at most four font
+  files. Never Inter, Roboto, Open Sans, Lato, Montserrat, Poppins, Space Grotesk, Plus Jakarta Sans
+  or the system look.
+- **Weights:** headlines at `--display-weight`, as start.mjs prints it: 400 on product, service and
+  place, 500 on tech; size and tight tracking (-0.5% to -4.5% at 40px and up) carry them, never
+  bold-and-big. Text 400 and 500 only (labels, buttons, today's row, strong). 600 is loaded for
+  one thing, the nav mark's initial tile (`.mark--initial`); a static face (Instrument Serif) sets
+  that tile in `var(--display-weight)`. Never 700 or 800 (the letters moment's own 700 aside). No
+  light weight under 20px.
+- **Sizes** (1440/390): h1 72/38 (the hero; each hero's own token in `heroes.json`), h2 48/30, h3
+  and quotes 28/24, lead and card titles 20/18, body 16/26, small 14, labels 13/500 in sentence
+  case, a stat 38/28 (`--t-stat`, under the h2). A place: h1 48/53 and 32/37, h2 32/40 and 24/30, names 20/28 and
+  18/26, sub-line 20/30 and 18/28, body 16/26, small 14/20, labels 13/16. Each level at least 1.3x
+  the next from 1024 (1.2x below); nothing under 13px; lines at most 62 characters.
+- Display text of 40px or more outside a grid item counts as a heading; a statement set at h2 size
+  is a fault. A footer wordmark may be larger.
 
-The most common failure in every score band is a distinctive first screen followed by stock blocks:
-icon cards, a three-up row, an accordion, a link-column footer. About 25 of the studied sites lose
-points this way, including several above 7.5.
+## 6. The check
 
-- **The idea survives to the last pixel.** Ask of each section, pricing and FAQ included: what does
-  the page's idea do here? If the page is a menu, the prices are menu lines. If the name is a
-  monument, the footer is the name again. If the object's shape is the motif, the button and the image
-  masks carry it.
-- **No two neighbours share a layout.** Use the shape of each dealt blueprint (list, split, statement,
-  full-bleed, mosaic, table, strip, pinned …). Count them in the screenshot; a shape used three times
-  is the template showing.
-- **Alternate dense and empty, image and type, light and dark** so the scroll has rhythm.
-- **A repeated module is for archives only** (a work index, a menu, a schedule). Anywhere else,
-  repetition reads as a kit.
-- **Break the system once.** After the page has established its rule, one planned exception (a single
-  centred line, one inverted section, one image at a different scale) is what makes the rule visible.
-- **Short pages are fine.** A quarter of the studied sites are one or two screens. Do not add sections
-  to seem complete; each one must carry a claim (see `references/writing/page-copy.md` §1).
+`layout-check.js` frames every section as a reviewer frames a shot; `check.mjs` runs it in one headless
+Chrome (WebGL on the CPU, closed by its own PID) and writes the framed shots:
 
-## 7. Navigation
+```bash
+node <skill>/assets/layout/check.mjs --url index.html --profile <own dir> \
+     --sizes 1440x900,1024x768,820x1180,768x1024,390x844 [--shots <dir>] [--json]     # pass these five: the judges shoot the tablet at 768x1024 and 820x1180
+```
 
-- The plain form: the wordmark at one end, three to five text links, one action, all at text size on
-  the page ground with no bar, border or background. Median link count in the study is 3.
-- It is also normal to have less: small links in the corners, a single action, or the navigation
-  folded into the content (a list of section titles that is itself the index).
-- If it stays fixed, it must never sit on top of content: check every scroll position in the
-  screenshots, especially on the phone. Floating pill bars are where the panel most often recorded a
-  nav covering text.
-- On a phone: wordmark and one action in view; the links go in a simple full-screen sheet opened by a
-  text button ("Menu"), or move to the footer when there are only three.
-- Navigation is small furniture, however it is drawn. On desktop it takes no more than about a tenth
-  of the first screen; on a phone it is one row. A blueprint that builds the navigation as a column of
-  colour blocks or a stack of tabs gets that treatment on desktop only, and collapses to one row on
-  the phone so the headline, the supporting sentence and the action stay in the first screen. In
-  blind tests a nav that ate the hero cost a whole point of usability.
+| Finding | Means |
+|---|---|
+| `hero-fold` | the hero does not fill the first screen, runs past it, or the next section shows |
+| `hero-maxchars`, `hero-lines` | with the h1 lengthened to its `maxChars`, the hero runs past the screen or the h1 takes too many lines |
+| `screen-short`, `screen-height` | a section shorter than one screen, or not exactly one or two |
+| `sparse` | content fills under half the section (a picture's own frame counts whole) |
+| `neighbour`, `neighbour-ground` | another section's ink or ground shows in a section's tile |
+| `edge-left`, `edge-right`, `spill`, `bleed-one-side`, `one-sided` | a block off the lines, past them, out to one viewport edge, or visuals stopping short of the right line |
+| `lines` | text starts on more than two left lines |
+| `overflow-x` | the page scrolls sideways |
 
-## 8. Endings
-
-- The page should end on a designed scene. In the study: the name at full width (about 18 of 114), the
-  hero repeated in inverted colours (about 12), a closing scene of its own such as the one contact
-  fact set as a headline (about 14), or simply one quiet line (about 22). Link-column footers appear
-  in the panel's notes only as criticism.
-- The full-width name is strong but already a studio habit; use it when the direction is name-led,
-  otherwise prefer the blueprint dealt for the footer.
-- Put the practical facts (address, hours, email, legal line) in the text face at a readable size, on
-  the same anchor lines as the rest of the page.
-
-## 9. The phone is a second composition
-
-Design the 390px screen as its own page, not the desktop page squeezed. Strong sites that neglect this
-lose usability points; weak ones are often just broken.
-
-- Each blueprint on the sheet has its own phone paragraph. Build it.
-- Keep one dominant thing on the first screen. A wordmark that was 20vw wide on desktop might stack on
-  two lines at 26vw on the phone and be even stronger.
-- Re-author line breaks; re-crop images to portrait (`object-position` per breakpoint, or a different
-  crop size in the image URL); keep unevenness with alternating widths rather than making everything
-  full width.
-- Margins 16–20px. Body text 16–18px. Touch targets at least 44px high.
-- Check 390px in the inspector's screenshots for every round: sideways scroll and three-line headlines
-  usually appear here first.
-
-## 10. How pages fail
-
-From the panel's notes on the 54 sites scoring under 6.8 (counts out of 54):
-
-- The whole page is the category's stock template; swap the logo and it could be any competitor
-  (about 20).
-- Centred headline, pill badge, two buttons, screenshot or tile grid below (about 9).
-- A distinctive hero, then stock modules in the usual order (about 8, and about 17 more in the middle
-  band).
-- A default typeface with no character (about 13).
-- Text too small or too low in contrast (about 13); legibility lost over busy photographs (about 9).
-- An undersized headline and no focal point (about 9).
-- The page never says what the thing is, or shows no work (about 12 and 7).
-- Thin content stretched over many screens, or a single gag (about 11).
-- Gates, preloaders and entry pop-ups before any content (about 9).
-- A phone layout that is the desktop shrunk, or broken (about 8).
-- Fixed elements sitting on content; careless details such as colliding lines (about 7 and 5).
-
-And the faults of the best sites, which are not to be copied: body text at 9–13px (about 24 of the 90
-sites at 7.5 or more), information hidden behind the concept (about 20), the idea running out
-mid-page (about 15), text over footage with no scrim (about 12), gates and blank first paints (about
-12), floating elements colliding with content (about 11), and a first screen with no statement of what
-this is and no action (about 9). Say what the thing is, and offer the action, on the first screen.
+Run it without `--no-stress`; every finding fails the page. In another script:
+`await page.evaluate(src + ';window.lyCheck()')` returns `{ vw, vh, L, R, nav, screen, hero, sections, findings }`.

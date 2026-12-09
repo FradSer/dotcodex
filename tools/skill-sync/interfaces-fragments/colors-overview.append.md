@@ -1,5 +1,5 @@
 ## Public page colour
 
-A page built from a brief deploys its palette by proportion rather than by component: the ground holds most of the surface, the ink carries the text, and the accent stays under a twentieth of any screen. [Color usage](color-usage.md) carries the proportions, the tone-separated surfaces, the section fields, the treatment of colour in photographs, the dark-appearance rules, and the two colour families the inspector bans for this mode.
+A page built from a brief stays 90 to 95% neutral, carries one accent that stays under 3% of a screen, and is never violet or lavender. [The page system](../page-build/system.md) carries the ink, the accent, the three grounds and the rule for words on a photograph; [page build](../page-build/overview.md) states the house rules the checker enforces.
 
-Those rules govern the page-build mode. A product interface keeps this domain's token, role and theme guidance, including borders and shadows where its system uses them.
+Those rules govern the page-build mode. A product interface keeps this domain's token, role, contrast and theme guidance.

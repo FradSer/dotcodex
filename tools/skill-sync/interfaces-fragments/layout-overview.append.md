@@ -1,5 +1,7 @@
 ## The frame of a public page
 
-A page built from a brief is judged on its frame before any detail: one pair of equal outer margins at every width, no section keeping its text in one half while the other half stays empty, one `h1` on the first screen that says what the page is, and a heading on every section. No stretch taller than about half a screen holds nothing at all.
+A page built from a brief is judged on its frame before any detail: the hero fills the first screen alone, every section is exactly one or two screens with its heading first, and both content edges are equal at every width. [Page composition](page-composition.md) carries the heights, the hero, the grid, the type and the check.
 
-[Page composition](page-composition.md) carries the margins, the grid, the anchor lines, the placement of empty space, the section rhythm, the navigation, the endings and the phone composition. Those rules govern the page-build mode; this domain's grouping and spacing rules continue to govern a product interface.
+Those rules govern the page-build mode; this domain's grouping, spacing and responsive rules continue to govern a product interface.
+
+`references/layout/fix-layout-shift/overview.md` finds and fixes content that jumps when fonts, images or data arrive, on a slow connection at phone and desktop widths. It fixes the cause so the final layout is known before the content arrives.

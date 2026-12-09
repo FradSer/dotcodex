@@ -1,214 +1,252 @@
 # Page build
 
-This mode builds or redesigns a public-facing page: a landing page, a marketing or product site, a portfolio, an event or restaurant page, a one-pager. It owns the run, the house rules, the laws of the craft and the self-critique. It is the only mode whose house rules apply to a whole page; a review, an explanation, a variant or a component change keeps its own mode's contract.
-
-`<skill>` below is the installed `design-engineering` folder. Run every command from the project root, so the working files land in `.design-engineering/` there. The scripts need Node 22+ and an installed Chrome, Edge or Chromium, and they install nothing.
-
-## Page or app screen
-
-Decide first which of two kinds of work this is.
-
-- **A page** is read and scrolled. It follows the run below.
-- **An app screen** is worked in: a dashboard, an admin or analytics view, settings, billing, an inbox or a queue. It follows [app screens](../app-screens/overview.md) instead, which has its own run, its own draw (`draw.mjs --app`), its own house rules and `inspect.mjs --app`. Read that file whole before starting one; the run below does not apply.
-
-A product site that shows its app is a page. The interface fragments on it follow the app-screen rules for their insides: deal the product's app style once with `--app --keep palette,type`, then build each fragment as a real piece of that app with real data that adds up. A fragment that looks like a working product is the strongest picture a software page has.
-
-## The run
-
-Do these in order. Steps 1 to 5 take a few minutes and decide whether the page is any good.
-
-### 1. Read the brief and the project
-
-Find out what is real: the subject, the audience, the one thing the page must get someone to do, the stack, any existing brand, and above all **what imagery truly exists**. Do not plan around pictures you do not have. If the request is vague, decide and state your reading in one line instead of asking. Ask only when a missing fact blocks the work.
-
-Then **inventory the subject**: eight to twelve things that belong to this client and to no competitor. Its name and what it means, its address and what that street looks like, the numbers in the brief, the constraint it lives with, its materials, its rituals, the printed things of its world. This list is where the idea comes from in step 4, and it is the picture search in step 6.
-
-### 2. Write the argument
-
-List the page as claims with their proof, one line per section, as [page copy](../writing/page-copy.md) §1 shows. The claims decide which sections exist and in what order. Delete any section that has no claim. This is how the stock sequence of hero, logos, three features, testimonial, pricing and call to action is avoided.
-
-### 3. Draw the direction
-
-```bash
-node <skill>/scripts/draw.mjs --sector <sector> --brief "<one line about the subject>" \
-  --sections <roles in the order of your argument> [--tone <tone>] [--have <assets>] [--keep palette,type] \
-  --options 3
-```
-
-This deals three directions and prints a short summary of each. Hold each against the inventory: which way of composing can carry something only this client has? Choose that one and write one line on why. Then deal the full sheet:
-
-```bash
-node <skill>/scripts/draw.mjs <the same arguments, without --options> --direction <chosen id>
-```
-
-- `--sector`: from `--list sectors`. `--sections`: roles from `--list roles`. The hero is implied.
-- `--tone`: only when the brief clearly asks for one.
-- `--have`: assets that really exist, such as `photography`, `product-photo`, `product-ui`, `illustration`, `video`. Leave it out when there are none; the draw then avoids compositions that depend on them.
-- `--keep palette,type`: when the brand already fixes colours or typefaces.
-
-**Adopt the dealt direction.** Do not blend it with the layout you would have made anyway. Redraw one slot (`--redraw hero | type | palette | photos | scenes | section:<role> | direction`) only for a reason you can state, and record every redraw. When a dealt section cannot hold the real content, take its alternative with `--alternatives <role>` and `--redraw section:<role>=<id>` rather than bending the content. Check the palette against the subject: keep the dealt proportions, take the colours from the subject when it has unmistakable colours of its own, and say so. Reprint any time with `--show`.
-
-### 4. Find the idea
-
-The direction is a way of composing. The idea is what makes the page belong to this subject and no other. Fill both blanks from the subject before building:
-
-> On this page, **[something that belongs to the subject]** becomes **[the device the direction calls for]**.
-
-Look at its output, its object or shape, its name, its place, its ritual, its artefact, or its opposite. **The competitor test:** put the nearest real competitor in the sentence. If it still works, the idea belongs to the category and not this client. "Clean and modern" is not an idea.
-
-**Give the page one live thing**: something the visitor can do, or something different for each visit, made from the idea. It uses the subject's real content, works on a phone with a thumb, has a plain fallback without script, never blocks reading, and is one thing rather than a playground.
-
-### 5. Write the words
-
-Write the whole page as a copy deck in plain text before markup, following [page copy](../writing/page-copy.md). Every headline fits in two lines or fewer at every width; about 32 characters is safe at a confident size. The first screen answers the visitor's first question in large type, its supporting sentence sits directly under the headline, and one primary action is named for what it does. Every section the brief asks for delivers its information completely. Sample details are expected where the brief leaves gaps; proof is never invented. List the samples in the report for the client to confirm.
-
-### 6. Build it, still
-
-Build with motion switched off in your head. A page that needs animation to look finished is not finished.
-
-1. **Tokens.** Colour and type roles from the sheet as CSS custom properties. Everything downstream references tokens only. `assets/base.css` is a neutral foundation with no look of its own.
-2. **The hero**, exactly as its blueprint describes it, at desktop and at phone width. Get the big thing big and the small things small before anything else exists.
-3. **Each section from its blueprint**, with this project's content. Keep the geometry, change the subject, and give neighbouring sections different compositions. Carry the idea into every section, pricing, FAQ and footer included.
-4. **Imagery**, in this order of preference: the project's own; generated, if an image tool is available; real pictures of the subject's world from the open collections, found with `node <skill>/scripts/assets.mjs "<query>"`; drawn in code from the subject; the photographs dealt on the sheet; type and colour alone. [Imagery](../imagery/overview.md) covers searching, licences, credits, crops, treatments and video.
-5. **The live thing** from step 4, built into the section where it proves the claim.
-6. **The scroll scenes**, when the sheet deals them, each with the section it carries. [Scenes](../motion/scenes.md) says how to put one on a page, fill it, fit it and check it.
-7. **Fullness.** Look at each desktop screen as a poster: one dominant thing and the content it carries. A screen that is mostly empty ground is an underbuilt section, not a rest.
-8. **The frame.** One pair of equal outer margins at every width, every section using the width the page has set up. [Page composition](../layout/page-composition.md) holds the frame, section and phone rules.
-9. **States and semantics.** Real links and buttons, visible focus, alt text and a phone layout that is its own composition.
-
-### 7. Gate
-
-```bash
-node <skill>/scripts/lint.mjs <source files or folder>
-node <skill>/scripts/inspect.mjs <url or path/to/index.html>
-node <skill>/scripts/scenes.mjs <url or path/to/index.html>     # when the page has scroll scenes
-```
-
-`lint.mjs` scans source for banned patterns and stock phrases. `inspect.mjs` opens the page in a real browser at 1440, 768 and 390 pixels, measures it and saves screenshots to `.design-engineering/inspect/`. Fix every `FAIL`. Treat each `WARN` as wrong unless you can defend it to a designer in one sentence. Re-run until there are no `FAIL`s, and do not hide anything from the meter.
-
-### 8. Look
-
-Passing the gate means nothing banned was measured. It does not mean the page is good. Open the screenshots the inspector lists and critique them with [Critique](critique.md): its passes, its score and its caps. Write the critique in its format, fix the top three problems, run the inspector again and look again. Three rounds at most. Judge only the pictures.
-
-### 9. Move
-
-The motion layer is required and it is more than one fade. [Motion](../motion/overview.md) owns the principles; [page motion](../motion/page-motion.md) has the tokens and tested recipes. Build the signature moment named on the sheet, an entrance for the parts of every section, feedback on every control, and one moving picture, then run the inspector once more and check every screenshot for content that failed to appear.
-
-### 10. Report
-
-Do not report until all of these hold:
-
-- `inspect.mjs` shows **0 FAIL** at 1440, 768 and 390 on the final version.
-- You opened every screenshot it listed after the last change, not only the first screen.
-- With scroll scenes, `scenes.mjs` ran on the final page with no problems and you read every sheet.
-- A stranger reading the first screen for five seconds can say what this is and what to do.
-- Every section has a heading, the margins match on both sides, and no stretch of the page is empty.
-- The critique of your last round is written down in the shape [Critique](critique.md) §4 gives.
-
-Tell the user, briefly: the direction dealt and any redraws with reasons; the idea sentence and the live thing; the final scores and what still falls short; every found picture and clip with its title, creator, licence and source, and where its credit sits on the page; which drawings stand in for photography; and any sample content that must be swapped before launch. Do not claim a check you did not run.
+This mode builds or redesigns a public page from a brief: a company, product, shop, place, SaaS, portfolio, event page or one-pager. It owns the run, the nine house rules, the checks and the finish gate. Its house rules govern only this mode: a product interface, a component change or a review keeps the guidance of the domain that owns the surface. `<skill>` in the commands below is the installed `design-engineering` folder; the conventions, the special cases and the files are at the end.
 
 ## House rules
 
-These **house rules** hold on every page built in this mode, whatever the direction, and `inspect.mjs` measures them. They do not govern a product interface, a component change or a review; those keep the guidance of the domain that owns the surface.
+These nine **house rules** win over everything else in this mode.
 
-| Rule | Instead |
-| --- | --- |
-| **Headlines: two lines or fewer, at every width.** Every `h1`–`h6`, and the main line of the first screen whatever its tag. | Cut words. Then widen the measure. Size last. |
-| **A clear title on the first screen**, in the page's one `h1`, and a heading on every section. | Say what this is: the name with what it does, the product with what it is for, the event with its date and place. |
-| **Equal outer margins; no section huddled on one side** with the other half of the screen empty. | Close every void with something on its far side: the section's picture, a second column, a list, a figure. |
-| **No blank stretches** taller than about half a screen. | The normal section gap. A deliberate rest is a placed picture or a field of colour, once per page. |
-| **Statements are paragraphs.** An intro sentence or a quotation set large is marked up as `<p>` or `<blockquote>`, stays at statement size and runs to about 25 words. | Larger than that it is a headline, and the two-line rule applies. |
-| **No eyebrows.** No small label above a heading, no pill badge above the headline, no "New ·" chip. | Put the information in the heading or the first sentence, or drop it. |
-| **No monospace** outside real code blocks. | The text face. Tabular figures where numbers align. |
-| **No index numbering.** No 01 / 02 / 03, no (001), no "Step 2". | Order shown by position, size or words. A real `<ol>` if order matters. |
-| **No thin rules.** No hairline dividers, no 1px outlined boxes, no grid lines, crosshairs or crop marks. | Space. A step in background tone. A change of scale. A filled shape. |
-| **No gradients.** Not as backgrounds, not on buttons, not in text. | Flat colour, or a real photograph. A neutral scrim under text on a photo is the one exception. |
-| **No shadows on things at rest.** No glows. | A tone step between surfaces. Shadows only on what truly floats: a menu, a dialog. |
-| **No assistant palette.** No yellow-cream ground with terracotta or rust; no violet or indigo. | The dealt palette. |
-| **No tiny uppercase letter-spaced labels.** | Sentence case at a readable size. |
-| **No icon-topped feature cards, no rows of identical cards.** | The dealt section blueprint. |
-| **No glass.** No backdrop blur panels, no floating pill navigation. | A plain bar: wordmark, a few links, one action. |
-| **No emoji, no gradient blobs, no decorative shapes, no fake dashboards of grey bars.** | A real picture, a real interface fragment, or nothing. |
-| **No styled accent word** in a headline (italic, serif, coloured, underlined). | One face, one colour. The words carry the emphasis. |
-| **Two typefaces at most,** usually one. | The dealt type system. |
+1. **No caption or description under any image, render or visual.** Licence credits go in one footer line.
+2. **Every visual renders, never an empty ground,** at 1440, 1024, 768 and 390.
+3. **One section per screen:** the hero alone on the first screen, every section exactly one or two screens tall at 1440x900, no second section heading peeking in. The one exception is a live `photo-chapters` section, three or four screens, set by the moment.
+4. **Equal left and right content edges.**
+5. **Hover micro-animations:** a linked card lifts 2px, a photo zooms 1.02-1.03 inside its frame, buttons step on hover and press on click, underlines draw, card loops cycle in 2.5-4 s, repeat and restart on hover. The motion layer does it; never strip or override it. No tilt, carousels or timed tabs. Every hero enters once on load (`data-enter`), and every page carries one dealt moment, two on a long page (the gate holds both).
+6. **More and better real photographs where they fit;** nicer backgrounds; better heroes, layouts and fonts.
+7. **Real full-colour icons** (a known product's real icon, never a drawn one); small diagram visuals in cards (a hub with branches; one input, a main processor, three parallel lanes; pulses running along the lines).
+8. **The big award-site scenes and creative moments are part of the skill:** every page deals its moments (photo- and type-led off tech), but shader effects and scenes only where the trade has a technical subject (tech, AI, developer tools, gaming, fintech, hardware), never on a local cafe, bakery, guesthouse or shop: those get photographs.
+9. **Addresses:** street and district only (no street given: the district), no house number, postcode or coordinates; no register or VAT numbers; no phone in a real format; contacts on `.example`.
 
-Three places keep their own conventions and are left alone by the inspector: real code in `<pre>`/`<code>`, real tables and form fields, and a real interface fragment whose root carries the attribute `data-ui`.
+## 1. The kind of business decides everything
 
-Why these, honestly. Some are what the study measured: among the studied sites, those the panel scored 7.5 or higher used icon feature cards 1% of the time against 28% for sites under 6.5, pill badges 14% against 34%, gradients 22% against 52%. Others are the owner's taste and go against current gallery fashion: monospace labels, index numbers and hairline grids are actually more common on award sites than on weak ones, which is exactly why generators imitate them and why they now read as costume. They are banned here without exception. [The registry of tells](tells.md) keeps the dated record.
+Write the kind on the plan's first line and declare it on the page: the page type on `<html data-type>` and `<meta name="page-type">` (the same value), and `<meta name="site-kind">`; a place adds `<meta name="page-kind" content="place">`. The dealers take the last column (`start.mjs --page`, `moments.mjs --page`), the hero dealer the page type; `consistency.mjs` reads the metas.
 
-Removing ornament leaves space. Never fill it with another ornament. Fill it with scale, with the full content, with a picture made for this subject, or with a field of flat colour. Leave it empty on purpose once per page at most.
+| Brief | page type | site-kind | kind |
+|---|---|---|---|
+| App, SaaS, AI, developer tool, fintech or banking app, a studio selling its own software | software | software | software |
+| A game, a studio launching its game | software | gaming | gaming |
+| Hardware or a tech device (a drone, a robot arm, a keyboard) | product | tech | tech |
+| Any other physical product or brand (a chair, a bike, coffee beans sold online) | product | other | product |
+| People are hired: clinic, law firm, agency, creative studio, trade | service | other | service |
+| People come to it: cafe, bar, bakery, restaurant, guesthouse, small hotel, shop, florist, bike shop, gym, local studio | place | other | place |
 
-## Laws of the craft
+A maker that also opens its door or teaches (a ceramics studio, a bakery with a web shop) is a **place**; its web shop becomes the goods section. It is a product only when nothing happens at the door.
 
-Short form. Numbers are from [the study](../evidence/study.md) unless marked as house style.
+"Tech" below means site-kind software, gaming or tech; "other" is everything else. Effects, scenes, loops, counts, CSS grounds, dark pages and dark heroes are tech only. An other page is photographs, flat colour, type, real icons, the hero's entrance, its dealt moment (photo- or type-led, [page moments](../motion/page-moments.md)) and the hover layer.
 
-**Type**
-- Two or three sizes do the visible work: one very large, one small, nothing in between. The median headline-to-body ratio on the studied sites is 4.3, and the largest type on the top sites is 8.4vw against 5.0vw on the weak ones.
-- Display type: tracking `-0.02` to `-0.05em`, leading `0.85–1.05`. Text: `16–20px`, leading `1.45–1.6`, 45–75 characters per line.
-- Five sizes on a page is the ceiling. One family is normal; two is the limit.
-- Left-aligned by default. Centre at most one moment.
+## 2. The page plan by kind
 
-**Space**
-- One grid, one pair of tight margins (`16–32px`), used everywhere; large things run to the edges. Text blocks share two or three left edges on the whole page.
-- Asymmetry inside the grid, never in the frame: the two outer margins are equal, and an off-centre heading is answered by something at the far side.
-- The gap between sections is clearly larger than any gap inside one: `120–240px` on desktop.
+The full plans, deal lists and section order are in [sections](sections.md), and the recipe of every section id in [sections library](sections-library.md). In short:
 
-**Colour**
-- One ground, one ink, one accent. The accent appears on the action and perhaps one other thing.
-- Running text in the full ink; surfaces separated by a small step in tone, never by a line or a shadow.
-- A section may change the whole field colour. Nothing fades into anything.
+- **Place** (a cafe, bakery, guesthouse, shop). Photographs lead: 12 to 20 on the full page, 8 to 12 compact, under 8 frames the short page. The hero is a photograph whenever a frame fits, the visit block sits on screen two, then the offer, the place, orders or booking. Variety comes without effects: the offer and the place deal different compositions, one type moment, one main action a screen, flat grounds, square photographs, one button style.
+- **Product and service** (site-kind other). Photographs lead: the product, the people, the rooms, the work, two or more a screen on a product page. Real icons for the tools a studio uses, one still diagram at most, flat grounds and one brand band. A physical product with no photographs is shown in photographs: stand-ins of the same kind of thing, each listed in the report; a render only when the brief asks for 3D.
+- **Every product page.** The product big where it stands whole, never mid-size in a grey rounded panel on a grey ground; a different picture each section, never one view twice; every headline promise pictured; the swatch changes the picture; no fact twice.
+- **Tech** (software, gaming, hardware). The client's own subject leads at true size. Software shows its own UI as live HTML in one `app-frame`, never a generic dashboard or only fragments on panels. Hardware uses its photographs, else stand-ins of its kind. A game puts its name in the h1, a launch line, and its world as full-bleed key art. By deal: one effect and one or two moments in their own sections, four live WebGL contexts at most, no card that moves with the scroll, 60 to 80 words a screen outside UI mocks.
+- **One object never carries the page.** The product or hero object whole leads the hero and two more sections at most; another kind of visual the brief supports carries the rest.
+- **The client's own assets get slots.** A trailer, key art, screenshots, CAD renders or a motion video the brief names each get a frame that reads finished now, named in a comment for the client's file, never empty.
 
-**Imagery**
-- One dominant image beats six small ones. At least four real pictures on the page, usually six to twelve, and one moving picture wherever an honest clip exists.
-- Same crop ratios, same treatment, square corners unless the direction says otherwise.
-- No image is better than a placeholder, an icon, an abstract shape or a fake dashboard of grey bars. A picture drawn for this subject is better than either; a real picture of its world, found and credited, is better still.
-- Every found picture is downloaded into the project, credited on the page and listed in the report, and none is presented as the client's own.
-- Nothing lies on top of a headline or a statement.
+## 3. What serves which page
 
-**Components**
-- Buttons: flat, one fill colour, either square-cornered or fully round, decided once. Most strong heroes have no button at all, or one.
-- Navigation: wordmark, three to five plain links, one action, no bar chrome.
-- The footer is a designed close, not a sitemap.
+Open the reference of every asset family the page uses first. A dash means never.
+
+| Need | Asset | Software, gaming | Hardware | Product, service | Place | Reference |
+|---|---|---|---|---|---|---|
+| Heights, edges, heroes, type | `system.css`, `assets/layout` | dealt hero | dealt hero | dealt hero | place hero | [page composition](../layout/page-composition.md) |
+| Sections and recipes | `starter.html` | its plan | product plan | its plan | place plan | [sections](sections.md), [sections library](sections-library.md) |
+| Tokens, grid, buttons, nav, footer, colour | `system.css`, `system.js` | yes | yes | yes | place tokens | [system](system.md) |
+| Forms, keyboard, head and share tags | `starter.html`, `system.css`, `system.js` | yes | yes | yes | yes | [system](system.md) |
+| Copy, contacts, credits | `scripts/copy-lint.mjs` | yes | yes | yes | yes | [page copy](../writing/page-copy.md), [page copy voice](../writing/page-copy-voice.md) |
+| Hero entrance, hover, press, focus, nav, tabs | `assets/motion` | yes | yes | yes | yes | [page motion](../motion/page-motion.md) |
+| Card loops, a count | `assets/motion`, `assets/ui` | yes | yes | - | - | [page motion](../motion/page-motion.md), [page cards](../ui/page-cards.md) |
+| Photographs | `scripts/photos.mjs` | people, customers; a game's art, else stand-ins of its setting | lead | lead | lead, 12-20 | [imagery](../imagery/overview.md) |
+| Real tool, app and file icons | `scripts/icons.mjs` | yes | yes | tools really used | - | [page icons](../ui/page-icons.md) |
+| Feature cards, UI fragments | `assets/ui` | lead (gaming: none) | its app | an app the client runs | - | [page cards](../ui/page-cards.md) |
+| Diagram cards (hub, lanes, pulses) | `assets/diagrams` | 0-2, pulsing | 0-2, pulsing | 0-1, still | - | [diagrams](../imagery/diagrams.md) |
+| CSS grounds | `assets/backgrounds` | 0-2 dealt | 0-2 dealt | flat tokens | flat tokens | [backgrounds](../imagery/backgrounds.md) |
+| Shader grounds | `assets/effects` | the one effect | the one effect | - | - | [effects usage](../imagery/effects-usage.md) |
+| Creative parts (`fx-*`) | `assets/components` | yes | yes | `fx-photo` plain, `fx-map` still | `fx-map` still | [effects creative](../imagery/effects-creative.md) |
+| Objects and prints | `assets/objects` | one, as the effect; a render when the brief asks for 3D | its render when the brief asks for 3D | its render when the brief asks for 3D | - | [effects objects](../imagery/effects-objects.md) |
+| Award-site moments | `assets/moments` | 1-2 | 1-2 | 1-2 (photo, type) | 1-2 (photo, type) | [page moments](../motion/page-moments.md) |
+| Big scenes | `assets/scenes` | 0-1 | 0-1 | - | - | [scenes](../motion/scenes.md) |
+| Speed and weight | `scripts/perf.mjs` | yes | yes | yes | yes | [perf](perf.md) |
+
+Read [page copy](../writing/page-copy.md), [page copy voice](../writing/page-copy-voice.md), [system](system.md), [page composition](../layout/page-composition.md) and [sections](sections.md) in full before the first page.
+
+## 4. The run
+
+0. **The stack.** An empty folder builds a static page: copy `<skill>/assets` into `assets` and start from `assets/starter.html`. An existing project builds in its own stack, its components taking the starter's markup and classes, with the kit copied into its public folder (`public/assets`) and loaded from there as plain files. A brief that asks for Next.js builds a static export (`output: 'export'`), checked on its built page (`--root out`).
+
+1. **Read the brief.** Write down the kind (section 1), what is sold, who buys it, the one main action (the transaction: Book a room, Order a cake, Start a free trial; a place with neither: Get directions) and the real material: logo, screens, photographs, prices, address, hours. Then arm the finish gate, before any page exists:
+
+   ```bash
+   node <skill>/scripts/gate.mjs --start index.html --kind <kind> --category "<what is sold>" --primary "<main action>"
+   ```
+
+   A framework build names its dev server's URL (`--start http://localhost:5173/`) or its built page (`--start dist/index.html --root dist`; a Next.js export: `out`) in place of `index.html`, and rebuilds before every gate run.
+
+2. **Write all the copy first,** with the copy layer ([page copy voice](../writing/page-copy-voice.md): the fact sheet, the voice card on the plan, the page's shape, the device budget; a register from [page copy registers](../writing/page-copy-registers.md), the moves of [page copy moves](../writing/page-copy-moves.md)) within the rules of [page copy](../writing/page-copy.md): the h1 names the category and the buyer or the place (a game: its name and genre), one hard fact on the first screen, a noun in every heading, buttons as a verb and an object. Nothing is invented but a coined brand name (searched first, the result kept in `names.json` beside the page) and, on a place, plausible hours and prices, each marked `data-assumed`. A draft kept in a `.md` file lints the same way as the page (the voice card and part labels are skipped).
+
+3. **Plan the page as screens.** Line 1: the kind. Line 2: the deal (step 4), with one sentence on why the palette fits the trade. Then one line per section: its id, its one idea, its picture and its kind (object, use, parts, world, slot, diagram, type; three object lines at most), its screens (1 or 2, from its content height, [page composition](../layout/page-composition.md) section 2), which section holds a moment and why it moves (on tech also the effect or the scene). Pick the photographs now ([imagery](../imagery/overview.md)); their count, stand-ins included, sets a place's length (section 2). Then read [page cards](../ui/page-cards.md) and the recipe of every id you use in [sections library](sections-library.md).
+
+4. **Deal, never choose by taste.** Each command keeps a history, so pages differ:
+
+   ```bash
+   node <skill>/assets/layout/deal.mjs --type <page type> --has <photo,ui,film,object,setting> --history .design-engineering/layout-history.json   # the hero; a game adds --kind gaming, hardware --kind tech
+   node <skill>/scripts/start.mjs deal --page <kind> --trade <trade> --history .design-engineering/history.json    # three palettes made for the trade, three pairings: take the first; add --axis after a word or editorial hero
+   node <skill>/scripts/start.mjs css --page <kind> --palette <id> --type <id> --radius soft --history .design-engineering/history.json
+   node <skill>/scripts/start.mjs brand --page place --bg "#.." --ink "#.." --accent "#.." [--surface "#.."] [--muted "#.."] --type <id> --radius soft   # the client's own colours (a logo, a painted shopfront), in place of css
+   node <skill>/scripts/moments.mjs pick --page <kind> --count 1|2 --fits section,statement --photo --history .design-engineering/history.json   # every kind
+   node -e "for(const l of process.argv.slice(1)){const o=l.split('|');console.log(o[Math.floor(Math.random()*o.length)])}" <the kind's lists, below>
+   ```
+
+   Run every command from the project folder (the deal arms the gate in the folder it runs in, or joins the build already open one or two folders up). The lists, in order nav, footer, close, rhythm, buttons, mark ([sections](sections.md) sections 2 and 3):
+
+   - software: `"nav-mega|nav-cards|nav-centre" "footer-dark|footer-statement|footer-columns" "close-type|close-word" "dark-band|surface-pairs|space" "solid|pill|tonal|arrow" "wordmark|initial|arc|ring|stack|dots"`
+   - gaming: `"nav-mega|nav-centre|nav-cards" "footer-dark|footer-statement" "close-word|close-type" "dark-band|media-band|space" "solid|pill|block" "wordmark|initial|arc|ring|stack|dots"`
+   - product and hardware: `"nav-cards|nav-split|nav-mega" "footer-columns|footer-dark" "close-photo|close-type|close-word" "dark-band|brand-band" "arrow|solid|block|pill" "wordmark|initial|arc|ring|stack|dots"`
+   - service: `"nav-mega|nav-split|nav-centre" "footer-visit|footer-dark|footer-columns" "close-type|close-photo" "surface-pairs|dark-band|space" "solid|tonal|block|arrow" "wordmark|initial|arc|ring|stack|dots"`
+   - place: the whole line in [sections](sections.md) section 4, Place (The deal), read in its order.
+
+   A product or hardware with no photographs deals with `--has photo` for its stand-ins; `--has object` only for a cut-out or a render the brief asks for (always the `product` hero, its widest view across the wrap, no box); a game without art files passes `--has setting` (the `photo` hero, its name over a stand-in of its setting; a game always passes `--has`). A product page is dealt only the product, photo and film heroes. A place's hero is printed, never dealt (`--type place`). A dealt part that needs a photograph the page lacks is dealt again ([sections](sections.md) section 2). Take the first palette and the first pairing printed (the next only when the first clashes with the client's own logo or photographs, or the pairing fails `hero-lines`, said on plan line 2); the client's own colours go through `start.mjs brand` instead ([sections](sections.md) section 4, Look); never violet: deal again. Keep the `:root` block as printed. Radius: `sharp` for fintech and developer tools, `soft` by default, `round` for consumer apps, square on a place. On tech only: the lit ground (`<html data-ground>`: `sand|sky|sage` through the one-liner), the CSS grounds ([backgrounds](../imagery/backgrounds.md)) and the one effect ([effects usage](../imagery/effects-usage.md)). Write every result on plan line 2 and in the comment at the top of `<body>`, and build exactly that (a short page drops what it has no section for: [sections](sections.md) section 4).
+
+5. **Build.** In `starter.html`: set `<html lang data-type data-radius data-buttons data-motion>` (lang: the brief's language), the three metas, the head block (title, description, og, icon, theme-color: [system](system.md), Head) and the nav class; keep the skip link and the `m-enter` head line; copy only the `<section class="hero …" data-enter>` of `assets/layout/hero-<id>.html` (never its nav, other sections, footer or credit line; every word and picture becomes the client's); move the dealt close and footer out of their `<template>`s and delete the rest. Every section is `main > section` with one `.wrap`, its h2 first, `--h: 1` or `2`. Build each to its recipe with the system's classes and tokens; write page CSS only where a reference says page CSS (inside a visual, `--p-h`, `.wall`, `.rail`, `.device`). Paste UI from `assets/ui/<name>/fragment.html` and rewrite every name, number and logo to the client's (kit icons become `data-icon`, [page cards](../ui/page-cards.md)); a diagram card is `data-diagram="<preset>"` with the client's labels; run `node <skill>/scripts/icons.mjs scan index.html --out assets/icons --colour` last, so every icon the page names is a local file. Mount an effect, object, moment or scene exactly as its reference says, never from your own script. A moment's section is copied from `assets/moments/_demo/in-page.html` (place: photo-chapters, word-highlight) or `in-page-service.html` (pinned-chapters, picture-develops film); a moment's own `demo.html` shows it alone and is not a page model. A form is the starter's `booking-form` ([system](system.md), Forms). Credits: the one footer line from `photos.mjs credits`, once the markup uses the photographs (it reads the page). Copy the hero's tile from `shoot.mjs` beside the page as `share.jpg`.
+
+6. **Check and look.** Only the skill's scripts, each running one headless Chrome with WebGL on the CPU, closed by its own PID, one at a time in the foreground with a 10-minute timeout; never in the background, a windowed browser or a browser tool. Each serves the page file itself over http on 127.0.0.1 (never `file://`), so no server is needed; for a built page whose links start at the site root (`/_astro/page.css`), pass `--root` with the build folder (`dist`). `--profile <dir>` is the Chrome profile: a folder of its own in the OS temp folder or in the project's `.design-engineering` folder (`.design-engineering/chrome-check`), never outside the project (no `../`); a relative one that leads out of it is replaced by `.design-engineering/chrome-<script>`. Then:
+
+   ```bash
+   node <skill>/scripts/copy-lint.mjs index.html --kind <kind>
+   node <skill>/scripts/consistency.mjs index.html --widths 1440,1024,820,768,390 --rhythm-widths 1440,820,768,390 --profile <dir> --page <kind> --category "<what is sold>" --primary "<main action>"
+   node <skill>/assets/layout/check.mjs --url index.html --profile <dir> --sizes 1440x900,1024x768,820x1180,768x1024,390x844 --shots shots/layout
+   node <skill>/scripts/shoot.mjs --url index.html --w 1440 --out shots/1440.png --profile <dir>
+   node <skill>/scripts/perf.mjs index.html --profile <dir>
+   ```
+
+   Shoot 1024, 820x1180, 768x1024 and 390 as well. Every `check.mjs` finding fails the page (no `--no-stress`). copy-lint opens no browser and takes under a second. Fix every FAIL (a copy-lint WARN too, or say why it stays) and read the copy aloud ([page copy voice](../writing/page-copy-voice.md) section 6); shoot again and read every screenshot against the checklist (section 5). In the fix rounds run `consistency.mjs --quick --widths 1440,390`. Then the gate, which runs the checker at 1440 and 390 every time, walks the page at 320 for overflow, collide and tap-size, and runs copy-lint, whose FAILs block like the checker's:
+
+   ```bash
+   node <skill>/scripts/gate.mjs index.html
+   ```
+
+   Fix what it lists and run it again until its last line is `GATE: PASS` or `GATE: OPEN`, three rounds at most (a run whose page and waivers are unchanged is not a round; a `--quick` run never is). Its last line is exactly one of:
+
+   ```
+   GATE: PASS
+   GATE: FAIL <n> (round <k> of <max>)
+   GATE: OPEN <n> (rounds used up)
+   GATE: QUICK <n> (not a round; run without --quick to finish)
+   GATE: SETUP (...)
+   GATE: ERROR (...)
+   GATE: OFF (no build active)
+   GATE: DONE (<the user's words>)      after --done
+   ```
+
+   - `GATE: PASS`: finish.
+   - `GATE: FAIL`: fix what it lists and run it again.
+   - `GATE: OPEN`: stop fixing; the open FAILs and the waivers go in the report.
+   - `GATE: QUICK`: a look between rounds, never the last line of a build.
+   - `GATE: SETUP` (no page yet, a framework's source shell, a page that is not local): arm what a browser can open (step 1) and run it again.
+   - `GATE: ERROR` (the checks themselves could not run) or `GATE: OFF` (no build armed here): put the line in the report and finish; do not rerun.
+   - `GATE: DONE`: after `--done`; put the line, the user's words and the open FAILs in the report.
+
+   Never edit the kit's files or hide anything from the checker. A FAIL you judge false is waived in `.design-engineering/waivers.json` with its reason, never fixed by gaming the check ([gate](gate.md)):
+
+   ```json
+   [{ "check": "one-section", "target": "section#visit", "reason": "the hours list is one screen at 390; the check counts the phone bar" }]
+   ```
+
+   One waiver covers one finding, and more than 5 is itself a FAIL. A word from the client's own copy that copy-lint FAILs is waived hit by hit, the brief as the reason (a word inside the client's name, as the logo or the title writes it, is not counted: one WARN).
+
+7. **Report:** the `GATE:` line first, then every waiver with its reason and every open FAIL; the kind, the deal (palette and why it fits, pairing, hero, grounds, effect, moments, scene); the voice card in one line and every copy-lint WARN kept, with why; the checker, layout and perf results; what you could not check; every assumed fact (the checker's `assumed` list) and the coined name's search; the form's `.example` stand-in and the canonical domain still to come; the photographs and art the client must supply, every stand-in frame among them (library and live search); every client slot, its file and its stand-in.
+
+## 5. Checklist
+
+Upstream's checklist names each line's checks: `consistency.mjs` ids in brackets, `check.mjs` findings in braces, `perf.mjs` rows. Read every screenshot against the lines below in step 6.
+
+- **First screen:** says what is sold, for whom or where, with one hard fact; the hero fills it alone at every width, its main button inside it.
+- **One section per screen:** every section one or two screens, its h2 first and top-aligned, no neighbour's heading or picture in its tile, nothing sparse, no section half empty.
+- **Equal edges:** every block on the `.wrap` lines or the grid's columns, nothing out to one side, no sideways scroll.
+- **Every visual draws** at 1440, 1024, 768 and 390; a refused effect shows its still fallback.
+- **No caption** explains, apologises for or labels a picture; credits in one footer line; no placeholder, sample note or printed `.example` address.
+- **The right things for the kind:** outside tech no effect ground, print or scene, only the dealt photo- or type-led moments; the subject itself shows, a new picture each section; each asset the brief names in its slot; real photographs where they fit, none twice; real icons in their own colours; flat grounds on other; a place deals two different compositions and one type moment.
+- **Motion:** every button, link, linked card and linked photograph visibly answers the pointer, nothing tilts; the hero enters once on load; one or two dealt moments; card loops cycle in 2.5-4 s; nothing moves because the page scrolled except a dealt moment inside its own section or the big scene (tech); anything moving past 5 s has a pause button; under reduced motion everything rests and nothing stays hidden; at most four live contexts.
+- **Contacts** as house rule 9; Get directions only with a street, "See the area" with a district, no map link with a town only.
+- **Keyboard and head:** every control named, alt on pictures, labels you can see, headings one level at a time, no tabindex above 0; Tab reaches the skip link first, its ring shows at once and never under the header; the menu button says its state; lang, title, description and share tags.
+- **One system:** one button pair, one card style, one radius scale, one link look; two boxes deep at most; one heading scale, its faces loaded; text contrast.
+- **Copy and links:** headings name things, buttons a verb and an object, at most two hero actions; one action twice a screen at most; a heading's grey half is its own sentence; one fact, one wording; assumed facts marked; every link lands, forms send, a confirmation only after a real send, each error under its own field; no slop word, stock line, leftover or device used as a tic.
+- **Fast:** no FAIL row in `perf.mjs` (image weight, contexts, layout shift).
+- **820, 768, 390 and 320:** sections on their screens; on a phone a section is at least its screens and grows with what it holds, so nothing lies on anything else or under a fixed bar; every link and control outside running text 44px tall (a FAIL when another target is under 8px away); nothing past the screen at 320; the first screen ending whole or on a clear bleed; splits stack text first, no row half empty; one column at 390, buttons full width, a full-screen menu; the place action bar.
+- **Your eyes:** beside the figma.com and x.ai frames it reads as a professional company site; nothing tilted, staggered, cut or overlapping; the hero is the work, not a mood.
+
+The rules behind the lines live in [page composition](../layout/page-composition.md), [system](system.md), [page copy](../writing/page-copy.md), [page motion](../motion/page-motion.md), [page icons](../ui/page-icons.md) and [accessibility](../accessibility/overview.md).
+
+## 6. Never
+
+- A card, row or tile that fades in on scroll; a fade-in on every section; parallax on text; scroll-jacking; random blinking.
+- Stock photographs passed off as the client's product, people or place (a stand-in is listed in the report as one, never shown with another maker's name or logo); a product page that never shows the product.
+- A drawn look-alike of a real logo; invented reviews, quotes, customers or figures.
+- Violet or lavender in the page's own design: accent, ground, gradient, effect colour or tint (a real third-party logo keeps its own colours, [page icons](../ui/page-icons.md)).
+- Copying a reference site's code, copy, pictures or signature effect.
+- Deleting or editing the kit's own files (`assets/`, `scripts/`) to clear a check: a check that flags a kit file is reported, and the page is checked again after any change.
+
+## Conventions
+
+`<skill>` is the installed `design-engineering` folder. Run every command from the project root, so the working files land in `.design-engineering/` there. The scripts need Node 22+ and an installed Chrome, Edge or Chromium (`CHROME_PATH` when it is not in a standard place); ffmpeg is optional. Nothing is installed and no API key is needed.
+
+The upstream skill declares a Stop hook for Claude Code. This mirror does not install it: the finish gate is run by hand, and no hook or setup command is installed without the user's request.
 
 ## Special cases
 
-**An existing brand or design system.** Pass `--keep palette,type`, map the brand's colours and faces onto the roles, and take only composition from the draw. The house rules still apply; if the brand itself requires a banned device, keep the brand asset, say so in the report, and pass `--allow <rule>` to the inspector for that rule only.
+**An existing project or framework.** Build in its own stack: its components take the starter's markup and classes, the kit is copied into its public folder (`public/assets`) and loaded from there as plain files. Name what a browser can open when you arm the gate (step 1), rebuild before every gate run, and check the built page (`--root dist`; a Next.js export: `out`).
 
-**Redesign, restyle or review of an existing page.**
+**No Chrome or no Node 22.** The browser checks and the gate cannot run. Run what needs no browser (`copy-lint.mjs`, when Node 22 is there), take screenshots with whatever browser tool is available, and say in the report which checks could not run. Do not claim a check you did not run.
 
-1. **Record the before.** Run the project and inspect it into its own folder (`inspect.mjs <url> --out .design-engineering/before`, with `--app` for an app screen) and lint its source. Read the code: the framework, the styling method, the components, and what must survive.
-2. **A review stops here.** Critique the before screenshots with [Critique](critique.md), list the findings with the inspector's measurements, and name the three changes that would move the page most.
-3. **Keep the stack, the content and what works.** No framework or styling-library migration. A restyle keeps the layout and takes type, colour and components from a dealt direction; a redesign deals a full direction and rebuilds the sections inside the existing components.
-4. **Order of work, biggest effect for least risk:** type, colour, the frame, states, then the stock components replaced by the dealt blueprints.
-5. **Prove it.** Inspect again into `.design-engineering/after`, compare before and after at every width, click through every link, form and menu that worked before, and report the measurements side by side.
+**The user says stop, or ship it as it is.** Run `node <skill>/scripts/gate.mjs --done "<what they said>"`, put the `GATE: DONE` line, their words and the open FAILs in the report, and finish. Never for your own call that the page is good enough: that is what the rounds are for.
 
-**A component or a single section.** Skip the draw unless there is no direction to follow. Match the surrounding design, apply the house rules and the laws where they fit the page, and still inspect the result.
-
-**No checkout or form backend.** The primary button goes to the real destination the brief names. Otherwise it opens an email with a written subject and body, or points at `#checkout` with a note that it must be wired before launch. Never fake a payment form.
-
-**No Chrome or Node 22.** Run `lint.mjs`, take screenshots with whatever browser tool is available, and critique those. Say in the report that the inspector could not run.
-
-**No network.** If `assets.mjs` reaches no source, draw the pictures and say in the report that the open collections could not be searched.
+**Photographs from the bundled library.** They are stand-ins: every frame is listed in the report as one, credited in the one footer line, and never presented as the client's own product, people or place. The client's own photographs replace them; until then a live search finds real pictures of the subject's world.
 
 ## Files
 
-| File | Read it when |
+| File | Read it when, or what it does |
 | --- | --- |
-| [Critique](critique.md) | Step 8: how to look, how to score, what to fix first. |
-| [The registry of tells](tells.md) | The dated record of generated-page tells and what replaces each. |
-| [Page motion](../motion/page-motion.md) | Step 9. |
-| [Scenes](../motion/scenes.md) | Step 6, when the sheet deals scroll scenes. |
-| [Imagery](../imagery/overview.md) | Step 6: choosing, finding, crediting, cropping and treating pictures. |
-| [Page copy](../writing/page-copy.md) | Steps 2 and 5, including the two-line arithmetic. |
-| [Page composition](../layout/page-composition.md) | Grid, margins, rhythm, section variety, navigation, footer, the phone composition. |
-| [App screens](../app-screens/overview.md) | Any dashboard, admin, settings or other app screen. |
-| [The study](../evidence/study.md) | The method, the numbers, and what the best and worst sites do. Cite it, do not guess. |
-| `scripts/draw.mjs` | Deals and reprints the direction; `--app` deals an app style instead. |
-| `scripts/assets.mjs` | Searching open collections for real pictures of the subject's world; `--get` downloads with the credit, `--credits` prints them. |
-| `scripts/lint.mjs` · `scripts/inspect.mjs` | The gate. |
-| `scripts/scenes.mjs` | The gate for scroll scenes. |
-| `assets/base.css` · `assets/base.js` | An optional neutral foundation to build on. |
-| `assets/scenes/` | The scroll scene stage and the scene files. |
-| `assets/app.css` · `assets/charts.js` | For app screens: a neutral shell, panels, tables, controls and small SVG charts. |
-| `library/` | The data the draw reads. Do not read it whole; use the script. |
-| `evals/evals.json` | The upstream evaluation cases kept with the tooling. |
+| [Sections](sections.md) | The page plans by kind, the deal lists, the section order, the place plan and the short page. Read in full before the first page. |
+| [Sections library](sections-library.md) | The recipe of every section id you use, and the client slots. |
+| [System](system.md) | Tokens, grid, buttons, nav, footer, forms, keyboard, head and share tags. Read in full before the first page. |
+| [Gate](gate.md) | Arming, rounds, waivers and the outcome lines. |
+| [Perf](perf.md) | The budget `perf.mjs` reports against. |
+| [Page composition](../layout/page-composition.md) | Heights, edges, heroes, type and the phone composition. Read in full before the first page. |
+| [Page copy](../writing/page-copy.md) | The copy rules: the h1, the first-screen fact, headings, buttons, what may be assumed. Read in full before the first page. |
+| [Page copy voice](../writing/page-copy-voice.md) | The fact sheet, the voice card, the page's shape, the device budget; section 6 is the read-aloud pass. Read in full before the first page. |
+| [Page copy registers](../writing/page-copy-registers.md) | The registers a page may take. |
+| [Page copy moves](../writing/page-copy-moves.md) | The moves the copy may make. |
+| [Page copy tells](../writing/page-copy-tells.md) | The tells `copy-lint.mjs` counts. |
+| [Page motion](../motion/page-motion.md) | Hero entrance, hover, press, focus, nav, tabs, card loops, a count. |
+| [Page moments](../motion/page-moments.md) | The dealt moments and where each fits. |
+| [Scenes](../motion/scenes.md) | The big scenes, tech only. |
+| [Imagery](../imagery/overview.md) | Choosing, finding, fetching and crediting photographs. |
+| [Backgrounds](../imagery/backgrounds.md) | The CSS grounds, tech only. |
+| [Diagrams](../imagery/diagrams.md) | Diagram cards: a hub with branches, lanes, pulses. |
+| [Effects usage](../imagery/effects-usage.md) | The one shader effect a tech page may carry, and how it is mounted. |
+| [Effects creative](../imagery/effects-creative.md) | The creative parts (`fx-*`). |
+| [Effects objects](../imagery/effects-objects.md) | Objects and prints, and the product render a brief may ask for. |
+| [Page cards](../ui/page-cards.md) | Feature cards, UI fragments, `data-icon`. |
+| [Page icons](../ui/page-icons.md) | Real brand, file-type and interface icons. |
+| [Accessibility](../accessibility/overview.md) · [Colors](../colors/overview.md) · [Typography](../typography/overview.md) · [Motion](../motion/overview.md) · [UI](../ui/overview.md) | The other domains of this skill, when the page's work reaches them. |
+| `scripts/gate.mjs` | The finish gate: arms a build, runs the checks, counts rounds, closes a build on the user's words. |
+| `scripts/start.mjs` | Deals palettes and type pairings for a kind, and prints the stylesheet links and the `:root` block. |
+| `scripts/moments.mjs` | Deals the page's moments, audits a built page, shoots and sheets them. |
+| `scripts/photos.mjs` | The vetted photograph library, a live search, the fetch, and the one footer credit line. |
+| `scripts/icons.mjs` | Resolves real brand, file-type and interface icons as local SVG files. |
+| `scripts/copy-lint.mjs` | Counts the tells of model-written copy; no browser, under a second. |
+| `scripts/consistency.mjs` | The faults a reviewer marks by eye, found in a real browser at every width. |
+| `scripts/shoot.mjs` | A full-page screenshot and one tile per section. |
+| `scripts/perf.mjs` | Bytes, requests, images, WebGL contexts, long tasks, FCP, LCP and layout shift against the budget. |
+| `scripts/effects.mjs` | The effects kit command line: index, list, pick, gallery, shot, perf. |
+| `assets/layout/deal.mjs` | Deals the hero for a page type. |
+| `assets/layout/check.mjs` | The layout check: screens, edges and the hero's longest headline, with section shots. |
+| `assets/starter.html` | The page to start from: head, metas, skip link, sections, form, footer templates. |
+| `assets/system.css` · `assets/system.js` | Tokens, grid, buttons, nav, footer, forms. |
+| `assets/layout/` | The heroes (`hero-<id>.html`), `layout.css`, `layout.js`. |
+| `assets/motion/` | Hero entrance, hover, press, focus, nav, tabs. |
+| `assets/ui/` | UI fragments (`<name>/fragment.html`) and card loops. |
+| `assets/moments/` · `assets/scenes/` · `assets/effects/` · `assets/objects/` · `assets/backgrounds/` · `assets/components/` · `assets/diagrams/` | The dealt moments, the big scenes, the shader effects, the objects and prints, the CSS grounds, the creative parts and the diagram cards. |
+| `assets/photos/` | The vetted photograph library the place dealer reads. |
+| `library/` | The palettes and type pairings the dealers deal from. |

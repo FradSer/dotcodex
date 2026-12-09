@@ -133,20 +133,56 @@ def append_fragments(target: Path, sync: dict) -> None:
         destination.write_text(normalize_markdown(body), encoding="utf-8")
 
 
+def is_dropped(relative: str, dropped: list[str]) -> bool:
+    """True when a declared drop covers this upstream path, file or tree."""
+    return any(relative == entry or relative.startswith(f"{entry}/") for entry in dropped)
+
+
+def emil_entry_files(target: Path, mapping: dict, router: str) -> dict[str, Path]:
+    """Where each upstream skill folder's entry file lands in the candidate."""
+    entries = {
+        name: target / router / "references" / domain / name / "overview.md"
+        for name, domain in mapping["workflows"].items()
+    }
+    for source, destination in mapping["singletons"].items():
+        if source.endswith("/SKILL.md"):
+            entries[source.removesuffix("/SKILL.md")] = target / router / destination
+    return entries
+
+
+def repoint_emil_links(body: str, current: Path, entries: dict[str, Path]) -> str:
+    """Point a sibling link (``../<skill>/SKILL.md``) at the installed entry file.
+
+    A workflow and the skill it links to can land in different domains, so the
+    upstream relative path no longer resolves once both are installed.
+    """
+    def repoint(match: re.Match[str]) -> str:
+        installed = entries.get(match.group(1))
+        if installed is None:
+            return match.group(0)
+        return os.path.relpath(installed, current.parent).replace(os.sep, "/")
+
+    return re.sub(r"\.\./([A-Za-z0-9_-]+)/SKILL\.md", repoint, body)
+
+
 def distribute_emil(upstream: Path, target: Path, sync: dict) -> None:
     """Place every retained design engineering workflow in the domain that owns it."""
     mapping = sync["emil"]
+    dropped = mapping.get("dropped", [])
+    entry_files = emil_entry_files(target, mapping, sync["router"])
     entries = sorted(source for source in upstream.iterdir() if source.is_dir() and (source / "SKILL.md").is_file())
     for source in entries:
-        if source.name not in mapping["workflows"] and not any(
-            relative.startswith(f"{source.name}/") for relative in mapping["singletons"]
-        ):
+        if source.name in mapping["workflows"] or is_dropped(source.name, dropped):
+            continue
+        if not any(relative.startswith(f"{source.name}/") for relative in mapping["singletons"]):
             raise ValueError(f"unmapped design engineering workflow: {source.name}")
     for path in sorted(upstream.rglob("*")):
         if not path.is_file():
             continue
         relative = path.relative_to(upstream).as_posix()
         if relative in mapping["singletons"] or Path(relative).parts[0] in mapping["workflows"]:
+            continue
+        if is_dropped(relative, dropped):
             continue
         raise ValueError(f"unmapped design engineering file: {relative}")
     for name, domain in sorted(mapping["workflows"].items()):
@@ -157,9 +193,17 @@ def distribute_emil(upstream: Path, target: Path, sync: dict) -> None:
             raise ValueError(f"missing design engineering workflow entry: {name}")
         destination = target / sync["router"] / "references" / domain / name
         shutil.copytree(source, destination, ignore=shutil.ignore_patterns("agents"))
+        for entry in dropped:
+            if entry.startswith(f"{name}/"):
+                discarded = destination / entry.removeprefix(f"{name}/")
+                if discarded.is_dir():
+                    shutil.rmtree(discarded)
+                elif discarded.exists():
+                    discarded.unlink()
         (destination / "SKILL.md").rename(destination / "overview.md")
         for file in destination.rglob("*.md"):
             body = strip_frontmatter(file.read_text()) if file.name == "overview.md" else file.read_text()
+            body = repoint_emil_links(body, file, entry_files)
             # The moved workflow's entry file is now overview.md, so prose and
             # links about the entry file name it that way; a test bounds this.
             body = body.replace("SKILL.md", "overview.md")
@@ -177,6 +221,7 @@ def distribute_emil(upstream: Path, target: Path, sync: dict) -> None:
         destination.parent.mkdir(parents=True, exist_ok=True)
         body = strip_frontmatter(path.read_text()) if path.suffix == ".md" else path.read_text()
         if path.suffix == ".md":
+            body = repoint_emil_links(body, destination, entry_files)
             for previous, current in sorted(renames.items()):
                 body = body.replace(f"]({previous}", f"]({current}")
         destination.write_text(normalize_markdown(body), encoding="utf-8")

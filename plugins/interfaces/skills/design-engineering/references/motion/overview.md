@@ -1,45 +1,80 @@
+
 # Motion
 
-This domain owns every moving thing: the decision to animate, the easing and duration, the scroll behaviour, the scenes, and the performance of the frame. Visual polish that is not motion, such as surfaces, icons and radii, belongs to [ui](../ui/overview.md).
+This skill decides whether an element should move and gives the values and recipes for when it should. It covers transitions, springs, enters and exits, icon swaps, shared layout animation, animated height and drag.
 
-The requirement that motion respects `prefers-reduced-motion` is [accessibility](../accessibility/overview.md)'s. Where a build mode supplies its own motion values, that mode governs its own work: a page built from a brief follows [page build](../page-build/overview.md), and a product interface follows this file.
+## Less motion, exact values
 
-## Decide before you animate
+The first question is whether to animate at all, and the answer is often no. Add motion where the request asks for it or a principle here calls for it. Removing an animation is a valid fix.
 
-Four questions, in this order:
+The values come in two kinds. The press scale, the icon cross-fade, the stagger and the spring bounce are exact, so `0.96` is not `0.95`. The duration, scale and distance tables are starting points for desktop web. Adjust them by eye for the element's size and the distance it travels. Full-screen transitions on mobile run longer and travel farther.
 
-1. **How often will someone see it?** Once per visit, such as a hero load or a section reveal, may take its time. Many times per visit, such as a hover, menu or accordion, is fast and small. Hundreds of times, such as typing or a keyboard action, gets no animation.
-2. **What is it for?** It shows where something came from, confirms an action, keeps a change from being jarring, explains how the product works, or is the signature moment. "It looks nice" holds only for the signature moment.
-3. **Which easing?** Entering or leaving, `ease-out`; moving between two places, `ease-in-out`; colour and opacity on hover, `ease`; constant travel such as a marquee or progress bar, `linear`. Never `ease-in`, which makes the first frames barely move and reads as slow.
-4. **How long?** Press feedback `100–160ms`; hover `150–200ms`; menus and popovers `150–250ms`; dialogs and drawers `250–450ms`; section and hero reveals `500–900ms`. Leaving takes about 70% of the matching entrance.
+Keep the project's motion library, tokens and curves, and match its motion language wherever no principle here gives a value. A deliberate and consistent project convention is a preference and not a finding. That covers a value too, so a project that presses to `0.95` on every button keeps it. The same detail done two ways within the project is a finding.
 
-A move that changes the colour or the layout of whole screens, such as colour by chapter or a pinned story, is part of the composition rather than a layer added at the end.
+The reduced-motion requirement, pause controls and the single-pointer alternative to a drag belong to `references/accessibility/overview.md`. Surfaces, icon weight and color and hover gating belong to `references/ui/overview.md`. The layout an animation moves between belongs to `references/layout/overview.md`.
 
-## The budget of a page built from a brief
+## How often it is seen decides whether it moves
 
-A page that does not move reads as a mock-up. The inspector counts the elements that really move while the page loads and is scrolled, and fails a page under eight. The layer has five parts:
+Keystrokes, row hovers and the content behind a tab change instantly, or with a transition of `150ms` or less on `opacity` or `background-color`. A tab's indicator may still travel between tabs. See [transitions.md](transitions.md#high-frequency-motion).
 
-1. **Two or three scroll scenes**, the big scroll-driven moments, dealt from the direction when the library has them. [Scenes](scenes.md) says how to fill and fit one.
-2. **One signature moment**, the thing a visitor would describe an hour later. It is the only move allowed to be loud.
-3. **Section entrances choreographed per section**: the parts arrive in reading order, staggered and once. The manner follows the content rather than one preset stamped everywhere.
-4. **Feedback under the hand**: press, hover and focus on every control.
-5. **One moving picture**: a clip as a muted loop with a poster frame, a slow drift on a photograph, or a scroll-linked move on the hero picture.
+A menu people open many times a day skips its opening animation and animates only as it closes. A context menu and a command menu count, and a menu on a settings page does not. Reserve expressive motion for infrequent moments such as a view's first load, a success state or an empty state.
 
-Uniform motion says nobody decided anything. Choreographed motion with one protected moment says somebody did. The same fade-and-slide-up on every block is the most cited motion tell of generated pages.
+Every animated state change also leaves a static cue in the form of a color, icon or label. Motion is never the only feedback channel.
 
-## Interactive state changes are transitions
+## Transitions, not keyframes, for interactive state
 
-Drive interactive state changes with CSS transitions or a motion library's springs, which retarget when the user reverses mid-flight. Keyframes run a fixed timeline and cannot reverse, so reserve them for sequences that run once.
+Drive interactive state changes with CSS transitions or a motion library's springs, which retarget when the user reverses mid-flight. Keyframes run a fixed timeline and cannot reverse, so reserve them for sequences that run once. See [transitions.md](transitions.md).
 
-A pressed button scales to `0.96` over `150ms` with `ease-out`, and a disabled one never scales. Give the button an opt-out where the motion would distract, through the component's existing variant API or a `static` prop. See [recipes for CSS, Tailwind and Motion](animations.md#scale-on-press).
+## Duration follows size
 
-## High-frequency interactions get no animation
+Small elements move fast and large ones take longer:
 
-Keystrokes, row hovers and tab switches get instant feedback, or a transition of `150ms` or less on `opacity` or `background-color`. Reserve expressive motion for infrequent moments such as a view's first load, a success state or an empty state.
+| Element | Enter |
+| --- | --- |
+| Tooltips and other small elements | `150ms` |
+| Dropdowns and menus | `250ms` |
+| Modals, drawers and panels | `350ms`–`450ms` |
 
-Every animated state change also leaves a static cue in the form of a colour, icon or label. Motion is never the only feedback channel.
+An exit runs shorter than its enter, so a dropdown that opens in `250ms` closes in `150ms`.
 
-## Stagger infrequent entrances
+## Ease out, and spring what has weight
+
+Enters, exits and state changes take `ease-out`. Loading indicators and other continuous loops take `linear`. A sheet opening, a shape morphing, a drag settling and a slider thumb take a spring, because they imitate a physical object.
+
+A color or opacity change never takes a spring, since nobody can see the difference. CSS has no practical spring. Without a motion library, stand in with `cubic-bezier(0.2, 0, 0, 1)` at the same duration.
+
+## Springs take a duration and no bounce
+
+Write a spring as `{ type: "spring", duration: 0.3, bounce: 0 }`, and bounce is always `0`. Use `0.3` for small swaps, `0.4` for a tab indicator and `0.45` for a drawer.
+
+Where one surface shares a spring, set it once on `MotionConfig` and leave `transition` off the children. See [transitions.md](transitions.md#one-transition-for-the-surface).
+
+## Scale shrinks as the element grows
+
+A tooltip or dropdown enters from `0.96` or `0.97`. A modal or panel enters from `0.98` or `0.99`, because a large surface scaling from `0.95` changes too much of the screen. A modal or panel exits to `0.99`, a smaller change than its enter.
+
+## Scale from the trigger
+
+Set `transform-origin` toward the element that opened the popup, never the default center. Base UI and Radix publish that side as a CSS variable. A badge or indicator in a corner scales from that corner. A dialog centered on the screen keeps the center. See [enter-exit.md](enter-exit.md#origin-from-the-trigger).
+
+## Movement shows where it came from
+
+Travel only far enough to show direction:
+
+| Movement | Distance |
+| --- | --- |
+| A text swap | `4px` |
+| A page transition | `8px` |
+| Dropdowns, tooltips and most elements | `8px`–`32px` |
+| Sheets and side panels | Up to `70%` of their own width or height |
+
+A dropdown moves away from its trigger, a panel enters from the side it was opened from and a tab indicator travels between the two tabs.
+
+## Press scales to 0.96
+
+A pressed button scales to `0.96` over `150ms` with `ease-out`, and a disabled one never scales. Give the button an opt-out where the motion would distract, through the component's existing variant API or a `static` prop. See [recipes for CSS, Tailwind and Motion](transitions.md#scale-on-press).
+
+## Stagger infrequent entrances by 100ms
 
 Where sequence communicates hierarchy in a staged entrance, split the content into semantic chunks such as title, description and actions. Stagger them `100ms` apart, each entering with opacity, `4px` of blur and `12px` of `translateY` over `300ms` with `ease-out`. Never stagger routine interactions. See [enter-exit.md](enter-exit.md).
 
@@ -47,75 +82,120 @@ Where sequence communicates hierarchy in a staged entrance, split the content in
 
 Exit with opacity, `4px` of blur and a fixed `-12px` `translateY` over `150ms` with `ease-out`, never the full container height. Slide fully out only where the destination carries meaning, such as a drawer closing. Remove the element instantly where motion adds no information. See [enter-exit.md](enter-exit.md#exit-animations).
 
-## Do not animate the first render
+## Skip state animations on first render
 
-Set `initial={false}` on an `AnimatePresence` that wraps a state swap, so the default state does not animate in on mount. Never set it around an intentional entrance such as a staggered hero. See [animations.md](animations.md#skip-animation-on-page-load).
+Set `initial={false}` on an `AnimatePresence` that wraps a state swap, so the default state does not animate in on mount. Never set it around an intentional entrance such as a staggered hero. See [transitions.md](transitions.md#skip-animation-on-page-load).
 
 ## Cross-fade contextual icons with exact values
 
-Where an icon swaps on an infrequent state change, such as play to pause or copy to copied, cross-fade it. Scale runs `0.25` to `1`, opacity `0` to `1` and blur `4px` to `0px`. With a motion library, use `{ type: "spring", duration: 0.3, bounce: 0 }`, and bounce is always `0`. Without one, keep both icons in the DOM and cross-fade over `300ms` with `cubic-bezier(0.2, 0, 0, 1)`.
+Where an icon swaps on an infrequent state change, such as play to pause or copy to copied, cross-fade it. Scale runs `0.25` to `1`, opacity `0` to `1` and blur `4px` to `0px`. With a motion library, use the `0.3` spring. Without one, keep both icons in the DOM and cross-fade over `300ms` with `cubic-bezier(0.2, 0, 0, 1)`.
 
-A tab's icon swap and the actions a row reveals on hover fall under **High-frequency interactions get no animation**. Both recipes are in [icon-transitions.md](icon-transitions.md).
+A tab's icon swap and the actions a row reveals on hover fall under **How often it is seen decides whether it moves**. Both recipes are in [icon-transitions.md](icon-transitions.md).
+
+## One layoutId per shared element
+
+Motion animates between two elements that share a `layoutId`, even when they render in different places with different sizes. Give each pair its own id. Unrelated elements that share one, such as list rows or two tab groups, animate into each other.
+
+The two may be mounted together. Where the origin stays on the page, as a card does behind its dialog, Motion cross-fades them. Wrap the new element in `AnimatePresence` so it animates back to the origin on close.
+
+Leave `initial` and `exit` off an element with a `layoutId`, because they run during the move. Pass a value that differs between the two states, such as `borderRadius`, through `animate` and never a class. See [layout-animation.md](layout-animation.md).
+
+## Choose the AnimatePresence mode by where the children sit
+
+| Mode | Use |
+| --- | --- |
+| `sync`, the default | The children occupy different places and can animate at once |
+| `wait` | The new child may enter only after the old one has left |
+| `popLayout` | The children cross-fade in the same place |
+
+A child that swaps for another carries a `key` that changes with the state, because the key change is what runs the exit and the enter. A single child that mounts and unmounts needs none. See [layout-animation.md](layout-animation.md#presence-modes).
+
+## Measure the content to animate height
+
+A container whose content changes stays at `height: auto` on both sides, so it snaps to the new size. Measure an inner wrapper with a `ResizeObserver` and animate the outer element to that number.
+
+The measuring `ref` goes on the inner wrapper, never on the element whose height animates. The measurement is `0` until the content mounts, so give the first state a fixed height. Skip the animation where the content changes on every keystroke, such as a results list. See [layout-animation.md](layout-animation.md#animated-height).
+
+## A drag ends where you decide
+
+A row that snaps open and closed sets `dragMomentum={false}`, so it lands on a snap point and never where velocity throws it. Set `dragConstraints` to the outermost snap points and `dragElastic` to `0.05`. On release, animate to the nearest snap point with a spring. The commit threshold is half the distance to that point. See [drag.md](drag.md).
+
+Prefer Motion's gesture props over hand-wired pointer events. `whileTap` also fires on the Enter key, and `whileHover` ignores touch. The table is in [drag.md](drag.md#gesture-props).
+
+## Gate motion behind the reduced-motion preference
+
+`references/accessibility/overview.md` owns the requirement. Where a recipe in the reference files shows only the full-motion form, add this gate when you use it. A global reduced-motion reset in the project's stylesheet counts as the gate for CSS transitions and animations. It never reaches a Motion component, which needs `MotionConfig` or `useReducedMotion()`. Run movement, blur and entrance or exit scale only under `prefers-reduced-motion: no-preference`. The press scale stays, because it is brief feedback and not travel. Under reduced motion, replace them with an opacity cross-fade rather than removing the element instantly. Recipes for CSS, Tailwind and Motion are in [transitions.md](transitions.md#reduced-motion-fallback).
 
 ## Suppress transitions on theme switch
 
-Disable every transition for the theme swap, force a style flush and restore transitions after the next frame. Otherwise every colour transition fires at once and the switch smears. See the [recipe](animations.md#suppress-transitions-on-theme-switch).
+Disable every transition for the theme swap, force a style flush and restore transitions after the next frame. Otherwise every color transition fires at once and the switch smears. See the [recipe](transitions.md#suppress-transitions-on-theme-switch).
 
-## Name the properties you animate
+## Transition only what changes
 
-Use exact properties, as in `transition-property: scale, opacity`, and never `all`. Animate `transform`, `opacity` and `clip-path`. Animating `width`, `height`, `top`, `left`, `margin` or `padding` forces layout on every frame; `grid-template-rows` for an accordion is the accepted exception because it is short and rare. See [performance.md](performance.md).
+Name the exact properties, as in `transition-property: scale, opacity`, and never `all`. Animate `transform`, `opacity`, `filter` and `clip-path`, which skip layout. Measured height is the one layout property worth animating. See [performance.md](performance.md).
 
-Add `will-change` only after you see first-frame stutter, name the property you animate, and remove it afterwards. Limit it to transform properties, `opacity` and `filter`, and never use `all`. See [performance.md](performance.md#use-will-change-sparingly).
+## will-change fixes a jump you have seen
 
-Do not drive many children from one changing CSS variable on a parent; set the transform on the element that moves.
+Add `will-change` only after you see the first frame stutter, or the element shift by `1px`–`2px` as its animation starts or settles. That shift shows most in Safari on iOS. Name the property you animate: `scale` for `scale`, `transform` for `transform`. Limit it to transform properties, `opacity` and `filter`, and never use `all`. See [performance.md](performance.md#use-will-change-sparingly).
 
-## Hover effects only on hover-capable pointers
+## Load only the Motion features in use
 
-Put hover-only styling behind `@media (hover: hover)`. On touch, `:hover` latches after a tap and reads as a stuck selected state. Tailwind 4's `hover:` variant already compiles under that query, and Tailwind 3's does not. Where a control draws its own pressed state, set `-webkit-tap-highlight-color: transparent` so the default grey flash does not double it.
+Where the project wraps the app in `LazyMotion`, use the `m` components from `motion/react-m` and check which feature set it loads. Shared layout animation and drag need `domMax`, and do nothing under `domAnimation`. The feature sets are in [performance.md](performance.md#lazy-motion).
 
-## Reduced motion
+## Slow it down before you call it done
 
-`prefers-reduced-motion: reduce` means fewer and gentler moves, not none: keep opacity and colour changes and drop travel, scale, parallax and autoplay. Every hidden state lives inside a `no-preference` block, so the reduced page is the finished page. Loops pause when off screen and stop under reduced motion.
+Speed hides flaws. Replay every animation you built or changed at a tenth of its speed and step through it, then fix what shows and check again at full speed. The flaws to look for and the ways to slow each kind of animation are in [slow-motion.md](slow-motion.md).
 
-A reveal that never fires leaves a blank band in the page. Run the render check after the motion pass and look at every screenshot for content that failed to appear.
+## Before you finish
 
-## What gives generated motion away
-
-- The same fade-up on every block.
-- A dozen staggered entrances in the hero.
-- Hover lift or zoom on every card and image.
-- Bounce or elastic easing on interface elements.
-- Endless loops that mean nothing: pulsing dots, floating shapes, shimmering text, rotating badges.
-- Preloaders, entry gates and custom cursors, which cost usability. Scroll stays native.
-
-## References
-
-| Read | When |
+| Detection | Fix |
 | --- | --- |
-| [Page motion](page-motion.md) | The full motion system for a page built from a brief: tokens, scroll behaviours, recipes, signature moves and the motion rules. |
-| [Scenes](scenes.md) | A scroll scene: what it is, how to put one on a page, fill, fit, check and list it. |
-| [Animations](animations.md) | Recipes for CSS, Tailwind and Motion, including press, enter and reduced-motion fallbacks. |
-| [Enter and exit](enter-exit.md) | Entrances and exits, including what to remove instantly. |
-| [Icon transitions](icon-transitions.md) | Cross-fading an icon between two states. |
-| [Performance](performance.md) | Property choice, `will-change` and frame cost. |
-| [Performance cheatsheet](performance-cheatsheet.md) | The short frame-cost table. |
-| `references/motion/animate/overview.md` | Implementing or refining web motion, with its [recipes](animate/RECIPES.md). |
-| `references/motion/animate-expo/overview.md` | React Native and Expo gestures or motion, on the native thread, with its [recipes](animate-expo/RECIPES.md). |
-| `references/motion/animation-performance/overview.md` | Diagnosing a janky or dropping animation, and choosing a cheaper property. |
-| `references/motion/review-animations/overview.md` | Reviewing specific motion, with its [standards](review-animations/STANDARDS.md). |
-| `references/motion/improve-animations/overview.md` | Planning improvements across existing motion, with its [audit](improve-animations/AUDIT.md) and [plan template](improve-animations/PLAN-TEMPLATE.md). Plans stay read-only. |
-| `references/motion/find-animation-opportunities/overview.md` | Finding worthwhile new motion, including what should stay instant. Read-only proposals. |
-| `references/motion/animation-vocabulary/overview.md` | Describing an animation precisely before implementing it. |
+| `transition-all` or `transition: all` | Name the changing properties |
+| `animation:` set on `:hover`, `.open` or another toggled class | A transition on the same properties |
+| `active:scale-95`, `scale-90` or `whileTap` below `0.96`, in a project with no single press value | `0.96` |
+| `:active` scale with no `:disabled` exclusion | `:not(:disabled):active`, or `enabled:active:` on an element that is never a link |
+| `bounce:` set to anything but `0` | `bounce: 0` |
+| A spring on a transition that changes only color or opacity | `ease-out` with a duration |
+| A modal or panel entering from a `scale` below `0.98` | `0.98` |
+| A popup anchored to a trigger with no `transform-origin`, or `origin-center` | The library's origin variable |
+| An exit with the same duration and distance as its enter | `150ms` and a fixed `12px` |
+| `opacity: 0` in a base rule that only an `animation` reveals | Hidden state in the `from` keyframe, `animation-fill-mode: both` |
+| `translate`, `filter`, `motion.*`, `m.*` or a `scale` other than the press with no `prefers-reduced-motion`, `motion-safe:`, `MotionConfig` or global guard | Gate it and cross-fade opacity under reduced motion |
+| A `motion.*` or `m.*` element whose only guard is a stylesheet reset | `MotionConfig reducedMotion="user"` |
+| `filter` animated by Motion with `MotionConfig reducedMotion` as its only guard | Branch on `useReducedMotion()` |
+| Color transitions plus a theme toggle with no `disableTransitionOnChange` or override | The theme-switch suppression recipe |
+| `will-change: all`, or `will-change` on an element that never animates | Name the animated property or delete it |
+| One `layoutId` on unrelated elements, such as list rows or two tab groups | An id for each pair, built from the item's key |
+| `initial` or `exit` props on a `layoutId` element | Remove them, and keep `AnimatePresence` only where the origin stays mounted |
+| A child of `AnimatePresence` that swaps for another with no `key` | Key it by the state |
+| `height: "auto"` animated on a container whose children swap | The measured height |
+| A measuring `ref` on the element whose height animates | An inner wrapper |
+| A snapping drag with `dragMomentum` left on | `dragMomentum={false}` |
+| `layoutId` or `drag` under `LazyMotion features={domAnimation}` | `domMax` |
 
 ## Reporting
 
-**Severity.** `HIGH` breaks an interaction, as a keyframe toggle that cannot reverse or a hover state stuck on touch does. Two escalation triggers land here and are `HIGH` on sight: motion that ignores `prefers-reduced-motion`, and a state change carried by motion alone. `MEDIUM` is a visible inconsistency in timing, easing or choreography. `LOW` is isolated polish.
+**Verification.** Without a browser, read every animated state from the code with its properties, durations, easings and origin. With one, walk each state, reverse it mid-flight and replay it slowed as [slow-motion.md](slow-motion.md) describes. Report every check you could not run as `Not verified`.
 
-**Verification.** Without a browser, read every state the component defines from the code, with its durations and easings. With one, walk each state and replay motion at 10% speed in the browser's Animations panel, and check the reduced-motion rendering. Report every check you could not run as `Not verified`.
+A standalone review takes its severity ladder and format from [reporting.md](reporting.md).
 
-**Format.** Group findings under the principle each violates, ordered by severity, one row per root cause listing every location it appears in:
+## What else moves
 
-| Severity | Location | Before | After | Why |
-| --- | --- | --- | --- | --- |
+| Read | When |
+| --- | --- |
+| [Page motion](page-motion.md) | The motion layer of a page built from a brief: the hero entrance, hover and press, the loops, the scroll rules and the reduced-motion fallback. |
+| [Page moments](page-moments.md) | The one or two dealt moments a page carries, and how each is mounted. |
+| [Scenes](scenes.md) | The one big scroll scene a tech page may carry: what it needs, how to mount it and how to check it. |
+| [Performance cheatsheet](performance-cheatsheet.md) | The short frame-cost table. |
+| `references/motion/animate/overview.md` | Implementing or refining web motion, with its [recipes](animate/RECIPES.md). |
+| `references/motion/animate-expo/overview.md` | React Native and Expo motion on the native thread, with its [recipes](animate-expo/RECIPES.md). |
+| `references/motion/animation-performance/overview.md` | Diagnosing a janky or dropping animation, and choosing a cheaper property. |
+| `references/motion/animation-vocabulary/overview.md` | Describing an animation precisely before implementing it. |
+| `references/motion/choreograph/overview.md` | Several elements move together: what moves, in what order, how much they overlap and what stays still. |
+| `references/motion/gestures/overview.md` | Drag, swipe, fling, hold and sheet interactions that track the finger 1:1 and stay interruptible. |
+| `references/motion/review-animations/overview.md` | Reviewing specific motion, with its [standards](review-animations/STANDARDS.md). |
+| `references/motion/improve-animations/overview.md` | Planning improvements across existing motion, with its [audit](improve-animations/AUDIT.md) and [plan template](improve-animations/PLAN-TEMPLATE.md). Plans stay read-only. |
+| `references/motion/find-animation-opportunities/overview.md` | Finding worthwhile new motion, including what should stay instant. Read-only proposals. |
+| `references/motion/remove-animations/overview.md` | Removing the animations an interface does not need. It edits code, and only to subtract. |
 
-`Location` is `path/to/file:line`. `Why` names the principle and the user impact. End with `Block` when any `HIGH` remains, `Approve` otherwise. Never `Approve` coverage you did not inspect.
+The requirement that motion respects `prefers-reduced-motion` is [accessibility](../accessibility/overview.md)'s. Where a build mode supplies its own motion values, that mode governs its own work: a page built from a brief follows [page build](../page-build/overview.md), and a product interface follows this file.

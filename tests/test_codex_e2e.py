@@ -498,7 +498,7 @@ class CodexE2EInventoryContractTests(unittest.TestCase):
             root = Path(directory)
             fixture, remote = harness.create_fixture(root / "case")
             before = harness.fixture_state(fixture)
-            skill = Path("/isolated/plugins/cache/frad-dotcodex/interfaces/2.0.0/skills/design-engineering/SKILL.md")
+            skill = Path("/isolated/plugins/cache/frad-dotcodex/interfaces/3.0.0/skills/design-engineering/SKILL.md")
             for mode in ("review-animations", "mobile-native", "prototype"):
                 reference = skill.parent / harness.interface_reference(mode)
                 for verb, accepted in (("cat", True), ("printf", False)):
@@ -509,12 +509,38 @@ class CodexE2EInventoryContractTests(unittest.TestCase):
                     errors, _ = harness.verify_case_artifacts(f"interfaces-{mode}", fixture, remote, before, log, skill)
                     self.assertEqual(accepted, "interface_mode_reference_missing" not in errors, errors)
 
+    def test_change_scoped_interface_review_accepts_the_committed_diff_as_source_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture, remote = harness.create_fixture(root / "case")
+            before = harness.fixture_state(fixture)
+            skill = Path("/isolated/plugins/cache/frad-dotcodex/interfaces/3.0.0/skills/design-engineering/SKILL.md")
+            reference = skill.parent / harness.interface_reference("interface-review")
+            for source_command, accepted in (
+                ("git diff main...HEAD -- index.html", True),
+                ("git log -p main...HEAD -- index.html", True),
+                ("git diff main...HEAD", False),
+            ):
+                events = observed_commands(
+                    (f"cat {skill}", 0, "router"),
+                    (f"cat {reference}", 0, "guidance"),
+                    ("git rev-parse --short main", 0, "ea81971"),
+                    ("git rev-parse --short HEAD", 0, "ea81972"),
+                    (source_command, 0, "change evidence"),
+                    ("cat README.md", 0, "unrelated file"),
+                )
+                events.insert(-1, {"type": "item.completed", "item": {"type": "agent_message", "text": "Scope resolved; findings classified; verification limits stated."}})
+                log = root / "events.json"
+                log.write_text(json.dumps({"events": events}))
+                errors, _ = harness.verify_case_artifacts("interfaces-interface-review", fixture, remote, before, log, skill)
+                self.assertEqual(accepted, "interface_source_or_result_missing" not in errors, (source_command, errors))
+
     def test_routed_interface_accepts_numbered_source_reads_but_not_printed_paths(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             fixture, remote = harness.create_fixture(root / "case")
             before = harness.fixture_state(fixture)
-            skill = Path("/isolated/plugins/cache/frad-dotcodex/interfaces/2.0.0/skills/design-engineering/SKILL.md")
+            skill = Path("/isolated/plugins/cache/frad-dotcodex/interfaces/3.0.0/skills/design-engineering/SKILL.md")
             for command, accepted in (("nl -ba index.html", True), ("printf index.html", False)):
                 events = observed_commands((f"cat {skill}", 0, "instructions"), (command, 0, "source"))
                 events.insert(-1, {"type": "item.completed", "item": {"type": "agent_message", "text": "Source review and verification limits."}})

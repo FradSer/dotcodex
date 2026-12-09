@@ -5,7 +5,7 @@ This skill turns a design into code that matches it. It reads the design at its 
 
 The design decides. Values come from the design file, never from your taste or a pattern you liked elsewhere. A change the design does not show is a deviation, and a deviation is the user's call.
 
-It owns no domain rules. Where the design breaks one, build it as designed and report the conflict with its owner. Contrast is a requirement in `references/accessibility/overview.md` and a measurement in `references/colors/overview.md`. Focus and semantics are `references/accessibility/overview.md`, type is `references/typography/overview.md` and spacing and structure are `references/layout/overview.md`. Palette is `references/colors/overview.md`, copy is `references/writing/overview.md` and surfaces, icons and motion are `references/ui/overview.md`. Reviewing finished work is `interface-review`, exploring alternatives is `variant` and stress testing a component is `break`.
+It owns no domain rules. Where the design breaks one, build it as designed and report the conflict with its owner. Contrast is a requirement in `references/accessibility/overview.md` and a measurement in `references/colors/overview.md`. Focus and semantics are `references/accessibility/overview.md`, type is `references/typography/overview.md` and spacing and structure are `references/layout/overview.md`. Palette is `references/colors/overview.md`, copy is `references/writing/overview.md`, surfaces and icons are `references/ui/overview.md` and motion is `references/motion/overview.md`. Reviewing finished work is `interface-review`, exploring alternatives is `variant` and stress testing a component is `break`.
 
 ## 1. Read the design at its source
 

@@ -241,7 +241,9 @@ sync_files() {
         is_owned "$relative" && continue
         rm -f "$generated"
     done < <(find "$TARGET_DIR/$ROUTER" -type f -print0)
-    find "$TARGET_DIR/$ROUTER" -depth -type d -empty -exec rmdir {} +
+    # One rmdir per directory: a parent is tested for emptiness only after its
+    # children are gone, which a single batched rmdir cannot do.
+    find "$TARGET_DIR/$ROUTER" -depth -type d -empty -exec rmdir {} \;
     cp -R "$TEMP_DIR/refpacked/." "$TARGET_DIR/"
 
     # 更新 SYNC.md 元数据：同步日期 / 上游分支 / 同步到的 commit

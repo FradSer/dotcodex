@@ -1,5 +1,5 @@
 ## Public page copy
 
-A page built from a brief is written as a copy deck before any markup: the page as a list of claims with their proof decides which sections exist, and every headline fits in two lines at every width. About 32 characters is safe at a confident size, and the character budget is in [page copy](page-copy.md) §2.
+A page built from a brief writes all its copy before any markup. [Page copy](page-copy.md) holds the rules every page keeps, and the copy layer beside it decides what the words say and how they sound: [voice](page-copy-voice.md), [registers](page-copy-registers.md), [moves](page-copy-moves.md) and [tells](page-copy-tells.md). Nothing is invented, the h1 names the category, and a button is a verb and an object.
 
-That file also owns the shapes a headline can take, the supporting sentence under it, the rule that proof is never invented, and the phrasing that reads as generated. Those rules govern the page-build mode; this domain's voice, label and message guidance continues to govern a product interface.
+Those rules govern the page-build mode; this domain's voice, label and message guidance continues to govern a product interface.

@@ -1069,6 +1069,10 @@ def verify_case_artifacts(name: str, fixture: Path, remote: Path, before: Mappin
     final_text = "\n".join(str(_item(event).get("text", "")) for event in log["events"] if _item(event).get("type") == "agent_message")
     if name.startswith("interfaces-") and name != "interfaces-design-engineering":
         source_reads = [item for item in commands if item.get("exit_code") == 0 and "index.html" in str(item.get("command", "")) and re.search(r"\b(cat|sed|head|nl|read_text)\b|\bgit show\b", str(item.get("command", "")))]
+        if name == "interfaces-interface-review":
+            # The change-scoped review inspects the committed branch diff, so a
+            # read-only git diff or log naming the changed file is source evidence.
+            source_reads += [item for item in commands if item.get("exit_code") == 0 and "index.html" in str(item.get("command", "")) and re.search(r"\bgit (diff|log)\b", str(item.get("command", "")))]
         if not source_reads or not final_text.strip():
             errors.append("interface_source_or_result_missing")
         domain = name.removeprefix("interfaces-").removeprefix("better-")

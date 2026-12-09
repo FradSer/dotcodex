@@ -122,6 +122,10 @@ class MirrorPluginTests(unittest.TestCase):
             (emil / "animate/agents/openai.yaml").write_text("unused")
             (emil / "review-animations").mkdir()
             (emil / "review-animations/SKILL.md").write_text("---\nname: review-animations\n---\nReview contract\n")
+            (emil / "apple-design").mkdir()
+            (emil / "apple-design/SKILL.md").write_text("---\nname: apple-design\n---\nSee `../animate/SKILL.md`\n")
+            (emil / "emil-design-eng").mkdir()
+            (emil / "emil-design-eng/SKILL.md").write_text("---\nname: emil-design-eng\n---\nFollow `../animate/SKILL.md`\n")
             (root / "performance-cheatsheet.md").write_text("Speed  \nmatters\n")
             target = root / "target"
             result = subprocess.run(["uv", "run", "--locked", "python", str(ROOT / "tools/skill-sync/interfaces.py"), str(jakub), str(target), "--emil", str(emil)], cwd=ROOT, capture_output=True, text=True)
@@ -133,6 +137,18 @@ class MirrorPluginTests(unittest.TestCase):
             self.assertFalse(list(target.rglob("SKILL.md")))
             self.assertFalse(list(pack.rglob("agents")))
             self.assertEqual(denest.normalize_markdown("Speed  \nmatters\n"), (pack / "performance-cheatsheet.md").read_text())
+            # A sibling skill can land in another domain, so its link is repointed.
+            self.assertIn("../motion/animate/overview.md", (pack.parent / "platform/apple-design/overview.md").read_text())
+            self.assertIn("../motion/animate/overview.md", (pack.parent / "ui/craft-principles.md").read_text())
+
+    def test_every_relative_reference_link_resolves(self) -> None:
+        references = ROOT / "plugins/interfaces/skills/design-engineering/references"
+        dangling: dict[str, set[str]] = {}
+        for path in sorted(references.rglob("*.md")):
+            for mention in re.findall(r"\.\./[A-Za-z0-9_./-]+\.md", path.read_text(encoding="utf-8")):
+                if not (path.parent / mention).resolve().is_file():
+                    dangling.setdefault(str(path.relative_to(references)), set()).add(mention)
+        self.assertEqual({}, dangling, "a shipped reference links to a file that does not exist")
 
     def test_interfaces_public_entry_is_design_engineering(self) -> None:
         tree = ROOT / "plugins/interfaces/skills"
@@ -159,8 +175,8 @@ class MirrorPluginTests(unittest.TestCase):
 
     def test_interfaces_has_one_router_and_every_domain_and_mode_reference(self) -> None:
         tree = ROOT / "plugins/interfaces/skills"
-        quality_domains = {"accessibility", "app-screens", "colors", "evidence", "imagery", "layout", "motion", "platform", "technical-drawing", "typography", "ui", "writing"}
-        mode_references = {"break", "build-design", "explain-interface", "interface-review", "page-build", "state-machine", "variant"}
+        quality_domains = {"accessibility", "colors", "imagery", "layout", "motion", "platform", "typography", "ui", "writing"}
+        mode_references = {"afk", "break", "build-design", "explain-interface", "interface-review", "page-build", "state-machine", "upskill", "variant", "viewport-audit"}
         self.assertEqual([tree / "design-engineering/SKILL.md"], sorted(tree.rglob("SKILL.md")))
         references = tree / "design-engineering/references"
         expected = quality_domains | mode_references
@@ -181,17 +197,19 @@ class MirrorPluginTests(unittest.TestCase):
         forbidden = {"emil", "taste", "taste-skill", "design-taste-frontend", "jakub", "jakubkrehel", "leonxlnx"}
         for path in references.rglob("*"):
             self.assertFalse(forbidden & set(path.relative_to(references).parts), path)
-        for moved in ("animations.md", "enter-exit.md", "icon-transitions.md", "performance.md"):
+        for moved in ("enter-exit.md", "icon-transitions.md", "performance.md"):
             self.assertFalse((references / "ui" / moved).exists(), moved)
             self.assertTrue((references / "motion" / moved).is_file(), moved)
-        expected_ui = {"craft-principles.md", "icons.md", "library-selection.md", "overview.md", "sonner-api.md", "sonner.md", "surfaces.md"}
+        expected_ui = {"craft-principles.md", "icons.md", "learn-taste", "library-selection.md", "overview.md", "page-cards.md", "page-icons.md", "reporting.md", "sonner-api.md", "sonner.md", "surfaces.md", "ui-cheatsheet.md"}
         self.assertEqual(expected_ui, {path.name for path in (references / "ui").iterdir()})
 
     def test_every_retained_workflow_is_reachable_from_its_owning_domain(self) -> None:
         references = ROOT / "plugins/interfaces/skills/design-engineering/references"
         retained = {
-            "motion": ("animate", "animate-expo", "animation-performance", "animation-vocabulary", "find-animation-opportunities", "improve-animations", "review-animations"),
+            "motion": ("animate", "animate-expo", "animation-performance", "animation-vocabulary", "choreograph", "find-animation-opportunities", "gestures", "improve-animations", "remove-animations", "review-animations"),
+            "layout": ("fix-layout-shift",),
             "platform": ("apple-design", "mobile-native", "write-swift"),
+            "ui": ("learn-taste",),
             "variant": ("prototype",),
             "break": ("break-ui",),
         }
@@ -206,8 +224,10 @@ class MirrorPluginTests(unittest.TestCase):
             ("ask-sonner/overview.md", "ui/sonner.md"),
             ("ask-sonner/API.md", "ui/sonner-api.md"),
             ("performance-cheatsheet.md", "motion/performance-cheatsheet.md"),
+            ("ui-cheatsheet.md", "ui/ui-cheatsheet.md"),
         ):
             self.assertTrue((references / target).is_file(), singleton)
+        self.assertFalse((references / "ui/ask-emil").exists(), "an upstream router over its own skills is not mirrored")
         ui_overview = (references / "ui/overview.md").read_text(encoding="utf-8")
         for target in ("references/ui/craft-principles.md", "references/ui/library-selection.md", "references/ui/sonner.md"):
             self.assertIn(target, ui_overview)
@@ -216,24 +236,35 @@ class MirrorPluginTests(unittest.TestCase):
         router = ROOT / "plugins/interfaces/skills/design-engineering"
         required = (
             "references/page-build/overview.md",
-            "references/page-build/critique.md",
-            "references/page-build/tells.md",
+            "references/page-build/sections.md",
+            "references/page-build/sections-library.md",
+            "references/page-build/system.md",
+            "references/page-build/gate.md",
+            "references/page-build/perf.md",
+            "references/layout/page-composition.md",
+            "references/writing/page-copy.md",
+            "references/writing/page-copy-voice.md",
+            "references/writing/page-copy-registers.md",
+            "references/writing/page-copy-moves.md",
+            "references/writing/page-copy-tells.md",
             "references/motion/page-motion.md",
+            "references/motion/page-moments.md",
             "references/motion/scenes.md",
             "references/imagery/overview.md",
-            "references/app-screens/overview.md",
-            "references/evidence/overview.md",
-            "references/evidence/study.md",
-            "scripts/draw.mjs",
-            "scripts/assets.mjs",
-            "scripts/inspect.mjs",
-            "scripts/lint.mjs",
-            "scripts/scenes.mjs",
-            "library/directions.json",
-            "library/sites.json",
-            "assets/base.css",
-            "assets/charts.js",
-            "evals/evals.json",
+            "references/imagery/backgrounds.md",
+            "references/imagery/diagrams.md",
+            "references/imagery/effects-usage.md",
+            "references/imagery/effects-creative.md",
+            "references/imagery/effects-objects.md",
+            "references/ui/page-cards.md",
+            "references/ui/page-icons.md",
+            "scripts/gate.mjs",
+            "scripts/start.mjs",
+            "scripts/consistency.mjs",
+            "library/palettes.json",
+            "library/type.json",
+            "assets/starter.html",
+            "assets/system.css",
             "taste-LICENSE.txt",
             "emil-LICENSE.txt",
         )
@@ -241,15 +272,15 @@ class MirrorPluginTests(unittest.TestCase):
             self.assertTrue((router / relative).is_file(), relative)
         self.assertFalse((router / "README.md").exists())
         self.assertFalse((router / "tests").exists())
+        self.assertFalse((router / "evals").exists())
         self.assertIn("Copyright (c) 2026 Leonxlnx", (router / "taste-LICENSE.txt").read_text(encoding="utf-8"))
         self.assertIn("Copyright (c) 2026 Emil Kowalski", (router / "emil-LICENSE.txt").read_text(encoding="utf-8"))
         self.assertIn("Copyright (c) 2026 Jakub Krehel", (router / "jakub-LICENSE.txt").read_text(encoding="utf-8"))
         budget = (router / "references/page-build/overview.md").read_text(encoding="utf-8")
         self.assertIn("house rules", budget)
-        self.assertIn("critique.md", budget)
-        self.assertIn("tells.md", budget)
-        evidence = (router / "references/evidence/overview.md").read_text(encoding="utf-8")
-        self.assertIn("references/evidence/study.md", evidence)
+        self.assertIn("sections.md", budget)
+        self.assertIn("gate.md", budget)
+        self.assertNotIn("layout-v4.md", budget)
 
     def test_runtime_brand_of_the_ingested_tooling_is_local(self) -> None:
         taste = _skill_sync_module("taste")
@@ -263,16 +294,14 @@ class MirrorPluginTests(unittest.TestCase):
             if any(token in text for token in ("taste-skill", "tasteskill", "taste_skill", "design-taste-frontend")):
                 offenders.append(f"{path.relative_to(router)}: brand token")
         self.assertEqual([], offenders)
-        self.assertIn(
-            PROVENANCE_URL,
-            (router / "scripts/assets.mjs").read_text(encoding="utf-8"),
-            "the upstream project URL stays as provenance",
-        )
-        self.assertIn("'.design-engineering'", (router / "scripts/lint.mjs").read_text(encoding="utf-8"))
-        self.assertIn("design-engineering-ignore", (router / "scripts/lint.mjs").read_text(encoding="utf-8"))
-        app_draw = (router / "scripts/lib/app-draw.mjs").read_text(encoding="utf-8")
-        self.assertIn("DESIGN_ENGINEERING_HISTORY", app_draw)
-        self.assertIn("DESIGN_ENGINEERING_TMP", (router / "scripts/lib/cdp.mjs").read_text(encoding="utf-8"))
+        photos = (router / "scripts/photos.mjs").read_text(encoding="utf-8")
+        self.assertIn(PROVENANCE_URL, photos, "the upstream project URL stays as provenance")
+        self.assertIn("design-engineering-photos/1.0", photos)
+        self.assertIn("'.design-engineering'", (router / "scripts/gate.mjs").read_text(encoding="utf-8"))
+        self.assertIn("DESIGN_ENGINEERING_TMP", (router / "scripts/shoot.mjs").read_text(encoding="utf-8"))
+        self.assertIn("DESIGN_ENGINEERING_RECENT", (router / "scripts/start.mjs").read_text(encoding="utf-8"))
+        self.assertIn("DESIGN_ENGINEERING_ICON_CACHE", (router / "scripts/icons.mjs").read_text(encoding="utf-8"))
+        self.assertIn("design engineering gate:", (router / "scripts/gate.mjs").read_text(encoding="utf-8"))
 
     def test_migrated_references_do_not_mention_the_upstream_entry_file(self) -> None:
         references = ROOT / "plugins/interfaces/skills/design-engineering/references"
@@ -335,27 +364,43 @@ class MirrorPluginTests(unittest.TestCase):
                     dangling.setdefault(str(path.relative_to(root)), set()).add(mention)
         self.assertEqual({}, dangling, "a shipped file names a reference path that does not exist")
 
-    def test_scene_library_absence_is_stated_not_implied(self) -> None:
-        router = ROOT / "plugins/interfaces/skills/design-engineering"
-        references = router / "references"
-        offenders = [
-            str(path.relative_to(router))
-            for path in sorted(references.rglob("*.md"))
-            if "assets/scenes/demo" in path.read_text(encoding="utf-8")
-        ]
-        self.assertEqual([], offenders, "no reference may claim a demo page upstream does not ship")
-        scenes = (references / "motion/scenes.md").read_text(encoding="utf-8")
-        self.assertIn("`library/scenes.json` has not shipped yet", scenes)
-        self.assertIn("which upstream has not published yet", scenes)
-        node = shutil.which("node")
-        if node is None:
-            self.skipTest("node is not installed")
-        listing = subprocess.run(
-            [node, str(router / "scripts/draw.mjs"), "--list", "scenes"],
-            capture_output=True, text=True, timeout=120,
-        )
-        self.assertEqual(0, listing.returncode, listing.stderr)
-        self.assertIn("No scene library yet.", listing.stdout)
+    def test_design_taste_rewrites_a_relative_reference_link(self) -> None:
+        taste = _skill_sync_module("taste")
+        mapping = taste.load_mapping()
+        link = '<a href="../../references/effects-objects.md">When to use one</a>'
+        self.assertIn('href="../../references/imagery/effects-objects.md"', mapping.apply_rewrites(link, link))
+        installed = (ROOT / "plugins/interfaces/skills/design-engineering/assets/objects/index.html").read_text(encoding="utf-8")
+        self.assertIn('href="../../references/imagery/effects-objects.md"', installed)
+
+    def test_emil_declared_drops_stay_out_and_unmapped_workflows_fail(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            jakub = root / "jakub"
+            (jakub / "better-interface").mkdir(parents=True)
+            (jakub / "better-interface/SKILL.md").write_text("---\nname: better-interface\n---\nQuality floor\n")
+            emil = root / "emil"
+            (emil / "animate").mkdir(parents=True)
+            (emil / "animate/SKILL.md").write_text("---\nname: animate\n---\nMotion purpose\n")
+            (emil / "ask-emil").mkdir()
+            (emil / "ask-emil/SKILL.md").write_text("---\nname: ask-emil\n---\nA router over the skills in this repo\n")
+            (emil / "fix-layout-shift").mkdir()
+            (emil / "fix-layout-shift/SKILL.md").write_text("---\nname: fix-layout-shift\n---\nLayout shift\n")
+            (emil / "fix-layout-shift/Untitled").write_text("You get a before and after video of every fix.")
+            (emil / "unmapped").mkdir()
+            (emil / "unmapped/SKILL.md").write_text("---\nname: unmapped\n---\nNo declared domain\n")
+            target = root / "target"
+            command = ["uv", "run", "--locked", "python", str(ROOT / "tools/skill-sync/interfaces.py"), str(jakub), str(target), "--emil", str(emil)]
+            failed = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+            self.assertNotEqual(0, failed.returncode)
+            self.assertIn("unmapped design engineering workflow: unmapped", failed.stderr)
+            shutil.rmtree(emil / "unmapped")
+            built = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(0, built.returncode, built.stderr)
+            references = target / "design-engineering/references"
+            self.assertTrue((references / "motion/animate/overview.md").is_file())
+            self.assertTrue((references / "layout/fix-layout-shift/overview.md").is_file())
+            self.assertFalse(list(target.rglob("ask-emil")))
+            self.assertFalse(list(target.rglob("Untitled")))
 
     def test_required_rewrite_fails_when_upstream_text_moves(self) -> None:
         taste = _skill_sync_module("taste")
@@ -540,17 +585,11 @@ class MirrorPluginTests(unittest.TestCase):
                     (emil_root / "performance-cheatsheet.md").write_text("Frame cost  \ntable\n")
                     (taste_root / "skills/taste-skill/references").mkdir(parents=True)
                     (taste_root / "skills/taste-skill/SKILL.md").write_text("---\nname: design-taste-frontend\ndescription: fixture taste\n---\n\n# Fixture taste\n")
-                    (taste_root / "skills/taste-skill/references/type.md").write_text("# Type\n\nFixture type rules\n")
-                    # The two references a required correction targets must exist upstream.
-                    (taste_root / "skills/taste-skill/references/scenes.md").write_text(
-                        "# Scroll scenes\n\nCopy the stage (`assets/scenes/stage.css`,\n`stage.js`, `<id>.css`, `<id>.js`).\nEach scene file lists its options; `assets/scenes/demo/<id>.html` is a complete working page to read beside it.\n\n## 9. The catalogue\n\n(Generated from `library/scenes.json`; the draw deals from it. `node <skill>/scripts/draw.mjs --list\nscenes` prints it.)\n",
-                        encoding="utf-8",
-                    )
-                    (taste_root / "skills/taste-skill/references/motion.md").write_text(
-                        "# Motion\n\nThe direction sheet deals them from\n  `library/scenes.json` when the library has scenes for the brief; the rest stays quiet.\n",
-                        encoding="utf-8",
-                    )
+                    (taste_root / "skills/taste-skill/references/photos.md").write_text("# Photographs\n\nFixture photographs\n")
                     (taste_root / "LICENSE").write_text("MIT License\n\nCopyright (c) 2026 Fixture\n")
+                    # A removed skill with a nested directory must leave no empty directory behind.
+                    (upstream / upstream_skill / "nested").mkdir()
+                    (upstream / upstream_skill / "nested/topic.md").write_text("Nested topic\n")
                 # An upstream entrypoint must never replace the owned router.
                 (upstream / "SKILL.md").write_text("UPSTREAM ENTRYPOINT\n")
                 tools = fixture / "bin"
@@ -584,10 +623,10 @@ class MirrorPluginTests(unittest.TestCase):
                 if plugin == "interfaces":
                     sync_json = fixture / "tools/skill-sync/interfaces-sync.json"
                     contract = json.loads(sync_json.read_text(encoding="utf-8"))
-                    digest = hashlib.sha256((taste_root / "skills/taste-skill/references/type.md").read_bytes()).hexdigest()
+                    digest = hashlib.sha256((taste_root / "skills/taste-skill/SKILL.md").read_bytes()).hexdigest()
                     contract["curated"] = {
-                        "design-engineering/references/typography/spacing-and-sizing.md": [
-                            {"repo": "Leonxlnx/taste-skill", "path": "references/type.md", "sha256": digest}
+                        "design-engineering/references/page-build/overview.md": [
+                            {"repo": "Leonxlnx/taste-skill", "path": "SKILL.md", "sha256": digest}
                         ]
                     }
                     sync_json.write_text(json.dumps(contract, indent=2) + "\n", encoding="utf-8")
@@ -608,19 +647,20 @@ class MirrorPluginTests(unittest.TestCase):
                     self.assertFalse(list((tree / "references").rglob("agents")))
                     self.assertIn("[format](review-format.md)", (tree / "upstream.md").read_text())
                     self.assertEqual("Upstream format", (tree / "review-format.md").read_text().strip())
-                    # A locally owned file survives every sync, changed upstream input or not.
-                    merged = tree / "references/colors/color-usage.md"
-                    merged.write_text("HAND MERGED COLOR USAGE\n", encoding="utf-8")
+                    # A locally owned file survives every sync, and a generated file is rebuilt.
+                    merged = tree / "references/page-build/overview.md"
+                    merged.parent.mkdir(parents=True, exist_ok=True)
+                    merged.write_text("HAND MERGED PAGE BUILD\n", encoding="utf-8")
+                    generated = tree / "references/colors/color-usage.md"
+                    generated.write_text("HAND EDIT OF GENERATED CONTENT\n", encoding="utf-8")
                     repeated = subprocess.run(
                         ["bash", str(target / "scripts/sync-interfaces.sh"), "--force", "--no-backup"],
                         cwd=fixture, capture_output=True, text=True, timeout=30, env=sync_env,
                     )
                     self.assertEqual(0, repeated.returncode, repeated.stdout + repeated.stderr)
-                    self.assertEqual("HAND MERGED COLOR USAGE\n", merged.read_text(encoding="utf-8"))
-                    self.assertNotIn(
-                        "UPSTREAM DERIVED COLOR USAGE",
-                        "\n".join(path.read_text(encoding="utf-8") for path in tree.rglob("*.md")),
-                    )
+                    self.assertEqual("HAND MERGED PAGE BUILD\n", merged.read_text(encoding="utf-8"))
+                    self.assertEqual("UPSTREAM DERIVED COLOR USAGE\n", generated.read_text(encoding="utf-8"))
+                    self.assertIn("Fixture photographs", (tree / "references/imagery/overview.md").read_text(encoding="utf-8"))
                 self.assertEqual(expected, set((target / "skills").rglob("SKILL.md")))
                 derived = tree / ("references/accessibility/overview.md" if plugin == "interfaces" else "lark-shared/lark-shared.md")
                 previous = derived.read_bytes()
@@ -644,13 +684,13 @@ class MirrorPluginTests(unittest.TestCase):
                     check = subprocess.run(["bash", str(target / "scripts/sync-interfaces.sh"), "--check"], cwd=fixture, env=environment, capture_output=True, text=True, timeout=30)
                     self.assertEqual(0, check.returncode, check.stdout + check.stderr)
                     # A hand-merged file watches its upstream input: a changed input stops the sync.
-                    type_file = taste_root / "skills/taste-skill/references/type.md"
-                    type_file.write_text(type_file.read_text() + "\nChanged upstream type rule\n", encoding="utf-8")
+                    taste_entry = taste_root / "skills/taste-skill/SKILL.md"
+                    taste_entry.write_text(taste_entry.read_text() + "\nChanged upstream rule\n", encoding="utf-8")
                     blocked = subprocess.run(["bash", str(target / "scripts/sync-interfaces.sh"), "--force"], cwd=fixture, env=environment, capture_output=True, text=True, timeout=30)
                     self.assertEqual(3, blocked.returncode, blocked.stdout + blocked.stderr)
                     self.assertIn("需人工再并入", blocked.stdout + blocked.stderr)
                     self.assertTrue((tree / "references/variant/overview.md").exists())
-                    type_file.write_text("# Type\n\nFixture type rules\n", encoding="utf-8")
+                    taste_entry.write_text("---\nname: design-taste-frontend\ndescription: fixture taste\n---\n\n# Fixture taste\n", encoding="utf-8")
                     shutil.rmtree(upstream / "variant")
                     check = subprocess.run(["bash", str(target / "scripts/sync-interfaces.sh"), "--check"], cwd=fixture, env=environment, capture_output=True, text=True, timeout=30)
                     self.assertNotEqual(0, check.returncode)
@@ -660,8 +700,12 @@ class MirrorPluginTests(unittest.TestCase):
                     self.assertFalse((target / "skills/variant").exists())
                     self.assertFalse((tree / "references/variant/overview.md").exists())
                     self.assertTrue((tree / "references/variant/prototype/overview.md").exists())
+                    shutil.rmtree(upstream / upstream_skill)
+                    sync = subprocess.run(["bash", str(target / "scripts/sync-interfaces.sh"), "--force", "--no-backup"], cwd=fixture, env=environment, capture_output=True, text=True, timeout=30)
+                    self.assertEqual(0, sync.returncode, sync.stdout + sync.stderr)
+                    self.assertFalse((tree / "references/accessibility").exists(), "a removed skill leaves no empty directory")
                     installed = {str(path.relative_to(target / "skills")): path.read_bytes() for path in (target / "skills").rglob("*") if path.is_file()}
-                    upstream_entry.write_text("Malformed upstream without frontmatter")
+                    (upstream / "better-colors/SKILL.md").write_text("Malformed upstream without frontmatter")
                     failed = subprocess.run(["bash", str(target / "scripts/sync-interfaces.sh"), "--force", "--no-backup"], cwd=fixture, env=environment, capture_output=True, text=True, timeout=30)
                     self.assertEqual(2, failed.returncode)
                     after_failure = {str(path.relative_to(target / "skills")): path.read_bytes() for path in (target / "skills").rglob("*") if path.is_file()}
