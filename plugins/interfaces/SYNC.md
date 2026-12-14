@@ -3,10 +3,10 @@
 **Upstream**: [jakubkrehel/skills](https://github.com/jakubkrehel/skills) `skills/` (main branch)
 **Upstream branch**: `main`
 **Upstream path**: `skills/`
-**Last sync**: 2026-12-09
-**Synced commit**: 6d2a28b
+**Last sync**: 2026-12-14
+**Synced commit**: f8457b0
 **Design engineering upstream**: [emilkowalski/skills](https://github.com/emilkowalski/skills) `skills/` (main)
-**Emil synced commit**: f2a50de0df80919bea4a498af1c7d2b38bce5ebf
+**Emil synced commit**: 8660acef2380863cd8a6f40febd208e4f396d0d2
 **Design taste upstream**: [Leonxlnx/taste-skill](https://github.com/Leonxlnx/taste-skill) `skills/taste-skill/` (main)
 **Taste synced commit**: 952435f63acece7d2fcb4b4d3c1786c1c43603e0
 

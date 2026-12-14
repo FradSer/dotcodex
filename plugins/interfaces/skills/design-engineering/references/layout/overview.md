@@ -3,9 +3,11 @@
 
 This skill sets grouping, alignment, spacing and responsive structure. It then stress-tests that structure by resizing it, translating it and mirroring it for RTL.
 
-Write every fix in the project's styling system. The numbers below apply only where the project has no spacing scale or density system; otherwise use its tokens. A finding needs a failure you can show, such as a clip, an overlap, a broken mirror or a misread group. A value that differs from these starting points is not one.
-
 Hit areas and focus behavior belong to `references/accessibility/overview.md`. Radius and shadows belong to `references/ui/overview.md`, and animation to `references/motion/overview.md`. Line length, text spacing and truncation mechanics belong to `references/typography/overview.md`. The words themselves belong to `references/writing/overview.md`.
+
+## Show the failure, not the difference
+
+Write every fix in the project's styling system. The numbers below apply only where the project has no spacing scale or density system; otherwise use its tokens. A finding needs a failure you can show, such as a clip, an overlap, a broken mirror or a misread group. A value that differs from these starting points is not one.
 
 ## Group with space, not lines
 
@@ -85,7 +87,7 @@ Never park a critical action where resizing, zoom or scrolling clips it. Keep it
 | `inset-inline-*` or `*-inline-*` combined with `safe-area-inset-left` or `-right` | Physical `left` or `right` with the matching inset, plus a `[dir="rtl"]` override |
 | `float: left` on mirrored UI | `float: inline-start` |
 | `translateX` or `background-position: left` on mirrored UI | A `[dir="rtl"]` override; neither has a logical form |
-| Sticky header with no `scroll-padding-block-start` | Set it to the header height |
+| `position: sticky` or `fixed` header with no `scroll-padding-block-start` on its scroller | Set it to the header height |
 
 ## Reporting
 

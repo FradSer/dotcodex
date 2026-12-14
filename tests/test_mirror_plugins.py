@@ -206,7 +206,7 @@ class MirrorPluginTests(unittest.TestCase):
     def test_every_retained_workflow_is_reachable_from_its_owning_domain(self) -> None:
         references = ROOT / "plugins/interfaces/skills/design-engineering/references"
         retained = {
-            "motion": ("animate", "animate-expo", "animation-performance", "animation-vocabulary", "choreograph", "find-animation-opportunities", "gestures", "improve-animations", "remove-animations", "review-animations"),
+            "motion": ("animate", "animate-expo", "animation-performance", "animation-vocabulary", "choreograph", "find-animation-opportunities", "gestures", "improve-animations", "interrupt-ui", "remove-animations", "review-animations"),
             "layout": ("fix-layout-shift",),
             "platform": ("apple-design", "mobile-native", "write-swift"),
             "ui": ("learn-taste",),

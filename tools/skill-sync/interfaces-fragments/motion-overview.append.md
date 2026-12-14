@@ -12,6 +12,7 @@
 | `references/motion/animation-vocabulary/overview.md` | Describing an animation precisely before implementing it. |
 | `references/motion/choreograph/overview.md` | Several elements move together: what moves, in what order, how much they overlap and what stays still. |
 | `references/motion/gestures/overview.md` | Drag, swipe, fling, hold and sheet interactions that track the finger 1:1 and stay interruptible. |
+| `references/motion/interrupt-ui/overview.md` | Interrupting every animation halfway to find the ones that jump, restart, ignore clicks or block the page, and fixing the cause. |
 | `references/motion/review-animations/overview.md` | Reviewing specific motion, with its [standards](review-animations/STANDARDS.md). |
 | `references/motion/improve-animations/overview.md` | Planning improvements across existing motion, with its [audit](improve-animations/AUDIT.md) and [plan template](improve-animations/PLAN-TEMPLATE.md). Plans stay read-only. |
 | `references/motion/find-animation-opportunities/overview.md` | Finding worthwhile new motion, including what should stay instant. Read-only proposals. |

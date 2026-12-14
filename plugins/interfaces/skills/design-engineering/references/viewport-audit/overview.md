@@ -1,7 +1,7 @@
 
 # Viewport audit
 
-This skill loads every route of an app at each width where its layout changes, from a 320px phone to a wide desktop. It fixes what breaks or looks awkward there and saves an annotated before and after screenshot of each fix to the desktop.
+This skill sweeps every route of an app from a 320px phone to a wide desktop, then looks at each width where the sweep fails or the layout changes. It fixes what breaks or looks awkward there and saves an annotated before and after screenshot of each fix to the desktop.
 
 It owns the sweep, the evidence and the report. The rule behind each fix belongs to `references/layout/overview.md`, `references/typography/overview.md` or `references/accessibility/overview.md`. Stress testing one component in isolation is `break`, reviewing a diff is `interface-review` and reviewing one screen across every domain is `better-interface`.
 
@@ -36,7 +36,7 @@ Install nothing. With neither, take no screenshots and follow **Without a browse
 
 Read the router or the pages directory and list every route. Keep one URL per template, so `/blog/[slug]` is audited once, with the entry that has the longest content.
 
-Then add the states a route hides behind one click, since they are the least tested part of any layout:
+Then add the states a route hides behind one click:
 
 - The navigation menu, at every width that shows a menu button.
 - Each dialog, drawer and popover the route can open.
@@ -51,21 +51,27 @@ Say which routes and states the run covers, then carry on without waiting for an
 
 A layout is most squeezed just above a breakpoint and most stretched just below the next one. Both ends of every band get tested, so each breakpoint contributes two widths, itself and 1px less.
 
-Collect the breakpoints from the project's styles. Read the media queries, the theme or framework config and the responsive variants that appear in the markup. A breakpoint the config defines and nothing uses changes no layout, so leave it out. A media query in `rem` or `em` counts 16px to the unit, whatever font size the root sets. Container query breakpoints follow a container and map to no viewport width.
+Collect the breakpoints from the project's styles. Read the media queries, the theme or framework config and the responsive variants that appear in the markup. A breakpoint the config defines and nothing uses changes no layout, so leave it out. A media query in `rem` or `em` counts at the browser's default font size, 16px, whatever font size the root sets. A container query in `rem` counts at the real root size, `getComputedStyle(document.documentElement).fontSize`, which the sweep prints for each route. Check a conversion with `matchMedia` on the query at that width.
 
-The viewport list holds 320px, 390px, both sides of each breakpoint, 1920px and one phone in landscape at 844 by 390. Each width comes with a height typical of its device, 844px for a phone, 1024px for a tablet, 800px for a desktop and 1080px at 1920px. Add a width the project names as supported.
+A container query breakpoint follows a container, so the sweep measures each container's width and prints the viewport widths where it crosses a threshold.
+
+The viewport list holds 320px, 390px, both sides of each breakpoint, the two widths around each container crossing, 1920px and one phone in landscape at 844 by 390. Each width comes with a height typical of its device, 844px for a phone, 1024px for a tablet, 800px for a desktop and 1080px at 1920px. Add a width the project names as supported.
 
 320px stays in the list whatever the project supports, because `references/accessibility/overview.md` requires reflow there.
 
-## 4. Capture every width, then look at every band
+## 4. Sweep every width, then look at every band
+
+Run the sweep on every route first, with the command in [browsers.md](browsers.md#the-sweep). It names each failing width, the element at fault and each container crossing.
+
+A failing width is where to look first. A `clamp()`, a wrapping grid or a long unbreakable string breaks in the middle of a band, where no breakpoint sits. A pass says nothing about awkward findings, such as a wrapped label or a lone card, so it never replaces looking.
 
 Load each route fresh at each viewport. A person on a phone never resized a desktop window to get there, and code that reads the width at mount only runs on load.
 
-At each one, record how far the page scrolls sideways, then capture it one viewport at a time, scrolling between captures. A full-page capture of a phone layout arrives too small to read. [browsers.md](browsers.md#what-every-capture-needs) holds the order of a capture. Open a route's hidden states at the widths where they exist and capture those too.
+A full-page capture of a phone layout arrives too small to read. [browsers.md](browsers.md#what-every-capture-needs) holds the order of a capture, including how to freeze the page so two captures of one width match. Open a route's hidden states at the widths where they exist and capture those too.
 
 Look at both ends of every band on every route, and read each screenshot against the lists in [checks.md](checks.md). Where a screenshot cannot settle a question, such as the size of a tap target, measure the element in the page.
 
-Past about six routes, look at one route per layout at every width. Look at the rest at 320px, at the widest width and wherever the page scrolled sideways. Name the widths you skipped under what was not looked at.
+On a big app the sweep decides where screenshots go. Look at one route per layout at every width. Look at the rest at 320px, at the widest width, at the first, worst and last width of each failing run and at the two widths around each container crossing. Name the widths you skipped under what was not looked at.
 
 Note each finding as you confirm it, with the widths it spans and the cause in the code. One cause is one finding, however many routes and widths it shows up on. [reporting.md](reporting.md) holds the output folder, the notes and the report format.
 
@@ -87,7 +93,7 @@ A fix repairs the layout at the failing widths and leaves the widths that worked
 - `display: none` on content or a control that the narrow layout has no room for.
 - Smaller body or control text, `zoom` or `transform: scale()` to make content fit.
 - `maximum-scale=1` or `user-scalable=no` in the viewport meta, which `references/accessibility/overview.md` forbids.
-- A new breakpoint at a device width, where the content did not ask for one.
+- A new breakpoint at a device width, which `references/layout/overview.md` rules out.
 
 A fix that adds a scroll container follows **Hint at hidden content** in `references/layout/overview.md`. `references/accessibility/overview.md` says what the container needs for the keyboard to scroll it.
 
@@ -107,6 +113,8 @@ Run the project's type check, linter and build before the report, where it has t
 
 For each fixed finding, repeat its recorded viewport and state, outline the same elements in green and save the after screenshot. Where the fix changed the markup and a selector no longer matches, outline the element that replaced it.
 
+Leave an overflow test for the routes and widths the run fixed, so those bugs cannot come back. [regression-test.md](regression-test.md) holds the test.
+
 Write `report.md` in the output folder, in the format [reporting.md](reporting.md#the-report) gives.
 
 End with one message, in this order:
@@ -116,7 +124,7 @@ End with one message, in this order:
 3. **What was left.** Findings reported and not fixed, each with the reason. A choice you made inside a fix that the person may want made differently goes here too, and needs no screenshot.
 4. **Leads to check by hand.** Only without a browser. Each one names the route, the width and what to look for.
 5. **What was not looked at.** Routes behind a sign-in, states you could not open, themes and locales the run skipped.
-6. **What is uncommitted.** The files changed, and the checks that passed or could not run.
+6. **What is uncommitted.** The files changed, including the overflow test, and the checks that passed or could not run.
 
 ## Without a browser, fix only what the source proves
 
@@ -130,4 +138,7 @@ Fix only what the declared values make certain at one of those widths, and repor
 
 | Pattern | Fix |
 | --- | --- |
-| An outline left in the page or a script left in the repository | Reload the page and delete what the run added |
+| An outline left in the page, or a script in the repository other than the overflow test | Reload the page and delete what the run added |
+| `overflow-x: hidden` added in the diff | Revert it and repair the constraint that overflows |
+| `display: none` added to hide what overflows, or `zoom` or `transform: scale(` used to fit content | Revert it and repair the constraint |
+| `user-scalable=no` or `maximum-scale=1` in the viewport meta | Remove it and repair the constraint |

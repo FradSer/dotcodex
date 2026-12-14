@@ -16,17 +16,17 @@
       {
         "repo": "emilkowalski/skills",
         "path": "apple-design/SKILL.md",
-        "sha256": "7fbacf928637e136da6d475358d0639667a3637ba772f03f8e815bb4c0b86946"
+        "sha256": "9f2bcfe67110632119406acc2582a13a7c3d5e04f92cb71f6c67edac2bae7ed1"
       },
       {
         "repo": "emilkowalski/skills",
         "path": "write-swift/SKILL.md",
-        "sha256": "ad8f3af70b627c165ecd73ecdba49449e35301dd845c397cf813f06582bbdac2"
+        "sha256": "92a6b1b66e42e1e9b7c5816d79e48c8fc5636ba25663b5917b0c1abf167f50bf"
       },
       {
         "repo": "emilkowalski/skills",
         "path": "mobile-native/SKILL.md",
-        "sha256": "705e267bc47ea61e4c6f94d121efeebdb994055f482673b8a72f4a0dd62f1968"
+        "sha256": "153a52f33f1dbe992404a05139616fb9e1c227fee4e81d5a0513780a5caf0331"
       }
     ],
     "design-engineering/references/page-build/overview.md": [
@@ -60,6 +60,7 @@
       "find-animation-opportunities": "motion",
       "gestures": "motion",
       "improve-animations": "motion",
+      "interrupt-ui": "motion",
       "remove-animations": "motion",
       "review-animations": "motion",
       "apple-design": "platform",

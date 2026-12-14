@@ -31,6 +31,7 @@ Feature: Mirrored plugin skills remain safe and discoverable
     Then every retained workflow has an overview and its supporting resources
     And the overview of its owning domain links it
     And no workflow keeps its own discoverable entry point
+    And the upstream interruptibility workflow is retained under motion
 
   Scenario: A link between upstream workflows points at the installed workflow
     Given design engineering workflows that link to a sibling skill
