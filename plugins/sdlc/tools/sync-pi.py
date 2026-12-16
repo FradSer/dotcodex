@@ -7,6 +7,13 @@ import argparse
 from pathlib import Path
 
 
+def transform(text: str) -> str:
+    """Rename the template folder for the Pi package, in either quote style."""
+    for old, new in (("/ 'assets'", "/ 'templates'"), ('/ "assets"', '/ "templates"'), ("../assets/", "../templates/")):
+        text = text.replace(old, new)
+    return text
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("package", type=Path)
@@ -18,7 +25,7 @@ def main() -> int:
     for folder, destination in [("scripts", "scripts"), ("assets", "templates"), ("references", "references")]:
         for path in (source / folder).iterdir():
             if path.is_file():
-                text = path.read_text().replace("/ 'assets'", "/ 'templates'").replace("../assets/", "../templates/")
+                text = transform(path.read_text())
                 mapping[target / destination / path.name] = text
     for path, text in mapping.items():
         if args.check:

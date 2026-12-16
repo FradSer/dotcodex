@@ -188,3 +188,9 @@ Feature: Capture intent and task context in the global task record
     And a checkpoint keeps exactly one lifecycle block and preserves the text around it
     And every command sequence follows the documented stage, evidence and rewind rules
     And the walk visits every stage and meets refused commands
+
+  Scenario: The Pi mirror keeps its own template folder name
+    Given the portable SDLC scripts, templates and references
+    When they are transformed for the Pi package
+    Then no file still names the assets folder
+    And the engine and references point at the Pi templates folder

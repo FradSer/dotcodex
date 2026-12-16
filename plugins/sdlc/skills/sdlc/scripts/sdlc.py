@@ -978,9 +978,6 @@ def execute(cwd: Path, action: str, args: dict[str, Any], *, tool_cwd: Path | No
         if os.environ.get("SDLC_HOME", "").strip():
             global_home(create=False)
         return {**state, "workspace": str(cwd), "currentDigest": binding(cwd, state["stage"])}
-    if action == "handoff":
-        valid_doc(cwd, "HANDOFF.md")
-        return {"passed": True, "digest": digest(doc(cwd, "HANDOFF.md"))}
     if action == "rewind":
         stage = args.get("stage")
         require(
