@@ -41,12 +41,26 @@ def main() -> int:
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     pi = args.pi_repo.resolve(strict=True)
+    required = (
+        "packages/sdlc",
+        "packages/kit",
+        "tests/e2e/support",
+        "package.json",
+        "bun.lock",
+        "bunfig.toml",
+        "tsconfig.extensions.json",
+        "LICENSE",
+        "tests/native-run-start-no-network.cjs",
+    )
+    missing = [name for name in required if not (pi / name).exists()]
+    if missing:
+        raise SystemExit("pi repository is missing required paths: " + ", ".join(missing))
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     revisions = {}
     for label, repo, paths in [
         ("codex", ROOT, ["plugins/sdlc", "tools/sdlc-e2e.py", "tests/test_sdlc_playbook.py"]),
-        ("pi", pi, ["packages/sdlc", "packages/kit", "pnpm-lock.yaml"]),
+        ("pi", pi, ["packages/sdlc", "packages/kit", "bun.lock"]),
     ]:
         revisions[label] = {
             "head": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip(),
@@ -67,6 +81,8 @@ def main() -> int:
         for name in (
             "tests/test_sdlc_plugin.py",
             "tests/test_sdlc_playbook.py",
+            "tests/test_sdlc_native_harness.py",
+            "tests/test_sdlc_properties.py",
             "tests/fixtures/sdlc-models.json",
             "tools/sdlc-e2e.py",
         ):
@@ -78,8 +94,8 @@ def main() -> int:
             copy_tree(pi / name, workspace / name, provenance)
         for name in (
             "package.json",
-            "pnpm-lock.yaml",
-            "pnpm-workspace.yaml",
+            "bun.lock",
+            "bunfig.toml",
             "tsconfig.extensions.json",
             "LICENSE",
             "tests/native-run-start-no-network.cjs",

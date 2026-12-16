@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import shutil
 import subprocess
 import sys
 import time
@@ -13,6 +14,10 @@ from pathlib import Path
 
 def main() -> int:
     evidence = Path("/evidence")
+    # Package tools register packages by writing package.json, so the pi checks
+    # run from a writable copy while the image stays on the read-only root.
+    pi = Path("/tmp/pi")
+    shutil.copytree("/work/pi", pi, symlinks=True)
     commands = [
         (
             "codex-regressions",
@@ -29,15 +34,14 @@ def main() -> int:
                 "-q",
                 "-p",
                 "no:cacheprovider",
-                "--ignore=packages/sdlc/tests/test_native_sdlc.py",
                 "--junitxml=/evidence/pi-tests.xml",
             ],
-            "/work/pi",
+            str(pi),
         ),
-        ("pi-typecheck", ["pnpm", "typecheck"], "/work/pi"),
-        ("pi-pack", ["pnpm", "--dir", "packages/sdlc", "pack", "--dry-run"], "/work/pi"),
+        ("pi-typecheck", ["bun", "run", "typecheck"], str(pi)),
+        ("pi-pack", ["bun", "pm", "pack", "--dry-run"], str(pi / "packages/sdlc")),
         ("codex-native", ["python3", "tools/sdlc-e2e.py", "--output", "/evidence/codex-native"], "/work/dotcodex"),
-        ("pi-native", ["python3", "packages/sdlc/tests/live_sdlc.py", "--output", "/evidence/pi-native"], "/work/pi"),
+        ("pi-native", ["python3", "packages/sdlc/tests/live_sdlc.py", "--output", "/evidence/pi-native"], str(pi)),
     ]
 
     def version(argv: list[str]) -> str:
@@ -48,7 +52,7 @@ def main() -> int:
         "machine": platform.machine(),
         "python": sys.version,
         "node": version(["node", "--version"]),
-        "pnpm": version(["pnpm", "--version"]),
+        "bun": version(["bun", "--version"]),
         "codex": version(["codex", "--version"]),
         "pi": version(["node", "/work/pi/node_modules/@earendil-works/pi-coding-agent/dist/cli.js", "--version"]),
         "network": "none; loopback only",
