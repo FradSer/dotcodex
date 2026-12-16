@@ -29,3 +29,8 @@ Feature: Distributable Codex plugin marketplace
     Given the tracked documentation, workflow assets, tools and tests
     When the repository quality checks run
     Then no file outside the engine and its adapters names the legacy workspace .sdlc task, inbox or config path
+
+  Scenario: Every behavior specification has a test module
+    Given the behavior specifications under tests/features
+    When the repository quality checks run
+    Then each specification name matches at least one test module

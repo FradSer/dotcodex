@@ -180,3 +180,11 @@ Feature: Capture intent and task context in the global task record
     Then they inherit the fixture's SDLC home and policy
     And the harness reads the archived task and metric intents from the global project record
     And the same pipeline fails when the engine cannot resolve the fixture task
+
+  Scenario: Engine invariants hold across randomized inputs
+    Given randomized readings, handoff texts and command sequences
+    When the metric classifier, lifecycle checkpoint and stage machine run
+    Then the tier never falls as the latest reading rises and readings older than thirty days are ignored
+    And a checkpoint keeps exactly one lifecycle block and preserves the text around it
+    And every command sequence follows the documented stage, evidence and rewind rules
+    And the walk visits every stage and meets refused commands

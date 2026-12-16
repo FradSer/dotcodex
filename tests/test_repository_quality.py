@@ -113,6 +113,12 @@ class RepositoryQualityTests(unittest.TestCase):
                 offenders.append(relative)
         self.assertEqual([], offenders)
 
+    def test_every_feature_file_has_a_test_module(self) -> None:
+        features = sorted(path.stem for path in (ROOT / "tests/features").glob("*.feature"))
+        modules = [path.name for path in (ROOT / "tests").glob("test_*.py")]
+        self.assertTrue(features)
+        self.assertEqual([], [name for name in features if not any(m.startswith(f"test_{name}") for m in modules)])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -241,6 +241,18 @@ else:
         self.cli("rewind", {"stage": "intent"})
         self.assertEqual(self.cli("advance")["stage"], "design")
 
+    def test_rewind_invalidates_later_evidence(self) -> None:
+        self.build()
+        self.cli("advance")
+        self.cli("check")
+        self.cli("eval")
+        self.cli("advance")
+        self.assertEqual("review", self.cli("status")["stage"])
+        state = self.cli("rewind", {"stage": "build"})
+        self.assertEqual(("build", {}), (state["stage"], state["receipts"]))
+        self.assertEqual("test", self.cli("advance")["stage"])
+        self.assertIn("stale", self.cli("advance", passed=False)["error"])
+
     def test_code_change_invalidates_verification(self) -> None:
         self.build()
         self.cli("advance")
