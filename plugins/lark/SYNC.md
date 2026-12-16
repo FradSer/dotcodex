@@ -3,9 +3,9 @@
 **Upstream**: [larksuite/cli](https://github.com/larksuite/cli) `skills/` (main branch)
 **Upstream branch**: `main`
 **Upstream path**: `skills/`
-**Last sync**: 2026-10-09
+**Last sync**: 2026-12-16
 **lark-cli version**: 1.0.87
-**Synced commit**: cff1bda
+**Synced commit**: ed12508
 
 ## Sync Strategy
 
