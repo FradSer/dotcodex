@@ -42,6 +42,7 @@ def load_yaml(text: str) -> dict[str, Any]:
 
 def load_json(text: str) -> dict[str, Any]:
     """Load a manifest without allowing duplicate identity or policy fields."""
+
     def mapping(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
         result: dict[str, Any] = {}
         for key, value in pairs:
@@ -130,7 +131,9 @@ def validate_repository(root: Path) -> list[str]:
     except (ValueError, OSError) as error:
         return [f"marketplace: {error}"]
     entries = marketplace.get("plugins", [])
-    if not isinstance(entries, list) or not all(isinstance(entry, dict) and isinstance(entry.get("name"), str) for entry in entries):
+    if not isinstance(entries, list) or not all(
+        isinstance(entry, dict) and isinstance(entry.get("name"), str) for entry in entries
+    ):
         return ["marketplace plugins must be an array of named objects"]
     names = [entry["name"] for entry in entries]
     plugins = {path.name: path for path in (root / "plugins").iterdir() if path.is_dir()}
@@ -173,7 +176,11 @@ def validate_repository(root: Path) -> list[str]:
             if interface["category"] != entry.get("category"):
                 raise ValueError("marketplace category must match the manifest")
             prompts = interface.get("defaultPrompt")
-            if not isinstance(prompts, list) or not 1 <= len(prompts) <= 3 or any(not isinstance(p, str) or not p.strip() for p in prompts):
+            if (
+                not isinstance(prompts, list)
+                or not 1 <= len(prompts) <= 3
+                or any(not isinstance(p, str) or not p.strip() for p in prompts)
+            ):
                 raise ValueError("defaultPrompt requires one to three nonempty prompts")
             skills = resolve_resource(plugin, manifest["skills"])
             if not skills.is_dir() or not list(skills.rglob("SKILL.md")):

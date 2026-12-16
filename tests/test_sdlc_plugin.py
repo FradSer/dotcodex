@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import shutil
@@ -24,8 +23,22 @@ class SdlcPluginTests(unittest.TestCase):
         self.cwd = self.base / "repo"
         self.cwd.mkdir()
         subprocess.run(["git", "init", "-q"], cwd=self.cwd, check=True, capture_output=True)
-        subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@localhost",
-                        "commit", "--allow-empty", "-qm", "fixture"], cwd=self.cwd, check=True, capture_output=True)
+        subprocess.run(
+            [
+                "git",
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@localhost",
+                "commit",
+                "--allow-empty",
+                "-qm",
+                "fixture",
+            ],
+            cwd=self.cwd,
+            check=True,
+            capture_output=True,
+        )
         self.home = self.base / "sdlc-home"
         self.env = {**os.environ, "PLUGIN_ROOT": str(PLUGIN), "SDLC_HOME": str(self.home)}
         state = self.engine("init", {"task": "hook-task"})
@@ -33,18 +46,30 @@ class SdlcPluginTests(unittest.TestCase):
         self.record = Path(state["globalRecord"])
 
     def engine(self, action: str, args: dict[str, object] | None = None) -> dict[str, object]:
-        result = subprocess.run([sys.executable, str(ENGINE), action, "--cwd", str(self.cwd),
-                                 "--args", json.dumps(args or {})], env=self.env, text=True, capture_output=True, timeout=15)
+        result = subprocess.run(
+            [sys.executable, str(ENGINE), action, "--cwd", str(self.cwd), "--args", json.dumps(args or {})],
+            env=self.env,
+            text=True,
+            capture_output=True,
+            timeout=15,
+        )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return json.loads(result.stdout)
 
     def hook(self, event: str = "UserPromptSubmit", **extra: object) -> dict[str, object]:
         config = json.loads((PLUGIN / "hooks/hooks.json").read_text())
         command = config["hooks"][event][0]["hooks"][0]["command"]
-        payload = {"hook_event_name": event, "cwd": str(self.cwd), "session_id": "session", "turn_id": "turn",
-                   "prompt": "修复登录。不要更改 API。\n保留用户数据。", **extra}
-        result = subprocess.run(command, shell=True, input=json.dumps(payload), text=True, capture_output=True,
-                                env=self.env, timeout=15)
+        payload = {
+            "hook_event_name": event,
+            "cwd": str(self.cwd),
+            "session_id": "session",
+            "turn_id": "turn",
+            "prompt": "修复登录。不要更改 API。\n保留用户数据。",
+            **extra,
+        }
+        result = subprocess.run(
+            command, shell=True, input=json.dumps(payload), text=True, capture_output=True, env=self.env, timeout=15
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
@@ -59,7 +84,9 @@ class SdlcPluginTests(unittest.TestCase):
 
     def test_stop_does_not_copy_final_response(self) -> None:
         self.hook()
-        (self.record / "HANDOFF.md").write_text("# Handoff\nIntent: [INTENT.md](INTENT.md)\n\n## Current state\nBuild passed; device verification remains.\n")
+        (self.record / "HANDOFF.md").write_text(
+            "# Handoff\nIntent: [INTENT.md](INTENT.md)\n\n## Current state\nBuild passed; device verification remains.\n"
+        )
         output = self.hook("Stop", last_assistant_message="PRIVATE_FINAL_RESPONSE_777")
         self.assertEqual({}, output)
         handoff = (self.record / "HANDOFF.md").read_text()
@@ -81,8 +108,14 @@ class SdlcPluginTests(unittest.TestCase):
         self.assertTrue(all(set(event["artifacts"]) >= {"INTENT.md", "HANDOFF.md"} for event in events))
 
     def test_actor_tokens_are_bounded_and_transcript_source_is_bounded(self) -> None:
-        engine = json.loads((self.record / "state.json").read_text())
-        self.engine("turn", {"lifecycle": "started", "reference": "bounded", "actor": {"agent": "codex", "session": "s" * 500, "source": "/tmp/" + "p" * 1000}})
+        self.engine(
+            "turn",
+            {
+                "lifecycle": "started",
+                "reference": "bounded",
+                "actor": {"agent": "codex", "session": "s" * 500, "source": "/tmp/" + "p" * 1000},
+            },
+        )
         events = [json.loads(line) for line in (self.record / "events.jsonl").read_text().splitlines()]
         self.assertLessEqual(len(json.dumps(events[-1]["actor"])), 700)
 
@@ -116,24 +149,45 @@ class SdlcPluginTests(unittest.TestCase):
         uninitialized = self.base / "uninitialized"
         uninitialized.mkdir()
         subprocess.run(["git", "init", "-q"], cwd=uninitialized, check=True)
-        payload = {"hook_event_name": "PreToolUse", "cwd": str(uninitialized), "tool_name": "Write",
-                   "tool_input": {"file_path": str(uninitialized / "a.txt")}}
-        result = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(payload), text=True,
-                                capture_output=True, env=self.env, timeout=15)
+        payload = {
+            "hook_event_name": "PreToolUse",
+            "cwd": str(uninitialized),
+            "tool_name": "Write",
+            "tool_input": {"file_path": str(uninitialized / "a.txt")},
+        }
+        result = subprocess.run(
+            [sys.executable, str(HOOK)],
+            input=json.dumps(payload),
+            text=True,
+            capture_output=True,
+            env=self.env,
+            timeout=15,
+        )
         self.assertEqual({}, json.loads(result.stdout))
 
     def test_guard_denies_cross_worktree_move(self) -> None:
-        payload = {"hook_event_name": "PreToolUse", "cwd": str(self.cwd), "tool_name": "apply_patch",
-                   "tool_input": {"command": "*** Update File: HANDOFF.md\n*** Move to: code.txt\n"}}
-        result = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(payload), text=True,
-                                capture_output=True, env=self.env, timeout=15)
+        payload = {
+            "hook_event_name": "PreToolUse",
+            "cwd": str(self.cwd),
+            "tool_name": "apply_patch",
+            "tool_input": {"command": "*** Update File: HANDOFF.md\n*** Move to: code.txt\n"},
+        }
+        result = subprocess.run(
+            [sys.executable, str(HOOK)],
+            input=json.dumps(payload),
+            text=True,
+            capture_output=True,
+            env=self.env,
+            timeout=15,
+        )
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual("deny", json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"])
 
     def test_invalid_payload_is_visible(self) -> None:
         for payload in ("not JSON", "[]"):
-            result = subprocess.run([sys.executable, str(HOOK)], input=payload, text=True,
-                                    capture_output=True, env=self.env, timeout=15)
+            result = subprocess.run(
+                [sys.executable, str(HOOK)], input=payload, text=True, capture_output=True, env=self.env, timeout=15
+            )
             self.assertEqual(0, result.returncode)
             self.assertIn("systemMessage", json.loads(result.stdout))
 
@@ -143,10 +197,22 @@ class SdlcPluginTests(unittest.TestCase):
             shutil.copytree(PLUGIN, copied)
             config = json.loads((copied / "hooks/hooks.json").read_text())
             command = config["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
-            payload = {"hook_event_name": "UserPromptSubmit", "cwd": str(self.cwd), "session_id": "s",
-                       "turn_id": "t", "prompt": "Capture this"}
-            result = subprocess.run(command, shell=True, input=json.dumps(payload), text=True, capture_output=True,
-                                    env={**self.env, "PLUGIN_ROOT": str(copied)}, timeout=15)
+            payload = {
+                "hook_event_name": "UserPromptSubmit",
+                "cwd": str(self.cwd),
+                "session_id": "s",
+                "turn_id": "t",
+                "prompt": "Capture this",
+            }
+            result = subprocess.run(
+                command,
+                shell=True,
+                input=json.dumps(payload),
+                text=True,
+                capture_output=True,
+                env={**self.env, "PLUGIN_ROOT": str(copied)},
+                timeout=15,
+            )
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertIn("Proposed outcome", json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"])
 

@@ -1,18 +1,18 @@
 """Build all upstream Interfaces workflows as subject-owned references."""
+
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import re
 import shutil
 import sys
 from pathlib import Path
 
-import yaml
-
 import taste
+import yaml
 from denest import RefPacker, normalize_markdown, strip_frontmatter
+
 
 def upstream_repos(sync: dict, paths: dict[str, Path | None]) -> dict[str, Path | None]:
     """Map upstream repository names to the directories given on the command line."""
@@ -46,7 +46,9 @@ def build_jakub(upstream: Path, target: Path, sync: dict) -> None:
                         shutil.copytree(resource, router / resource.name)
                     else:
                         shutil.copyfile(resource, router / resource.name)
-            (router / "upstream.md").write_text(normalize_markdown(strip_frontmatter((source / "SKILL.md").read_text())))
+            (router / "upstream.md").write_text(
+                normalize_markdown(strip_frontmatter((source / "SKILL.md").read_text()))
+            )
             continue
         shutil.copytree(source, target / source.name, ignore=shutil.ignore_patterns("agents"))
     RefPacker(target, sync["router"], "better-").apply()
@@ -96,7 +98,7 @@ def repair_moved_links(moved: list[tuple[Path, Path]]) -> None:
             continue
         text = current.read_text(encoding="utf-8")
 
-        def repoint(match: re.Match[str]) -> str:
+        def repoint(match: re.Match[str], current: Path = current, previous: Path = previous) -> str:
             target, _, fragment = match.group(1).partition("#")
             if not target or target.startswith(("http", "/", "#", "mailto:")):
                 return match.group(0)
@@ -129,7 +131,12 @@ def append_fragments(target: Path, sync: dict) -> None:
         if not destination.is_file():
             print(f"warning: no upstream file for the {fragment} fragment ({relative})", file=sys.stderr)
             continue
-        body = destination.read_text(encoding="utf-8").rstrip() + "\n\n" + source.read_text(encoding="utf-8").strip() + "\n"
+        body = (
+            destination.read_text(encoding="utf-8").rstrip()
+            + "\n\n"
+            + source.read_text(encoding="utf-8").strip()
+            + "\n"
+        )
         destination.write_text(normalize_markdown(body), encoding="utf-8")
 
 
@@ -156,6 +163,7 @@ def repoint_emil_links(body: str, current: Path, entries: dict[str, Path]) -> st
     A workflow and the skill it links to can land in different domains, so the
     upstream relative path no longer resolves once both are installed.
     """
+
     def repoint(match: re.Match[str]) -> str:
         installed = entries.get(match.group(1))
         if installed is None:
@@ -274,7 +282,9 @@ def main() -> int:
             print(path)
         return 0
     if arguments.drift:
-        upstreams = upstream_repos(sync, {"jakub": arguments.jakub, "emil": arguments.emil, "taste": arguments.design_taste})
+        upstreams = upstream_repos(
+            sync, {"jakub": arguments.jakub, "emil": arguments.emil, "taste": arguments.design_taste}
+        )
         problems = taste.curated_drift(sync, upstreams)
         for problem in problems:
             print(problem)

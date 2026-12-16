@@ -116,19 +116,14 @@ def load_subskills(
 
 
 def render_table(records: list[dict]) -> str:
-    header = (
-        "| Sub-skill | Entry | Version | Use When |\n"
-        "|-----------|-------|---------|----------|"
-    )
+    header = "| Sub-skill | Entry | Version | Use When |\n|-----------|-------|---------|----------|"
     rows = []
     for r in records:
         entry = f"{r['dir']}/{r['dir']}.md"
         # Escape pipes inside the description so the markdown table survives.
         use_when = r["description"].replace("|", "\\|")
         label = r["name"]
-        rows.append(
-            f"| {label} | [`{entry}`]({entry}) | {r['version']} | {use_when} |"
-        )
+        rows.append(f"| {label} | [`{entry}`]({entry}) | {r['version']} | {use_when} |")
     return header + "\n" + "\n".join(rows) + "\n\n"
 
 
@@ -148,9 +143,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--skills", required=True, type=Path, help="skills tree root")
     parser.add_argument("--router", required=True, type=Path, help="router SKILL.md")
-    parser.add_argument(
-        "--versions", type=Path, default=None, help="optional VERSIONS.md registry"
-    )
+    parser.add_argument("--versions", type=Path, default=None, help="optional VERSIONS.md registry")
     parser.add_argument(
         "--hoist",
         action="append",

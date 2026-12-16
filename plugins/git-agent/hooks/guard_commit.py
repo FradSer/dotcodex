@@ -7,9 +7,9 @@ import json
 import re
 import shlex
 import sys
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, Iterator
-
+from typing import Any
 
 VALUE_FLAGS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"}
 COMMAND_TOOLS = {"Bash", "exec_command", "functions.exec_command", "shell_command"}
@@ -75,7 +75,7 @@ def command_is_commit(tokens: list[str], depth: int) -> bool:
             continue
         name = Path(token).name
         if name == "eval" and depth < 8:
-            return raw_git_commit(" ".join(tokens[cursor + 1:]), depth + 1)
+            return raw_git_commit(" ".join(tokens[cursor + 1 :]), depth + 1)
         if name in {"env", "command", "exec", "sudo", "time", "if", "then", "elif", "while", "until", "do", "!"}:
             cursor += 1
             while cursor < len(tokens) and tokens[cursor].startswith("-"):
@@ -155,7 +155,17 @@ def main() -> int:
     model = payload.get("model")
     if isinstance(model, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,95}", model):
         reason += f" Observed active model: {model}."
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}))
+    print(
+        json.dumps(
+            {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": reason,
+                }
+            }
+        )
+    )
     return 0
 
 

@@ -8,4 +8,15 @@ dependencies = []
 [dependency-groups]
 dev = [
     "pyyaml>=6.0.3",
+    "ruff>=0.17.7",
 ]
+
+[tool.ruff]
+line-length = 120
+# Mirrored upstream trees are derived content; their sync scripts own their format.
+extend-exclude = ["plugins/lark", "plugins/interfaces"]
+
+[tool.ruff.lint]
+# Defect and hygiene rules only: pyflakes, bugbear, import order, pyupgrade and
+# the pycodestyle errors that reject compressed one-line statements.
+select = ["E4", "E7", "E9", "F", "B", "I", "UP"]

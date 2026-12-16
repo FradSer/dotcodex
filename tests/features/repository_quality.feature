@@ -24,3 +24,8 @@ Feature: Distributable Codex plugin marketplace
     Given the tracked repository files
     When the repository quality checks run
     Then no operating-system metadata, cache, or backup artifact is tracked
+
+  Scenario: Workspace SDLC paths are not presented as current
+    Given the tracked documentation, workflow assets, tools and tests
+    When the repository quality checks run
+    Then no file outside the engine and its adapters names the legacy workspace .sdlc task, inbox or config path

@@ -11,7 +11,6 @@ from pathlib import Path
 
 from tools.validate_plugins import load_yaml
 
-
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "plugins/git-agent"
 GUARD = PLUGIN / "hooks/guard_commit.py"
@@ -20,7 +19,9 @@ GUARD = PLUGIN / "hooks/guard_commit.py"
 class GitAgentPluginTests(unittest.TestCase):
     def guard(self, command: str, **extra: object) -> subprocess.CompletedProcess[str]:
         payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command}, **extra}
-        return subprocess.run([sys.executable, str(GUARD)], input=json.dumps(payload), capture_output=True, text=True, check=False)
+        return subprocess.run(
+            [sys.executable, str(GUARD)], input=json.dumps(payload), capture_output=True, text=True, check=False
+        )
 
     def test_marketplace_registers_a_self_contained_cli_plugin(self) -> None:
         catalog = json.loads((ROOT / ".agents/plugins/marketplace.json").read_text())
@@ -37,13 +38,31 @@ class GitAgentPluginTests(unittest.TestCase):
         self.assertTrue(PLUGIN.is_dir())
         with tempfile.TemporaryDirectory(prefix="git-agent plugin ") as directory:
             copied = Path(directory) / "plugin with spaces"
-            shutil.copytree(PLUGIN, copied, ignore=lambda parent, names: [name for name in names if (Path(parent) / name).is_symlink()])
+            shutil.copytree(
+                PLUGIN,
+                copied,
+                ignore=lambda parent, names: [name for name in names if (Path(parent) / name).is_symlink()],
+            )
             for name in ("commit", "commit-and-push", "init"):
                 self.assertTrue((copied / f"skills/git-agent/references/{name}.md").is_file())
             hooks = json.loads((copied / "hooks/hooks.json").read_text())
             handler = hooks["hooks"]["PreToolUse"][0]["hooks"][0]
             self.assertEqual("command", handler["type"])
-            result = subprocess.run(handler["command"], shell=True, input=json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "git commit -m fixture"}}), env={**os.environ, "PLUGIN_ROOT": str(copied)}, capture_output=True, text=True, check=False)
+            result = subprocess.run(
+                handler["command"],
+                shell=True,
+                input=json.dumps(
+                    {
+                        "hook_event_name": "PreToolUse",
+                        "tool_name": "Bash",
+                        "tool_input": {"command": "git commit -m fixture"},
+                    }
+                ),
+                env={**os.environ, "PLUGIN_ROOT": str(copied)},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertEqual("deny", json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"])
 
@@ -72,7 +91,17 @@ class GitAgentPluginTests(unittest.TestCase):
                 self.assertIn("$git-agent:git-agent", decision["permissionDecisionReason"])
 
     def test_guard_allows_reads_staging_and_cli_workflows(self) -> None:
-        for command in ("git status --short", "git diff --cached", "git log -1", "git add -- main.py", "git push origin topic", "git-agent --intent fixture", "git-agent commit --no-stage --intent fixture", "git-agent init --scope --force", "git-agent skills get core"):
+        for command in (
+            "git status --short",
+            "git diff --cached",
+            "git log -1",
+            "git add -- main.py",
+            "git push origin topic",
+            "git-agent --intent fixture",
+            "git-agent commit --no-stage --intent fixture",
+            "git-agent init --scope --force",
+            "git-agent skills get core",
+        ):
             with self.subTest(command=command):
                 result = self.guard(command)
                 self.assertEqual(0, result.returncode, result.stderr)
@@ -143,7 +172,9 @@ class GitAgentPluginTests(unittest.TestCase):
         self.assertNotIn("private-transcript", reason)
 
     def test_malformed_hook_input_blocks_instead_of_running_unchecked(self) -> None:
-        result = subprocess.run([sys.executable, str(GUARD)], input="not JSON", capture_output=True, text=True, check=False)
+        result = subprocess.run(
+            [sys.executable, str(GUARD)], input="not JSON", capture_output=True, text=True, check=False
+        )
         self.assertEqual(2, result.returncode)
         self.assertIn("invalid hook input", result.stderr)
 

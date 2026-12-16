@@ -61,17 +61,22 @@ python3 plugins/sdlc/skills/sdlc/scripts/sdlc.py status --cwd /path/to/worktree
 The engine does not create approvals. Set a protected external `SDLC_POLICY_FILE`
 and configure actual project checks and an independent evaluation suite before
 advancing. Use a separate worktree per task. Source changes invalidate prior
-verification; archive completed task artifacts before reusing a working directory.
-The native edit guard checks planning-stage writes and release-tool routing.
-Shell and alternate write routes still need CI, managed permissions and
+verification; archive a completed task before starting the next one in the same
+worktree. The native edit guard checks planning-stage writes and release-tool
+routing. Shell and alternate write routes still need CI, managed permissions and
 service-side approval enforcement. These local checks are not a process sandbox.
 
-For each prompt, the hook appends the user's original text to `INTENT.md` at the
-current Git worktree root and refreshes the lifecycle checkpoint in `HANDOFF.md`.
-Subdirectory sessions use the same root artifacts and task state. Outside Git,
-hooks use the session working directory. Parallel sessions in separate worktrees
-have independent documents, locks, approvals and receipts. `init` reports existing
-artifacts that need refreshing for the new task and preserves their contents.
+Task documents and engine state live in the global SDLC home under `~/.sdlc`
+(`SDLC_HOME` overrides it), as described in
+[the control-plane note](docs/sdlc-global-markdown-control-plane.md); the worktree
+holds product code only. For each prompt, the hook appends the user's original text
+to `INTENT.md` in the task's global record and refreshes the lifecycle checkpoint in
+`HANDOFF.md` there. Subdirectory sessions resolve the same Git worktree root and
+therefore the same task record. Outside Git, hooks keep their directory-scoped
+behavior. Parallel sessions in separate worktrees have independent records, locks,
+approvals and receipts. `init` reports legacy worktree documents in
+`preservedArtifacts`, imports them into the new record without modifying them, and
+requires their summaries to be refreshed for the new task.
 Native edit guards retain the tool's relative paths and reject writes into other
 worktrees at every stage; shell commands still require host-side controls. Text with
 carriage returns uses a JSON string to preserve its original characters safely.
@@ -129,7 +134,7 @@ Run the complete local quality gate:
 bash tools/check.sh
 ```
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and Python 3.11 or later first. The check command uses the committed `uv.lock` to install its validation dependencies. It validates marketplace consistency, installable resource paths, plugin manifests, skill metadata, Python and shell syntax, mirrored-tree transformations, and generated-file hygiene. The same command runs in CI. Shared files use direct package-relative references because Codex 0.160.0 omits symbolic links from plugin caches.
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and Python 3.11 or later first. The check command uses the committed `uv.lock` to install its validation dependencies. It validates marketplace consistency, installable resource paths, plugin manifests, skill metadata, Python lint and format (ruff), shell syntax, mirrored-tree transformations, and generated-file hygiene. The same command runs in CI. Shared files use direct package-relative references because Codex 0.160.0 omits symbolic links from plugin caches.
 
 Run independent real Codex sessions after local checks:
 
@@ -180,6 +185,7 @@ The Lark and Interfaces plugins contain transformed mirrors of upstream skill re
 - Add behavior specifications under `tests/features/` before changing behavior.
 - Add regression checks to `tests/test_repository_quality.py` for repository-wide invariants.
 - Run `bash tools/check.sh` and inspect `git diff --check` before delivery.
+- Format Python with `uv run --locked ruff format .`; mirrored Lark and Interfaces trees are excluded because their sync scripts own their format.
 
 This repository is licensed under the [MIT License](LICENSE). Mirrored upstream material remains subject to its upstream license and attribution.
 

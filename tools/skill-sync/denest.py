@@ -59,9 +59,7 @@ CROSS_SKILL_RE = re.compile(
 )
 
 # Parent entry from a nested file: ../SKILL.md or ./SKILL.md
-PARENT_SKILL_RE = re.compile(
-    r"(?P<prefix>\.\./|\./)SKILL\.md(?P<anchor>#[^\s)\]`\"]*)?"
-)
+PARENT_SKILL_RE = re.compile(r"(?P<prefix>\.\./|\./)SKILL\.md(?P<anchor>#[^\s)\]`\"]*)?")
 RELATIVE_SKILL_RE = re.compile(
     r"(?<![\w./:-])(?P<path>(?:(?:\.\.?|[\w-]+)/)+SKILL\.md)"
     r"(?P<anchor>#[^\s)\]`\"]*)?"
@@ -133,6 +131,7 @@ class Denester:
             return m.group(0)
 
         text = RELATIVE_SKILL_RE.sub(relative_entry, text)
+
         def cross(m: re.Match[str]) -> str:
             d = m.group("dir")
             anchor = m.group("anchor") or ""
@@ -144,6 +143,7 @@ class Denester:
         text = CROSS_SKILL_RE.sub(cross, text)
 
         if owner:
+
             def parent(m: re.Match[str]) -> str:
                 anchor = m.group("anchor") or ""
                 return f"{self.parent_entry(owner, path)}{anchor}"
@@ -253,8 +253,9 @@ class RefPacker:
         return {sub.name: f"references/{domain}/overview.md" for sub, domain, _ in plan}
 
     @staticmethod
-    def rewrite_refs(text: str, mapping: dict[str, str], path: Path | None = None,
-                     router_dir: Path | None = None) -> str:
+    def rewrite_refs(
+        text: str, mapping: dict[str, str], path: Path | None = None, router_dir: Path | None = None
+    ) -> str:
         """Rewrite name-based (`` `better-x` ``) and path-based (../x/SKILL.md)
         cross-references to references-pack paths, and drop the article before
         a rewritten path ("the `references/…`" → "`references/…`")."""
@@ -265,13 +266,22 @@ class RefPacker:
                 text = text.replace(f"`{name}`", f"`{target}`")
             if path is not None and router_dir is not None:
                 pattern = rf"\]\((?:\.\./)+{re.escape(name)}/SKILL\.md(?P<anchor>#[^\s)]*)?\)"
-                text = re.sub(pattern, lambda match: f"]({os.path.relpath(router_dir / target, path.parent)}{match.group('anchor') or ''})", text)
+                text = re.sub(
+                    pattern,
+                    lambda match, target=target: (
+                        f"]({os.path.relpath(router_dir / target, path.parent)}{match.group('anchor') or ''})"
+                    ),
+                    text,
+                )
             text = re.sub(rf"\.\./{re.escape(name)}/SKILL\.md", target, text)
         if path is not None and router_dir is not None and path.is_relative_to(router_dir / "references"):
             domain = path.relative_to(router_dir / "references").parts[0]
             entry = router_dir / "references" / domain / "overview.md"
-            text = re.sub(r"\]\((?:\.\./|\./)*SKILL\.md(?P<anchor>#[^\s)]*)?\)",
-                          lambda match: f"]({os.path.relpath(entry, path.parent)}{match.group('anchor') or ''})", text)
+            text = re.sub(
+                r"\]\((?:\.\./|\./)*SKILL\.md(?P<anchor>#[^\s)]*)?\)",
+                lambda match: f"]({os.path.relpath(entry, path.parent)}{match.group('anchor') or ''})",
+                text,
+            )
         text = text.replace("the `references/", "`references/")
         return normalize_markdown(text)
 
@@ -311,7 +321,7 @@ class RefPacker:
         plan = self.pack_plan()
         mapping = self.ref_mapping(plan)
         moved: list[str] = []
-        for sub, domain, dest in plan:
+        for sub, _domain, dest in plan:
             if dest.exists():
                 print(f"warn: {dest} already exists, skipping {sub.name}", file=sys.stderr)
                 continue
@@ -341,7 +351,7 @@ class RefPacker:
         plan = self.pack_plan()
         mapping = self.ref_mapping(plan)
         ok = True
-        for sub, domain, dest in plan:
+        for sub, _domain, dest in plan:
             print(f"ref-pack move: {sub.name}/ → {dest.relative_to(self.tree)}")
             ok = False
         for path in self.pack_skill_files():
@@ -350,7 +360,9 @@ class RefPacker:
         for path in sorted(self.tree.rglob("*.md")):
             if ".backup" in path.parts or self.is_local_root(path, self.tree):
                 continue
-            if self.rewrite_refs(path.read_text(encoding="utf-8"), mapping, path, self.router_dir) != path.read_text(encoding="utf-8"):
+            if self.rewrite_refs(path.read_text(encoding="utf-8"), mapping, path, self.router_dir) != path.read_text(
+                encoding="utf-8"
+            ):
                 print(f"ref-pack rewrite: {path.relative_to(self.tree)}")
                 ok = False
         return ok
@@ -375,8 +387,7 @@ def main() -> int:
         "--strip-prefix",
         metavar="PREFIX",
         default="",
-        help="in --ref-pack mode, strip PREFIX from sub-skill dir names when "
-        "naming reference packs (e.g. better-)",
+        help="in --ref-pack mode, strip PREFIX from sub-skill dir names when naming reference packs (e.g. better-)",
     )
     parser.add_argument(
         "--check",

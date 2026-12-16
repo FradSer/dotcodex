@@ -12,6 +12,7 @@ jobs:
       image: ${{ vars.SDLC_MONITOR_IMAGE }}
     env:
       SDLC_POLICY_FILE: /managed/sdlc/policy.json
+      SDLC_HOME: ${{ runner.temp }}/sdlc
     steps:
       - uses: actions/checkout@v4
         with:
@@ -22,5 +23,4 @@ jobs:
         if: always()
         with:
           name: metric-intents
-          path: .sdlc/inbox/
-          include-hidden-files: true
+          path: ${{ runner.temp }}/sdlc/projects/*/inbox/

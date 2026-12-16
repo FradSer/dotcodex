@@ -219,6 +219,8 @@ Keep branch protection and service-side release authorization enabled.
 [monitor workflow](../assets/metric-monitor.yml) runs hourly in a managed image.
 Its monitor entrypoint queries the metrics store, assigns a stable incident id,
 and invokes the engine's `metric` action with the readings and evidence reference.
+The workflow pins `SDLC_HOME`, so the uploaded artifact is the global project
+inbox the engine writes (`<SDLC_HOME>/projects/<project-id>/inbox/`).
 Keep the query and event source adapter outside the agent's control. The workflow
 uploads the generated intents for triage and grants no repository write access.
 An authorized PR/service adapter can route accepted findings to a new worktree;
