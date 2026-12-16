@@ -83,6 +83,7 @@ def main() -> int:
             "tests/test_sdlc_playbook.py",
             "tests/test_sdlc_native_harness.py",
             "tests/test_sdlc_properties.py",
+            "tests/test_sdlc_mirror.py",
             "tests/fixtures/sdlc-models.json",
             "tools/sdlc-e2e.py",
         ):
