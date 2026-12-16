@@ -152,10 +152,14 @@ The [complete Interfaces record](docs/interfaces-validation-2026-10-04.md) recor
 The [single-router and rendered-test record](docs/interfaces-router-validation-2026-10-04.md) records the single-router architecture before the design engineering merge.
 The [combined design engineering record](docs/interfaces-design-engineering-validation-2026-10-04.md) covers the design engineering merge.
 The SDLC plugin has CLI stage-engine and hook-protocol regression coverage.
+`tests/test_sdlc_properties.py` adds randomized invariants for the metric
+classifier, the lifecycle checkpoint and the stage machine.
 Run its isolated native acceptance with `uv run --locked python tools/sdlc-e2e.py
 --output /tmp/sdlc-native-evidence` (one command on one line). This uses Codex
 0.163.0 with a loopback scripted Responses provider, real hooks and real commands;
-it does not prove real-model judgment or production integrations. After changing
+it does not prove real-model judgment or production integrations. Pull requests
+that change `plugins/sdlc/` run the same command in CI and upload its evidence.
+After changing
 hook definitions, review their new trust hashes in Codex. Portable engine, template
 and reference updates are copied to Pi with
 `python3 plugins/sdlc/tools/sync-pi.py /path/to/pi-packages/packages/sdlc`;
@@ -167,7 +171,8 @@ Run the source-only Linux Docker checks for both hosts with:
 python3 tools/sdlc-docker/verify.py --pi-repo /path/to/pi-packages --output /tmp/sdlc-docker-evidence
 ```
 
-The runner installs fresh Linux dependencies and fixed CLI versions. It mounts
+The runner installs fresh Linux dependencies and fixed CLI versions, including the
+pi repository's bun toolchain. It mounts
 only the evidence folder, runs as a non-root user with no external network and a
 read-only root filesystem, and uses an executable temporary work area for native
 CLI and adapter scripts. It does not copy host credentials or dependency trees.
