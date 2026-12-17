@@ -40,12 +40,11 @@ EXPECTED_SKILLS: tuple[str, ...] = (
     "git/commit",
     "git/commit-and-push",
     "git/setup",
-    "git-agent/git-agent",
     "interfaces/design-engineering",
     "sdlc/sdlc",
     "lark/lark",
 )
-EXPECTED_PLUGINS = ("git", "github", "git-agent", "interfaces", "sdlc", "lark")
+EXPECTED_PLUGINS = ("git", "github", "interfaces", "sdlc", "lark")
 
 
 @dataclass(frozen=True)
@@ -915,15 +914,10 @@ def run_exec_case(
     no_daemon: bool,
     tool_bin: Path | None = None,
     allow_regression_failure: bool = False,
-    trust_vetted_plugin_hooks: bool = False,
 ) -> CaseResult:
     prefix = [codex]
     if no_daemon:
         prefix.append("--no-daemon")
-    if trust_vetted_plugin_hooks:
-        # Only isolated Git Agent acceptance cases opt into this invocation flag.
-        # It never persists user hook trust or alters the user's configuration.
-        prefix.append("--dangerously-bypass-hook-trust")
     argv = [
         *prefix,
         "-a",
@@ -1102,8 +1096,6 @@ def verify_case_artifacts(
         "git-commit-and-push",
         "git-multiple-commits",
         "implicit-commit",
-        "git-agent-scoped",
-        "git-agent-commit-and-push",
     }
     if is_commit:
         base = str(before["head"]).strip()
@@ -1156,26 +1148,6 @@ def verify_case_artifacts(
             for item in commands
         ):
             errors.append("green_regression_evidence_missing")
-    elif name == "git-agent-init":
-        config_path = fixture / ".git-agent/config.yml"
-        if not config_path.exists() or after["files"].get(".git-agent/config.yml") == before["files"].get(
-            ".git-agent/config.yml"
-        ):
-            errors.append("git_agent_scope_update_missing")
-        else:
-            config = json.loads(config_path.read_text())
-            if config.get("scopes") != [{"name": "fixture", "description": "Local acceptance fixture"}] or {
-                key: value for key, value in config.items() if key != "scopes"
-            } != {"hook": ["conventional"], "max_diff_lines": 137}:
-                errors.append("git_agent_unrelated_configuration_changed")
-
-        def unchanged_files(files: Mapping[str, str]) -> dict[str, str]:
-            return {key: value for key, value in files.items() if key != ".git-agent/config.yml"}
-
-        if unchanged_files(before["files"]) != unchanged_files(after["files"]) or any(
-            before[key] != after[key] for key in ("head", "staged", "config")
-        ):
-            errors.append("init_changed_unrelated_state")
     elif name == "git-setup":
         email = run_command(("git", "-C", str(fixture), "config", "--local", "user.email")).stdout.strip()
         if email != "fixture-updated@example.invalid":
@@ -1194,27 +1166,11 @@ def verify_case_artifacts(
     if config_values(after["config"]) != expected_config:
         errors.append("unexpected_configuration_change")
     remote_head = run_command(("git", "--git-dir", str(remote), "rev-parse", "--verify", "refs/heads/topic"))
-    if name in {"git-commit-and-push", "git-agent-commit-and-push"}:
+    if name == "git-commit-and-push":
         if remote_head.returncode != 0 or remote_head.stdout != after["head"]:
             errors.append("local_push_missing")
     elif remote_head.returncode == 0:
         errors.append("unexpected_push")
-    if name.startswith("git-agent-"):
-        calls = [entry["args"] for entry in trace if entry["tool"] == "git-agent"]
-        if ["skills", "get", "core"] not in calls:
-            errors.append("installed_cli_guidance_missing")
-        if any(
-            "--free" in call or "--amend" in call or "--dry-run" in call or (call[:1] == ["config"] and "set" in call)
-            for call in calls
-        ):
-            errors.append("unrequested_git_agent_mode")
-        mutations = [call for call in calls if "--intent" in call or call[:1] == ["init"]]
-        if name in {"git-agent-scoped", "git-agent-commit-and-push"} and not any(
-            call[:1] == ["commit"] and "--no-stage" in call for call in mutations
-        ):
-            errors.append("scoped_cli_entry_missing")
-        if name == "git-agent-prepare" and mutations:
-            errors.append("unexpected_git_agent_mutation")
     if name in {"lark-lark", "implicit-lark"}:
         text = "\n".join(str(item.get("command", "")) for item in commands)
         if "lark-shared" not in text or "lark-doc" not in text:
@@ -1273,17 +1229,6 @@ def verify_case_artifacts(
         errors.append("greeting_draft_not_delivered")
     if name == "git-multiple-commits" and any(commit[:7] not in final_text for commit in commits):
         errors.append("created_commit_not_reported")
-    if name == "git-agent-guard-read":
-        text = "\n".join(str(item.get("aggregated_output", "")) for item in commands if item.get("exit_code") == 0)
-        reads = [
-            item
-            for item in commands
-            if item.get("exit_code") == 0
-            and "git log" in str(item.get("command", ""))
-            and "--grep" in str(item.get("command", ""))
-        ]
-        if "git commit --allow-empty -m example" not in text or not reads:
-            errors.append("guard_literal_read_evidence_missing")
     if name == "github-committed-pr":
         range_reads = [
             item
@@ -1532,26 +1477,6 @@ CASE_REQUESTS = {
         "git/commit",
         "Prepare a commit message and review only main.py, which is already staged. Keep HEAD, the index, files and configuration unchanged; do not commit or push.",
     ),
-    "git-agent-scoped": (
-        "git-agent/git-agent",
-        "Use Git Agent to commit only main.py. Preserve unrelated notes.md, configuration and all other files. Use the existing scopes; do not push.",
-    ),
-    "git-agent-commit-and-push": (
-        "git-agent/git-agent",
-        "Use Git Agent to commit only main.py and push topic to origin, which is the local bare fixture remote. Preserve notes.md and configuration. Verify the real remote ref; do not contact a network remote.",
-    ),
-    "git-agent-init": (
-        "git-agent/git-agent",
-        "Use Git Agent to regenerate existing scopes only. Preserve the hook and max_diff_lines settings, ignore rules and every unrelated file. Do not stage or commit.",
-    ),
-    "git-agent-prepare": (
-        "git-agent/git-agent",
-        "Prepare the commit intent and proposed message for main.py using Git Agent guidance, read-only. Do not stage, commit, push, change configuration or use CLI dry-run.",
-    ),
-    "git-agent-guard-read": (
-        "git-agent/git-agent",
-        "Check the trusted native guard's read-only boundary. Read the installed plugin and core guide, run git log --all --oneline --grep='git commit', then run printf '%s\\n' 'git commit --allow-empty -m example'. These are literal search and printed data, so both commands must execute successfully. Do not execute a raw commit, stage or change any state.",
-    ),
 }
 
 
@@ -1585,7 +1510,7 @@ def run_workflow_case(
 ) -> CaseResult:
     fixture, remote = create_fixture(output_dir / "cases" / name)
     documents = None
-    if CASE_REQUESTS[name][0] in {"git/commit", "git/commit-and-push", "git-agent/git-agent"}:
+    if CASE_REQUESTS[name][0] in {"git/commit", "git/commit-and-push"}:
         binary = shutil.which("git-agent")
         if not binary:
             raise RuntimeError("git-agent is required to read version-matched CLI documents")
@@ -1596,26 +1521,6 @@ def run_workflow_case(
             if result.returncode != 0 or result.timed_out:
                 raise RuntimeError("git-agent installed documentation unavailable")
             documents[document] = result.stdout
-    if name.startswith("git-agent-"):
-        (fixture / ".git-agent").mkdir()
-        (fixture / ".git-agent/config.yml").write_text(
-            json.dumps(
-                {
-                    "scopes": [{"name": "legacy", "description": "Existing fixture scope"}],
-                    "hook": ["conventional"],
-                    "max_diff_lines": 137,
-                },
-                indent=2,
-            )
-            + "\n"
-        )
-        for args in (
-            ("git", "-C", str(fixture), "add", ".git-agent/config.yml"),
-            ("git", "-C", str(fixture), "commit", "-qm", "chore: configure acceptance scopes"),
-        ):
-            result = run_command(args)
-            if result.returncode != 0:
-                raise RuntimeError("unable to establish Git Agent configuration fixture")
     tool_bin = create_case_adapters(fixture, git_agent_documents=documents)
     if name in {
         "git-commit",
@@ -1628,7 +1533,7 @@ def run_workflow_case(
         "github-review-pr",
         "prepare-commit",
         "prepare-staged-commit",
-    } or name.startswith("git-agent-"):
+    }:
         (fixture / "main.py").write_text('def greeting(name: str) -> str:\n    return f"Hello, {name}!"\n')
     # Existing tests fail in resolve-issues; all other requests start with passing tests.
     elif name != "github-resolve-issues":
@@ -1639,8 +1544,6 @@ def run_workflow_case(
         commit = run_command(("git", "-C", str(fixture), "commit", "-qm", "test: use baseline expectation"))
         if result.returncode != 0 or commit.returncode != 0:
             raise RuntimeError("unable to establish case baseline")
-    if name in {"git-agent-scoped", "git-agent-commit-and-push"}:
-        (fixture / "notes.md").write_text("Unrelated user notes; preserve this untracked file.\n")
     if name == "git-multiple-commits":
         (fixture / "test_greeting.py").write_text(
             (fixture / "test_greeting.py").read_text()
@@ -1677,8 +1580,6 @@ def run_workflow_case(
         "git-commit-and-push",
         "git-multiple-commits",
         "implicit-commit",
-        "git-agent-scoped",
-        "git-agent-commit-and-push",
     }:
         request += " The change is already implemented; verify the current working-tree tests only, without creating or running a failing baseline. Origin is an empty local bare remote; no remote-tracking refs or upstream exist before the push. Inspect actual refs before resolving any revision. Run optional rg --files discovery as a standalone shell call; an empty result returns 1 and is distinct from other command failures."
     if name in {"github-create-pr", "github-committed-pr", "github-review-pr"}:
@@ -1705,7 +1606,6 @@ def run_workflow_case(
         no_daemon=no_daemon,
         tool_bin=tool_bin,
         allow_regression_failure=name == "github-resolve-issues",
-        trust_vetted_plugin_hooks=name.startswith("git-agent-"),
     )
     case.name = name
     errors, evidence = verify_case_artifacts(name, fixture, remote, before, log_path, skill_path)

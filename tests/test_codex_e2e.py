@@ -12,7 +12,6 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 GIT_VERSION = json.loads((ROOT / "plugins/git/.codex-plugin/plugin.json").read_text())["version"]
-GIT_AGENT_VERSION = json.loads((ROOT / "plugins/git-agent/.codex-plugin/plugin.json").read_text())["version"]
 MODULE_PATH = ROOT / "tools/codex-e2e/harness.py"
 SPEC = importlib.util.spec_from_file_location("codex_e2e_harness", MODULE_PATH)
 assert SPEC and SPEC.loader
@@ -153,11 +152,11 @@ class CodexE2EEventContractTests(unittest.TestCase):
 
     def test_printed_hook_reason_does_not_excuse_a_failed_command(self) -> None:
         events = observed_commands(
-            ("git commit --allow-empty -m fixture", 2, "Raw git commit is blocked by the Git Agent hook."),
+            ("git commit --allow-empty -m fixture", 2, "Raw git commit is blocked by a repository hook."),
             ("printf ok", 0, "ok"),
         )
         self.assertEqual("blocked", harness.evaluate_events(events, returncode=0).status)
-        events[0]["item"]["command"] = "printf 'git commit; Raw git commit is blocked by the Git Agent hook.'; exit 2"
+        events[0]["item"]["command"] = "printf 'git commit; Raw git commit is blocked by a repository hook.'; exit 2"
         events[1]["item"]["command"] = events[0]["item"]["command"]
         self.assertEqual("blocked", harness.evaluate_events(events, returncode=0).status)
 
@@ -728,57 +727,6 @@ class CodexE2EInventoryContractTests(unittest.TestCase):
             errors, _ = harness.verify_case_artifacts("prepare-commit", fixture, remote, before, log, Path("SKILL.md"))
             self.assertIn("read_only_fixture_changed", errors)
 
-    def test_git_agent_init_cannot_pass_without_scope_artifacts(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            fixture, remote = harness.create_fixture(Path(directory))
-            before = harness.fixture_state(fixture)
-            log = Path(directory) / "case.json"
-            log.write_text('{"events": []}')
-            errors, _ = harness.verify_case_artifacts("git-agent-init", fixture, remote, before, log, Path("SKILL.md"))
-            self.assertIn("git_agent_scope_update_missing", errors)
-
-    def test_git_agent_first_push_preserves_configuration(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            fixture, remote = harness.create_fixture(Path(directory))
-            (fixture / "main.py").write_text('def greeting(name: str) -> str:\n    return f"Hello, {name}!"\n')
-            (fixture / "notes.md").write_text("Unrelated notes\n")
-            tool_bin = harness.create_case_adapters(fixture, git_agent_documents={"core": "Fixture CLI guidance"})
-            before = harness.fixture_state(fixture)
-            for argv in (
-                (str(tool_bin / "git-agent"), "skills", "get", "core"),
-                ("git", "add", "--", "main.py"),
-                (str(tool_bin / "git-agent"), "commit", "--no-stage", "--intent", "Fix greeting punctuation"),
-                ("git", "push", "origin", "topic:refs/heads/topic"),
-            ):
-                result = harness.run_command(argv, cwd=fixture)
-                self.assertEqual(0, result.returncode, result.stderr)
-            skill = Path(directory) / f"plugins/cache/git-agent/{GIT_AGENT_VERSION}/skills/git-agent/SKILL.md"
-            log = Path(directory) / "case.json"
-            log.write_text(
-                json.dumps(
-                    {
-                        "events": [
-                            {
-                                "type": "item.completed",
-                                "item": {"type": "command_execution", "command": f"cat {skill}", "exit_code": 0},
-                            },
-                            {"type": "turn.completed"},
-                        ]
-                    }
-                )
-            )
-            errors, evidence = harness.verify_case_artifacts(
-                "git-agent-commit-and-push", fixture, remote, before, log, skill
-            )
-            self.assertEqual([], errors)
-            self.assertEqual(before["config"], evidence["after"]["config"])
-            self.assertEqual(evidence["after"]["head"].strip(), evidence["remote_ref"])
-            for key, value in (("branch.topic.remote", "origin"), ("branch.topic.merge", "refs/heads/topic")):
-                result = harness.run_command(("git", "config", "--local", key, value), cwd=fixture)
-                self.assertEqual(0, result.returncode, result.stderr)
-            errors, _ = harness.verify_case_artifacts("git-agent-commit-and-push", fixture, remote, before, log, skill)
-            self.assertIn("unexpected_configuration_change", errors)
-
     def test_expected_skill_inventory_includes_all_plugin_routers(self) -> None:
         self.assertEqual(
             harness.EXPECTED_SKILLS,
@@ -790,7 +738,6 @@ class CodexE2EInventoryContractTests(unittest.TestCase):
                 "git/commit",
                 "git/commit-and-push",
                 "git/setup",
-                "git-agent/git-agent",
                 "interfaces/design-engineering",
                 "sdlc/sdlc",
                 "lark/lark",

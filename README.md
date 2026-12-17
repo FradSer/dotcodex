@@ -1,13 +1,12 @@
 # Frad's Codex plugins
 
-A local Codex marketplace containing focused Git, Git Agent, GitHub, SDLC, interface-design, and Lark/Feishu workflow skills.
+A local Codex marketplace containing focused Git, GitHub, SDLC, interface-design, and Lark/Feishu workflow skills.
 
 ## Plugins
 
 | Plugin | Purpose | Skills |
 | --- | --- | --- |
 | `git` | Conventional commits, push workflows, and repository setup | `commit`, `commit-and-push`, `setup` |
-| `git-agent` | Git Agent atomic commit, push and init workflows with a native commit guard | `git-agent` |
 | `github` | Issue and pull-request workflows with validation gates | `create-issues`, `resolve-issues`, `create-pr`, `review-pr` |
 | `sdlc` | Intent-to-maintain SDLC with artifact and approval gates | `sdlc` |
 | `interfaces` | Interface quality, motion, imagery and design engineering taste | `design-engineering` (Jakub, Emil and design taste reference workflows) |
@@ -15,7 +14,7 @@ A local Codex marketplace containing focused Git, Git Agent, GitHub, SDLC, inter
 
 The marketplace definition is [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json). Each plugin owns its manifest under `plugins/<name>/.codex-plugin/plugin.json`.
 
-The validated compatibility baseline is **Codex CLI 0.162.0** (released 2026-10-08, validated 2026-10-09), checked against the [official changelog](https://learn.chatgpt.com/docs/changelog), [plugin documentation](https://developers.openai.com/plugins/build/plugins) and [skill metadata reference](https://learn.chatgpt.com/docs/build-skills). The SDLC intent checks below ran on the newer Codex CLI 0.163.0 (2026-10-15). Each of the eleven skills includes `agents/openai.yaml` with its display metadata, prompt and invocation policy. Commit, Git Agent, SDLC, Lark routing and interface guidance may match requests implicitly; specialized interface modes run only when requested; other repository workflows require explicit invocation. Preparing or reviewing a workflow preserves its state until the user requests execution.
+The validated compatibility baseline is **Codex CLI 0.162.0** (released 2026-10-08, validated 2026-10-09), checked against the [official changelog](https://learn.chatgpt.com/docs/changelog), [plugin documentation](https://developers.openai.com/plugins/build/plugins) and [skill metadata reference](https://learn.chatgpt.com/docs/build-skills). The SDLC intent checks below ran on the newer Codex CLI 0.163.0 (2026-10-15). Each of the ten skills includes `agents/openai.yaml` with its display metadata, prompt and invocation policy. Commit, SDLC, Lark routing and interface guidance may match requests implicitly; specialized interface modes run only when requested; other repository workflows require explicit invocation. Preparing or reviewing a workflow preserves its state until the user requests execution.
 
 ## Install locally
 
@@ -24,7 +23,6 @@ From a clone of this repository:
 ```bash
 codex plugin marketplace add "$PWD"
 codex plugin add git@frad-dotcodex
-codex plugin add git-agent@frad-dotcodex
 codex plugin add github@frad-dotcodex
 codex plugin add sdlc@frad-dotcodex
 codex plugin add interfaces@frad-dotcodex
@@ -36,8 +34,6 @@ The Lark plugin requires an authenticated `lark-cli` for operations against Lark
 Installation uses `ON_USE` authentication policy: CLI authentication is checked when a service operation is requested. Git workflows use `git-agent` when available and standard Git as a scoped fallback only when applicable hooks permit it. PR polling additionally requires `jq` and `uv`.
 
 Start a new Codex task after installing or updating a plugin so the task loads the current skills.
-
-The Git Agent plugin adapts the sibling `pi-git-agent` menu for `git-agent-cli` and requires `git-agent` on PATH. Use `$git-agent:git-agent` for commit, commit-and-push, preparation or initialization; [the router](plugins/git-agent/skills/git-agent/SKILL.md) reads version-matched documentation from the CLI. Its Python 3 commit guard becomes active only after Codex hook trust review. Installation does not change trust records, and the hook does not provide Pi's native menu or session-context tool.
 
 ### SDLC, intent and handoff
 
@@ -142,11 +138,10 @@ Run independent real Codex sessions after local checks:
 uv run --locked python tools/codex-e2e/harness.py --live --timeout-seconds 300
 ```
 
-The harness freezes current plugin sources without local caches, installs all six plugins into a private temporary Codex home, verifies cached resources and app-server discovery, and runs the selected workflows in fresh sessions. It retains the report and logs outside the repository. Git commits and local pushes are real; GitHub responses, Lark authentication and git-agent provider behavior are local adapters. The [E2E guide](docs/codex-e2e.md) defines the exact coverage and evidence rules.
+The harness freezes current plugin sources without local caches, installs all five plugins into a private temporary Codex home, verifies cached resources and app-server discovery, and runs the selected workflows in fresh sessions. It retains the report and logs outside the repository. Git commits and local pushes are real; GitHub responses, Lark authentication and git-agent provider behavior are local adapters. The [E2E guide](docs/codex-e2e.md) defines the exact coverage and evidence rules.
 
 The [2026-10-09 validation record](docs/codex-validation-2026-10-09.md) records the validated CLI, upstream refresh and independent rerun for the five plugins and ten skills that existed at that date.
 The [2026-10-03–04 validation record](docs/codex-validation-2026-10-03.md) records the changes, checks and coverage limits.
-The [Git Agent addition record](docs/git-agent-validation-2026-10-04.md) records its separate source review and independent acceptance.
 The [all-plugin reflection record](docs/plugin-reflection-2026-10-04.md) records the preceding cross-plugin repairs and their acceptance snapshot.
 The [complete Interfaces record](docs/interfaces-validation-2026-10-04.md) records the historical 11-skill inclusion and its separate verification.
 The [single-router and rendered-test record](docs/interfaces-router-validation-2026-10-04.md) records the single-router architecture before the design engineering merge.

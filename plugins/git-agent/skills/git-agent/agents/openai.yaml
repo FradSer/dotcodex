@@ -1,6 +1,0 @@
-interface:
-  display_name: "Git Agent"
-  short_description: "Atomic commits and setup with Git Agent CLI."
-  default_prompt: "$git-agent:git-agent Run the requested Git Agent workflow."
-policy:
-  allow_implicit_invocation: true

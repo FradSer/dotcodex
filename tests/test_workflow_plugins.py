@@ -70,7 +70,6 @@ elif args[:1] == ["api"]:
         for path in (
             GIT / "skills/commit/SKILL.md",
             GIT / "skills/commit-and-push/SKILL.md",
-            ROOT / "plugins/git-agent/skills/git-agent/references/commit.md",
         ):
             with self.subTest(path=path.relative_to(ROOT)):
                 content = read(path)
