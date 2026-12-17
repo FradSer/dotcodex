@@ -1,6 +1,6 @@
 # Interfaces single-router verification — 2026-10-04
 
-Interfaces 1.3.0 implements the requested architecture: only `better-interface` is discoverable; all eleven upstream workflows remain available through complete reference content. The ten sibling skills become reference packs; the upstream holistic entry and shared format stay beside the local router. This supersedes the [1.2.0 multi-entry snapshot](interfaces-validation-2026-10-04.md).
+Interfaces 1.3.0 implements the requested architecture: only `better-interface` is discoverable; all eleven upstream workflows remain available through complete reference content. The ten sibling skills become reference packs; the upstream holistic entry and shared format stay beside the local router. This supersedes the 1.2.0 multi-entry snapshot.
 
 Explanation, variant, stress, change and individual-domain requests choose their reference mode before the holistic review contract. Specialized workflows retain their complete output formats and do not require separately installed skills. Single-character picker shortcuts require focus or a disable/remap option, based on an actual rendered fixture review.
 

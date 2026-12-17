@@ -140,10 +140,6 @@ uv run --locked python tools/codex-e2e/harness.py --live --timeout-seconds 300
 
 The harness freezes current plugin sources without local caches, installs all five plugins into a private temporary Codex home, verifies cached resources and app-server discovery, and runs the selected workflows in fresh sessions. It retains the report and logs outside the repository. Git commits and local pushes are real; GitHub responses and Lark authentication are local adapters. The [E2E guide](docs/codex-e2e.md) defines the exact coverage and evidence rules.
 
-The [2026-10-09 validation record](docs/codex-validation-2026-10-09.md) records the validated CLI, upstream refresh and independent rerun for the five plugins and ten skills that existed at that date.
-The [2026-10-03–04 validation record](docs/codex-validation-2026-10-03.md) records the changes, checks and coverage limits.
-The [all-plugin reflection record](docs/plugin-reflection-2026-10-04.md) records the preceding cross-plugin repairs and their acceptance snapshot.
-The [complete Interfaces record](docs/interfaces-validation-2026-10-04.md) records the historical 11-skill inclusion and its separate verification.
 The [single-router and rendered-test record](docs/interfaces-router-validation-2026-10-04.md) records the single-router architecture before the design engineering merge.
 The [combined design engineering record](docs/interfaces-design-engineering-validation-2026-10-04.md) covers the design engineering merge.
 The SDLC plugin has CLI stage-engine and hook-protocol regression coverage.
