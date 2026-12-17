@@ -14,7 +14,7 @@ The compatibility check used the [official Codex changelog](https://learn.chatgp
 | Interfaces | 1.1.0 | Router, metadata and mirror checked; no confirmed repair needed |
 | Lark | 1.1.0 | Router, authentication boundaries, metadata and mirror checked; no confirmed repair needed |
 
-The Git Agent addition was already present as uncommitted work. Its [0.1.0 validation record](git-agent-validation-2026-10-04.md) remains a historical snapshot; this record describes the subsequent revisions. Sibling Git Agent repositories were inspected without modification.
+The Git Agent addition was already present as uncommitted work. Its 0.1.0 validation record remains a historical snapshot; this record describes the subsequent revisions. Sibling Git Agent repositories were inspected without modification.
 
 ## Confirmed problems and fixes
 
