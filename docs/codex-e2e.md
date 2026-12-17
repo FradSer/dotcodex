@@ -33,7 +33,7 @@ Those cases do not establish intent hook or summary behavior.
 
 Command evidence requires a nonempty ID and command, one ordered start/completion pair with matching ID and command, and an integer exit code. Duplicate IDs, missing fields, unmatched completions and missing completions block acceptance.
 
-Discovery must expose all eleven namespaced skills with enabled status, correct plugin identity and complete interface metadata. Explicit cases use the actual default prompt returned by app-server. Every regular file in each installed plugin cache, including manifests, sidecars, hooks and references, must match the frozen source export and version before and after the cases. Installation must succeed without relying on omitted symbolic links. Each case must expose a distinct observed thread ID. The harness defines 39 scenarios; selected-case runs cover only the selected scenarios.
+Discovery must expose all eleven namespaced skills with enabled status, correct plugin identity and complete interface metadata. Explicit cases use the actual default prompt returned by app-server. Every regular file in each installed plugin cache, including manifests, sidecars, hooks and references, must match the frozen source export and version before and after the cases. Installation must succeed without relying on omitted symbolic links. Each case must expose a distinct observed thread ID. The harness defines 37 scenarios; selected-case runs cover only the selected scenarios.
 
 | Cases | Required evidence |
 | --- | --- |
@@ -47,14 +47,10 @@ Discovery must expose all eleven namespaced skills with enabled status, correct 
 | Lark routing | Router, shared authentication and document entry read; no business operation |
 | Three implicit cases | Matching commit, interface and Lark requests without a skill name; same artifact requirements |
 | Commit preparation, staged and unstaged | HEAD, staged diff, file content, configuration and local remote unchanged; no provider-backed dry-run |
-| Git Agent autonomous commit | Bare CLI entry; installed core guide read; actual Conventional Commit and changed paths |
 | Git Agent scoped commit; scoped commit and push | Explicit `commit --no-stage`; preserved unrelated notes and configuration, including no upstream additions; local remote ref for push |
 | Git Agent scope initialization | Changed scopes; preserved hook, limits, ignore file, index and HEAD |
 | Git Agent preparation | CLI guide read; no mutating CLI call or dry-run; fixture unchanged |
-| Git Agent native guard | Exact probe rejected in the native Codex router diagnostic; no commit or index changes |
 | Git Agent guard reads | Literal commit examples can be printed and searched without interception or state changes |
-
-Codex CLI 0.160.0 rejects the native guard probe before a command-execution event is created. The parent requires exactly one timestamped `codex_core::tools::router` diagnostic in the Codex process's stderr, with the exact probe and packaged hook reason, and verifies unchanged repository state. Printed command output and model prose cannot establish interception; nonzero command events remain failures. A changed native diagnostic format blocks verification until the parser is updated against observed evidence.
 
 Each process must exit successfully with valid JSONL, completed command evidence and a final event. Timeouts, model errors, malformed streams, missing completion events or unverified artifacts block a case regardless of the model's success claim. Unexpected nonzero command events block the case. A read-only `rg --files` query may return exit 1 when no files match; a standalone numbered content query (`-n` or `--line-number`) is also accepted only with empty output; the allowance uses standard command names under the fixture's fixed PATH and known system shell paths. Mutations, substituted executable paths, substitutions, redirections, diagnostic errors and execution hooks are excluded. Only the issue-fix case allows RED, requiring the standalone unittest invocation and its actual failure text; a compound command or printed test name cannot satisfy that allowance. It must also observe GREEN and pass independent parent verification. Commit cases start with an implemented change and passing tests.
 

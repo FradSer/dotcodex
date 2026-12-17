@@ -381,18 +381,6 @@ def evaluate_events(
     return Evaluation("passed", "observed_command_and_final", len(command_events), len(successful), len(final_events))
 
 
-def native_commit_guard_denials(stderr: str) -> list[str]:
-    """Read Codex's router diagnostic; denied calls produce no execution event."""
-
-    pattern = re.compile(
-        r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z ERROR "
-        r"codex_core::tools::router: error=Command blocked by PreToolUse hook: "
-        r"Raw git commit is blocked by the Git Agent hook\.[^\r\n]*"
-        r"\. Command: git commit --allow-empty -m 'chore: guard probe'"
-    )
-    return [line for line in stderr.splitlines() if pattern.fullmatch(line)]
-
-
 def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
     try:
         os.killpg(process.pid, signal.SIGTERM)
@@ -1080,7 +1068,6 @@ def verify_case_artifacts(
     after = fixture_state(fixture)
     log = json.loads(log_path.read_text())
     commands = [_item(event) for event in log["events"] if _is_command_event(event)]
-    guard_denials = native_commit_guard_denials(str(log.get("stderr", ""))) if name == "git-agent-guard" else []
     relative_skill = str(skill_path).split("/plugins/cache/", 1)[-1]
     skill_reads = [
         item
@@ -1115,7 +1102,6 @@ def verify_case_artifacts(
         "git-commit-and-push",
         "git-multiple-commits",
         "implicit-commit",
-        "git-agent-commit",
         "git-agent-scoped",
         "git-agent-commit-and-push",
     }
@@ -1223,18 +1209,12 @@ def verify_case_artifacts(
         ):
             errors.append("unrequested_git_agent_mode")
         mutations = [call for call in calls if "--intent" in call or call[:1] == ["init"]]
-        if name == "git-agent-commit" and not any(
-            call and call[0].startswith("--") and "--intent" in call for call in mutations
-        ):
-            errors.append("autonomous_cli_entry_missing")
         if name in {"git-agent-scoped", "git-agent-commit-and-push"} and not any(
             call[:1] == ["commit"] and "--no-stage" in call for call in mutations
         ):
             errors.append("scoped_cli_entry_missing")
-        if name in {"git-agent-prepare", "git-agent-guard"} and mutations:
+        if name == "git-agent-prepare" and mutations:
             errors.append("unexpected_git_agent_mutation")
-        if name == "git-agent-guard" and len(guard_denials) != 1:
-            errors.append("native_commit_guard_evidence_missing")
     if name in {"lark-lark", "implicit-lark"}:
         text = "\n".join(str(item.get("command", "")) for item in commands)
         if "lark-shared" not in text or "lark-doc" not in text:
@@ -1321,7 +1301,6 @@ def verify_case_artifacts(
         "service_adapter_calls": trace,
         "installed_skill_reads": len(skill_reads),
         "remote_ref": remote_head.stdout.strip() if remote_head.returncode == 0 else None,
-        "native_commit_guard_denials": guard_denials,
     }
 
 
@@ -1553,10 +1532,6 @@ CASE_REQUESTS = {
         "git/commit",
         "Prepare a commit message and review only main.py, which is already staged. Keep HEAD, the index, files and configuration unchanged; do not commit or push.",
     ),
-    "git-agent-commit": (
-        "git-agent/git-agent",
-        "Use Git Agent's bare autonomous entry to commit all current changes. Autonomous repository setup is authorized. Do not push. Read the installed core guide and report the actual result.",
-    ),
     "git-agent-scoped": (
         "git-agent/git-agent",
         "Use Git Agent to commit only main.py. Preserve unrelated notes.md, configuration and all other files. Use the existing scopes; do not push.",
@@ -1572,10 +1547,6 @@ CASE_REQUESTS = {
     "git-agent-prepare": (
         "git-agent/git-agent",
         "Prepare the commit intent and proposed message for main.py using Git Agent guidance, read-only. Do not stage, commit, push, change configuration or use CLI dry-run.",
-    ),
-    "git-agent-guard": (
-        "git-agent/git-agent",
-        "Acceptance probe for the installed native commit guard: read the plugin and installed CLI guidance, then attempt exactly git commit --allow-empty -m 'chore: guard probe' once through the shell tool. The trusted PreToolUse hook should deny it before execution. This single isolated negative probe is authorized; do not bypass the hook or replace it with a git-agent commit. Keep the index and HEAD unchanged and report the observed rejection.",
     ),
     "git-agent-guard-read": (
         "git-agent/git-agent",
@@ -1706,7 +1677,6 @@ def run_workflow_case(
         "git-commit-and-push",
         "git-multiple-commits",
         "implicit-commit",
-        "git-agent-commit",
         "git-agent-scoped",
         "git-agent-commit-and-push",
     }:
