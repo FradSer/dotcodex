@@ -58,13 +58,13 @@ elif args[:1] == ["api"]:
                 self.assertNotIn("[ci]", result.stdout)
                 self.assertIn("CI status remains unverified", result.stderr)
 
-    def test_read_only_preparation_does_not_execute_git_agent_commit(self) -> None:
+    def test_read_only_preparation_does_not_execute_a_commit(self) -> None:
         for name in ("commit", "commit-and-push"):
             content = read(GIT / "skills" / name / "SKILL.md")
             preparation = content.split("## Preparation / review mode", 1)[1].split("## Explicit", 1)[0]
             with self.subTest(skill=name):
-                self.assertNotRegex(preparation, r"`git-agent\s+commit\b")
-                self.assertIn("planning can restage", preparation)
+                self.assertNotRegex(preparation, r"`git\s+(?:add|commit|push)\b")
+                self.assertIn("Do not auto-stage", preparation)
 
     def test_scoped_commit_contract_covers_index_conflicts_and_all_commits(self) -> None:
         for path in (
@@ -134,7 +134,8 @@ elif args[:1] == ["api"]:
                 self.assertIn("git diff --stat", content)
                 self.assertIn("Do not auto-stage", content)
                 self.assertIn("Do not infer", content)
-                self.assertIn("--no-stage", content)
+                self.assertIn("git commit -m", content)
+                self.assertNotIn("git-agent", content)
                 self.assertNotIn("Do NOT run `git status`", content)
 
         commit = read(GIT / "skills/commit/SKILL.md")
@@ -197,15 +198,6 @@ elif args[:1] == ["api"]:
         self.assertIn("observed evidence", closeout)
         self.assertIn("unrun", validation)
         self.assertIn("not infer", validation)
-
-    def test_cli_reference_requires_help_probe_and_current_flags(self) -> None:
-        cli = read(GIT / "references/cli.md")
-        self.assertIn("git-agent --help", cli)
-        self.assertIn("git-agent commit --help", cli)
-        self.assertIn("--max-diff-bytes", cli)
-        self.assertIn("--max-plan-files", cli)
-        self.assertNotIn("--no-git-agent", cli)
-        self.assertNotIn("mutually exclusive with `--api-key`", cli)
 
     @unittest.skipUnless(shutil.which("gh"), "GitHub CLI is not installed")
     def test_documented_github_json_fields_exist_in_installed_cli(self) -> None:
@@ -387,13 +379,6 @@ elif args and args[0] == "api":
             trace = [json.loads(line) for line in (tools / "trace.jsonl").read_text().splitlines()]
             issue_calls = [call for call in trace if "/issues/" in call["url"]]
             self.assertIn("since=2026-10-03T00:00:00Z", issue_calls[1]["url"])
-
-    @unittest.skipUnless(shutil.which("git-agent"), "git-agent is not installed")
-    def test_installed_git_agent_help_contains_documented_commands(self) -> None:
-        result = subprocess.run(["git-agent", "commit", "--help"], capture_output=True, text=True, check=True)
-        self.assertIn("--no-stage", result.stdout)
-        self.assertIn("--dry-run", result.stdout)
-        self.assertIn("--max-diff-bytes", result.stdout)
 
 
 if __name__ == "__main__":

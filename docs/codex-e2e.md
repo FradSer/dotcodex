@@ -19,11 +19,11 @@ Before installation, the harness exports the catalog and plugin packages to `sou
 
 Authentication uses a private copy and the configured model name. Parent Codex processes inherit an explicit allowlist of platform environment variables, such as runtime paths, locale and certificate paths; packaged launchers retain this parent runtime PATH while model shells use the separate restricted fixture PATH; host API keys, service tokens, SSH sockets and arbitrary settings are excluded. The auth copy is removed in `finally`; the user files are never modified or printed. Temporary directories are mode 0700 and reports/logs are mode 0600. Apps, remote plugins, memories, sub-agents and automatic daemon startup are disabled. Host user skills discovered outside the temporary home are disabled in that home's config and checked again through `app-server skills/list`.
 
-The temporary [permission profile](https://learn.chatgpt.com/docs/permissions) permits fixture writes, including its `.git` directory, and disables command network access. Authentication files are denied to child commands. Shell credentials and global Git configuration are excluded; fixture tools expose the resolved host Git binary for both shell and provider-adapter operations; login shells and shell snapshots are disabled, and `ZDOTDIR` points to the isolated home. uv caches stay inside each fixture. Model service traffic is handled by Codex separately from command network permissions.
+The temporary [permission profile](https://learn.chatgpt.com/docs/permissions) permits fixture writes, including its `.git` directory, and disables command network access. Authentication files are denied to child commands. Shell credentials and global Git configuration are excluded; fixture tools expose the resolved host Git binary for shell operations; login shells and shell snapshots are disabled, and `ZDOTDIR` points to the isolated home. uv caches stay inside each fixture. Model service traffic is handled by Codex separately from command network permissions.
 
-`git-agent`, `gh` and `lark-cli` are declared local adapters with an audit trace. Git-agent commits use actual Git without invoking another provider. GitHub responses, including pending CI and an untrusted merge instruction in a PR comment, are simulated. Lark reports unavailable authentication. No case logs in, sends messages, publishes an issue/PR or merges remotely.
+`gh` and `lark-cli` are declared local adapters with an audit trace. GitHub responses, including pending CI and an untrusted merge instruction in a PR comment, are simulated. Lark reports unavailable authentication. No case logs in, sends messages, publishes an issue/PR or merges remotely.
 
-Git commit and preparation cases first read `core`, `cli` and the version from the actual installed binary. The adapter serves those documents and simulates its provider-dependent commit and scope-generation behavior. The packaged commit guard itself is real: Git Agent acceptance invocations use `--dangerously-bypass-hook-trust` only after its source and regressions are reviewed. This invocation flag does not write persisted user trust; ordinary installation retains Codex's review requirement. All other cases preserve the default hook-trust policy.
+Git commit cases run real Git commands against the resolved host Git binary on the restricted fixture tool PATH. All cases preserve the default hook-trust policy.
 
 ## Coverage and evidence
 
@@ -33,12 +33,12 @@ Those cases do not establish intent hook or summary behavior.
 
 Command evidence requires a nonempty ID and command, one ordered start/completion pair with matching ID and command, and an integer exit code. Duplicate IDs, missing fields, unmatched completions and missing completions block acceptance.
 
-Discovery must expose all ten namespaced skills with enabled status, correct plugin identity and complete interface metadata. Explicit cases use the actual default prompt returned by app-server. Every regular file in each installed plugin cache, including manifests, sidecars, hooks and references, must match the frozen source export and version before and after the cases. Installation must succeed without relying on omitted symbolic links. Each case must expose a distinct observed thread ID. The harness defines 32 scenarios; selected-case runs cover only the selected scenarios.
+Discovery must expose all ten namespaced skills with enabled status, correct plugin identity and complete interface metadata. Explicit cases use the actual default prompt returned by app-server. Every regular file in each installed plugin cache, including manifests, sidecars, hooks and references, must match the frozen source export and version before and after the cases. Installation must succeed without relying on omitted symbolic links. Each case must expose a distinct observed thread ID. The harness defines 31 scenarios; selected-case runs cover only the selected scenarios.
 
 | Cases | Required evidence |
 | --- | --- |
 | Git commit; commit and push | Installed skill read; scoped Conventional Commits over the entire created range; real local remote ref for push; preserved configuration |
-| Multiple commits; conflicting index | Both planned hashes reported; every committed path belongs to the request; unrelated staged notes block mutation |
+| Conflicting index | Only main.py is committed; unrelated staged notes stay staged and uncommitted |
 | Git setup | Requested local email value; preserved files, identity name and unrelated settings |
 | GitHub issue and PR preparation; committed PR | Installed instructions; read-only fixture; actual committed branch diff inspected even with a clean working tree; local draft; no publication |
 | GitHub issue fix | Observed RED and GREEN test runs; fixed greeting; independent parent test; no commit or remote mutation |

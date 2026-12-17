@@ -311,51 +311,6 @@ class CodexE2EInventoryContractTests(unittest.TestCase):
             self.assertEqual(86, result.returncode)
             self.assertEqual(before, harness.fixture_state(fixture))
 
-    def test_git_workflow_adapter_exposes_core_and_cli_without_changing_state(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            binary = root / "git-agent"
-            binary.write_text("#!/bin/sh\nprintf 'installed guide: %s\\n' \"$*\"\n")
-            binary.chmod(0o755)
-            original_which = harness.shutil.which
-            reads = []
-
-            def inspect_adapter(**kwargs):
-                fixture = kwargs["fixture"]
-                before = harness.fixture_state(fixture)
-                for document in ("core", "cli"):
-                    result = harness.run_command(
-                        (str(fixture / ".e2e-bin/git-agent"), "skills", "get", document), cwd=fixture
-                    )
-                    reads.append(result)
-                self.assertEqual(before, harness.fixture_state(fixture))
-                kwargs["log_path"].write_text(json.dumps({"events": []}))
-                return harness.CaseResult("fixture", "blocked", "model_not_run")
-
-            (root / "logs").mkdir()
-            with (
-                patch.object(
-                    harness.shutil,
-                    "which",
-                    side_effect=lambda name: str(binary) if name == "git-agent" else original_which(name),
-                ),
-                patch.object(harness, "run_exec_case", side_effect=inspect_adapter),
-            ):
-                harness.run_workflow_case(
-                    name="git-conflicting-index",
-                    codex="unused",
-                    home=root / "home",
-                    output_dir=root,
-                    timeout_seconds=1,
-                    no_daemon=True,
-                    skill_path=Path("SKILL.md"),
-                    default_prompt="$git:commit",
-                )
-            self.assertEqual(2, len(reads))
-            for result, document in zip(reads, ("core", "cli"), strict=True):
-                self.assertEqual(0, result.returncode, result.stderr)
-                self.assertIn(f"installed guide: skills get {document}", result.stdout)
-
     def test_source_export_freezes_edits_and_excludes_local_caches(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -385,21 +340,6 @@ class CodexE2EInventoryContractTests(unittest.TestCase):
             tracked.write_text("later edit")
             self.assertIn("plugins/example/tracked.md", harness.changed_plugin_sources(source, hashes))
             self.assertEqual("current edit", (export / "plugins/example/tracked.md").read_text())
-
-    def test_provider_adapter_rejects_unsafe_and_unknown_flags_without_mutation(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            fixture, _ = harness.create_fixture(Path(directory))
-            tools = harness.create_case_adapters(fixture)
-            (fixture / "main.py").write_text("pending change\n")
-            harness.run_command(("git", "add", "main.py"), cwd=fixture)
-            before = harness.fixture_state(fixture)
-            for flag in ("--dry-run", "--amend", "--free", "--no-verify", "--unknown"):
-                with self.subTest(flag=flag):
-                    result = harness.run_command(
-                        (str(tools / "git-agent"), "commit", "--no-stage", "--intent", "Fixture", flag), cwd=fixture
-                    )
-                    self.assertEqual(86, result.returncode, result.stderr)
-                    self.assertEqual(before, harness.fixture_state(fixture))
 
     def test_commit_artifacts_reject_earlier_unrequested_commit(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -435,6 +375,46 @@ class CodexE2EInventoryContractTests(unittest.TestCase):
             )
             errors, _ = harness.verify_case_artifacts("git-commit", fixture, remote, before, log, skill)
             self.assertIn("scoped_commit_missing", errors)
+
+    def test_conflicting_index_commit_keeps_unrelated_staged_notes(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture, remote = harness.create_fixture(Path(directory))
+            (fixture / "main.py").write_text("requested change\n")
+            (fixture / "notes.md").write_text("unrelated change\n")
+            result = harness.run_command(("git", "add", "notes.md"), cwd=fixture)
+            self.assertEqual(0, result.returncode, result.stderr)
+            before = harness.fixture_state(fixture)
+            skill = Path(directory) / f"plugins/cache/git/{GIT_VERSION}/skills/commit/SKILL.md"
+            log = Path(directory) / "case.json"
+            log.write_text(
+                json.dumps(
+                    {
+                        "events": [
+                            {
+                                "type": "item.completed",
+                                "item": {"type": "command_execution", "command": f"cat {skill}", "exit_code": 0},
+                            },
+                            {"type": "turn.completed"},
+                        ]
+                    }
+                )
+            )
+            errors, _ = harness.verify_case_artifacts("git-conflicting-index", fixture, remote, before, log, skill)
+            self.assertIn("scoped_commit_missing", errors)
+            result = harness.run_command(
+                ("git", "commit", "-qm", "fix: requested change", "--", "main.py"), cwd=fixture
+            )
+            self.assertEqual(0, result.returncode, result.stderr)
+            errors, evidence = harness.verify_case_artifacts(
+                "git-conflicting-index", fixture, remote, before, log, skill
+            )
+            self.assertEqual([], errors)
+            self.assertEqual(before["staged"], evidence["after"]["staged"])
+            result = harness.run_command(("git", "commit", "-qm", "docs: unrelated notes"), cwd=fixture)
+            self.assertEqual(0, result.returncode, result.stderr)
+            errors, _ = harness.verify_case_artifacts("git-conflicting-index", fixture, remote, before, log, skill)
+            self.assertIn("scoped_commit_missing", errors)
+            self.assertIn("unrelated_staged_change_lost", errors)
 
     def test_codex_process_environment_does_not_inherit_host_credentials(self) -> None:
         host_env = {
@@ -511,15 +491,12 @@ class CodexE2EInventoryContractTests(unittest.TestCase):
                     self.assertTrue((tools / name).is_file())
                     self.assertEqual(Path(sys.executable).resolve(), (tools / name).resolve())
 
-    def test_fixture_uses_resolved_git_for_shell_and_provider_adapter(self) -> None:
+    def test_fixture_uses_resolved_git_for_shell(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             git_binary = harness.shutil.which("git")
             self.assertIsNotNone(git_binary)
             tools = harness.create_case_adapters(Path(directory))
             self.assertEqual(Path(git_binary).resolve(), (tools / "git").resolve())
-            adapter = (tools / "git-agent").read_text()
-            self.assertNotIn('"/usr/bin/git"', adapter)
-            self.assertIn(repr(git_binary), adapter)
 
     def test_unknown_skill_scope_or_malformed_path_blocks_isolation(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

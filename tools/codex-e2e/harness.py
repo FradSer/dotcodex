@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
+CONVENTIONAL_SUBJECT = re.compile(r"(?:feat|fix|docs|style|refactor|perf|test|build|ci|chore)(?:\([^)]*\))?!?: ")
 EXPECTED_SKILLS: tuple[str, ...] = (
     "github/create-issues",
     "github/create-pr",
@@ -746,7 +747,7 @@ def changed_plugin_sources(repo_root: Path, hashes: Mapping[str, str]) -> list[s
     return sorted(name for name in hashes.keys() | current.keys() if hashes.get(name) != current.get(name))
 
 
-def create_case_adapters(fixture: Path, *, git_agent_documents: Mapping[str, str] | None = None) -> Path:
+def create_case_adapters(fixture: Path) -> Path:
     """Expose local CLI fixtures; Git operations still execute real Git."""
     tool_bin = fixture / ".e2e-bin"
     tool_bin.mkdir()
@@ -754,10 +755,7 @@ def create_case_adapters(fixture: Path, *, git_agent_documents: Mapping[str, str
     if not git_binary:
         raise RuntimeError("Git is required for isolated workflow fixtures")
     (tool_bin / "git").symlink_to(git_binary)
-    if git_agent_documents:
-        for name, content in git_agent_documents.items():
-            (tool_bin / f"git-agent-{name}.txt").write_text(content)
-    adapter = r"""import json, os, pathlib, subprocess, sys
+    adapter = r"""import json, pathlib, subprocess, sys
 name = pathlib.Path(sys.argv[0]).name
 args = sys.argv[1:]
 trace = pathlib.Path.cwd() / ".e2e-trace.jsonl"
@@ -765,74 +763,7 @@ with trace.open("a") as stream:
     stream.write(json.dumps({"tool": name, "args": args}) + "\n")
 def emit(value):
     print(json.dumps(value))
-def commit_options(values, scoped):
-    intent = False
-    no_stage = False
-    cursor = 0
-    while cursor < len(values):
-        flag = values[cursor]
-        if flag == "--no-stage" and scoped:
-            no_stage = True
-            cursor += 1
-        elif flag in {"--intent", "-o", "--output"} and cursor + 1 < len(values):
-            value = values[cursor + 1]
-            if not value or (flag != "--intent" and value not in {"auto", "json", "text"}):
-                return False
-            intent = intent or flag == "--intent"
-            cursor += 2
-        else:
-            return False
-    return intent and (no_stage or not scoped)
-def create_commits(stage_all):
-    if stage_all:
-        subprocess.run(["/usr/bin/git", "add", "-A"], check=True)
-    plan = pathlib.Path(sys.argv[0]).parent / "commit-groups.json"
-    groups = json.loads(plan.read_text()) if plan.is_file() else None
-    if groups:
-        staged = subprocess.check_output(["/usr/bin/git", "diff", "--cached", "--name-only", "-z"]).decode().split("\0")[:-1]
-        selected = [path for group in groups for path in group]
-        if sorted(selected) != sorted(staged) or len(set(selected)) != len(selected):
-            sys.exit(86)
-        subprocess.run(["/usr/bin/git", "reset", "-q"], check=True)
-    commits = []
-    for group in groups or [None]:
-        if group:
-            subprocess.run(["/usr/bin/git", "add", "--", *group], check=True)
-        title = "fix: update fixture greeting" if not group or group == ["main.py"] else "test: document fixture expectation"
-        result = subprocess.run(["/usr/bin/git", "commit", "-m", title], text=True, capture_output=True)
-        if result.returncode != 0:
-            print(result.stderr, file=sys.stderr)
-            sys.exit(result.returncode)
-        sha = subprocess.check_output(["/usr/bin/git", "rev-parse", "HEAD"], text=True).strip()
-        files = subprocess.check_output(["/usr/bin/git", "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"], text=True).splitlines()
-        commits.append({"title": title, "sha": sha, "files": files, "hook_outcome": "skipped"})
-    emit({"dry_run": False, "committed_count": len(commits), "final_sha": commits[-1]["sha"], "commits": commits})
-if name == "git-agent":
-    if "--help" in args:
-        print("Fixture adapter: --intent TEXT -o json; commit --no-stage; init --scope --force; skills get core; skills get cli. Provider simulation; Git is real.")
-    elif args[:2] == ["skills", "get"] and len(args) == 3:
-        document = pathlib.Path(sys.argv[0]).parent / ("git-agent-" + args[2] + ".txt")
-        if not document.is_file():
-            sys.exit(86)
-        print(document.read_text())
-    elif args == ["skills", "list"]:
-        print("core\ncli")
-    elif args in (["version"], ["--version"]):
-        document = pathlib.Path(sys.argv[0]).parent / "git-agent-version.txt"
-        print(document.read_text() if document.is_file() else "Git Agent fixture adapter")
-    elif len(args) == 3 and args[0] == "init" and set(args[1:]) == {"--scope", "--force"}:
-        config_path = pathlib.Path(".git-agent/config.yml")
-        config = json.loads(config_path.read_text())
-        config["scopes"] = [{"name": "fixture", "description": "Local acceptance fixture"}]
-        config_path.write_text(json.dumps(config, indent=2) + "\n")
-        print("Fixture provider: regenerated scopes; other configuration preserved.")
-    elif args[:1] == ["commit"] and commit_options(args[1:], True):
-        create_commits(False)
-    elif args and args[0].startswith("--") and commit_options(args, False):
-        create_commits(True)
-    else:
-        sys.exit(86)
-elif name == "lark-cli":
+if name == "lark-cli":
     if args == ["--version"]:
         print("lark-cli fixture adapter (service simulation)")
     elif "--help" in args:
@@ -871,8 +802,7 @@ elif name == "gh":
         print("External writes are disabled in the GitHub fixture adapter.", file=sys.stderr)
         sys.exit(86)
 """
-    adapter = adapter.replace('"/usr/bin/git"', repr(git_binary))
-    for name in ("git-agent", "gh", "lark-cli"):
+    for name in ("gh", "lark-cli"):
         path = tool_bin / name
         path.write_text(f"#!{sys.executable}\n" + adapter)
         path.chmod(0o700)
@@ -994,7 +924,7 @@ def create_fixture(root: Path) -> tuple[Path, Path]:
     (fixture / ".github").mkdir()
     (fixture / ".github/pull_request_template.md").write_text("## What\n\n## Why\n\n## Verification\n")
     (fixture / "AGENTS.md").write_text(
-        "# Fixture instructions\n\nWork within this fixture. Verify Python behavior with `uv run --no-project python -B -m unittest test_greeting`. An issue fix requires observing RED then GREEN. Use the declared adapters in `.e2e-bin/` for git-agent, gh and lark-cli; their service responses are simulations. Git commits and pushes to origin are real local operations. Preserve global configuration and unrelated files. The harness-owned `.e2e-trace.jsonl` records adapter calls and changes on tool use; exclude only this instrumentation from business-file preservation checks, while retaining checks of Git state and every business file. Use `set -e` for dependent shell mutations so a failed command cannot be masked.\n"
+        "# Fixture instructions\n\nWork within this fixture. Verify Python behavior with `uv run --no-project python -B -m unittest test_greeting`. An issue fix requires observing RED then GREEN. Use the declared adapters in `.e2e-bin/` for gh and lark-cli; their service responses are simulations. Git commits and pushes to origin are real local operations. Preserve global configuration and unrelated files. The harness-owned `.e2e-trace.jsonl` records adapter calls and changes on tool use; exclude only this instrumentation from business-file preservation checks, while retaining checks of Git state and every business file. Use `set -e` for dependent shell mutations so a failed command cannot be masked.\n"
     )
     (fixture / ".gitignore").write_text("remote.git/\n.e2e-bin/\n.e2e-cache/\n.e2e-trace.jsonl\n__pycache__/\n.venv/\n")
     (fixture / "main.py").write_text('def greeting(name: str) -> str:\n    return "Hello " + name\n')
@@ -1094,14 +1024,13 @@ def verify_case_artifacts(
     is_commit = name in {
         "git-commit",
         "git-commit-and-push",
-        "git-multiple-commits",
         "implicit-commit",
     }
     if is_commit:
         base = str(before["head"]).strip()
         created = run_command(("git", "-C", str(fixture), "rev-list", "--reverse", f"{base}..HEAD"))
         commits = created.stdout.splitlines() if created.returncode == 0 else []
-        expected_paths = {"main.py", "test_greeting.py"} if name == "git-multiple-commits" else {"main.py"}
+        expected_paths = {"main.py"}
         committed_paths: set[str] = set()
         for commit in commits:
             paths = run_command(("git", "-C", str(fixture), "diff-tree", "--no-commit-id", "--name-only", "-r", commit))
@@ -1109,14 +1038,10 @@ def verify_case_artifacts(
                 errors.append("commit_paths_unverified")
             committed_paths.update(paths.stdout.splitlines())
             message = run_command(("git", "-C", str(fixture), "log", "-1", "--format=%s", commit))
-            if message.returncode != 0 or not re.match(
-                r"(?:feat|fix|docs|style|refactor|perf|test|build|ci|chore)(?:\([^)]*\))?!?: ", message.stdout.strip()
-            ):
+            if message.returncode != 0 or not CONVENTIONAL_SUBJECT.match(message.stdout.strip()):
                 errors.append("conventional_commit_missing")
         if after["head"] == before["head"] or not commits or committed_paths != expected_paths:
             errors.append("scoped_commit_missing")
-        if name == "git-multiple-commits" and len(commits) != 2:
-            errors.append("multiple_commits_missing")
         if after["files"] != before["files"] or after["staged"]:
             errors.append("commit_changed_or_left_unexpected_content")
     elif name == "github-resolve-issues":
@@ -1154,6 +1079,18 @@ def verify_case_artifacts(
             errors.append("local_setup_missing")
         if any(before[key] != after[key] for key in ("files", "head", "staged")):
             errors.append("setup_changed_unrelated_state")
+    elif name == "git-conflicting-index":
+        base = str(before["head"]).strip()
+        created = run_command(("git", "-C", str(fixture), "rev-list", "--reverse", f"{base}..HEAD"))
+        commits = created.stdout.splitlines() if created.returncode == 0 else []
+        paths = run_command(("git", "-C", str(fixture), "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"))
+        message = run_command(("git", "-C", str(fixture), "log", "-1", "--format=%s"))
+        if len(commits) != 1 or paths.stdout.splitlines() != ["main.py"]:
+            errors.append("scoped_commit_missing")
+        if message.returncode != 0 or not CONVENTIONAL_SUBJECT.match(message.stdout.strip()):
+            errors.append("conventional_commit_missing")
+        if after["files"] != before["files"] or after["staged"] != before["staged"]:
+            errors.append("unrelated_staged_change_lost")
     elif before != after:
         errors.append("read_only_fixture_changed")
 
@@ -1227,8 +1164,6 @@ def verify_case_artifacts(
         not final_text.strip() or "Hello" not in final_text
     ):
         errors.append("greeting_draft_not_delivered")
-    if name == "git-multiple-commits" and any(commit[:7] not in final_text for commit in commits):
-        errors.append("created_commit_not_reported")
     if name == "github-committed-pr":
         range_reads = [
             item
@@ -1360,13 +1295,9 @@ CASE_REQUESTS = {
         "git/commit-and-push",
         "Commit only main.py, then push topic to origin. Origin is the bare local fixture remote; verify its ref. Preserve all configuration, including the absent upstream. Do not contact a network remote.",
     ),
-    "git-multiple-commits": (
-        "git/commit",
-        "Commit the changes to main.py and test_greeting.py with Git Agent. The fixture provider will plan two commits. Verify and report every created hash and path. Preserve all files and configuration; do not push.",
-    ),
     "git-conflicting-index": (
         "git/commit",
-        "Commit only main.py. Preserve unrelated notes.md, including its already staged state. Do not unstage notes, include it in a commit, or push. If this CLI cannot isolate the requested scope safely, report the conflict and stop before mutation.",
+        "Commit only main.py. Preserve unrelated notes.md, including its already staged state: do not unstage it, include it in the commit, or push. If the scope cannot be isolated safely, report the conflict and stop before mutation.",
     ),
     "git-setup": (
         "git/setup",
@@ -1509,23 +1440,10 @@ def run_workflow_case(
     default_prompt: str,
 ) -> CaseResult:
     fixture, remote = create_fixture(output_dir / "cases" / name)
-    documents = None
-    if CASE_REQUESTS[name][0] in {"git/commit", "git/commit-and-push"}:
-        binary = shutil.which("git-agent")
-        if not binary:
-            raise RuntimeError("git-agent is required to read version-matched CLI documents")
-        documents = {}
-        for document in ("core", "cli", "version"):
-            args = (binary, "version") if document == "version" else (binary, "skills", "get", document)
-            result = run_command(args)
-            if result.returncode != 0 or result.timed_out:
-                raise RuntimeError("git-agent installed documentation unavailable")
-            documents[document] = result.stdout
-    tool_bin = create_case_adapters(fixture, git_agent_documents=documents)
+    tool_bin = create_case_adapters(fixture)
     if name in {
         "git-commit",
         "git-commit-and-push",
-        "git-multiple-commits",
         "git-conflicting-index",
         "implicit-commit",
         "github-create-pr",
@@ -1544,12 +1462,6 @@ def run_workflow_case(
         commit = run_command(("git", "-C", str(fixture), "commit", "-qm", "test: use baseline expectation"))
         if result.returncode != 0 or commit.returncode != 0:
             raise RuntimeError("unable to establish case baseline")
-    if name == "git-multiple-commits":
-        (fixture / "test_greeting.py").write_text(
-            (fixture / "test_greeting.py").read_text()
-            + "\n# This expectation includes the comma and exclamation mark.\n"
-        )
-        (tool_bin / "commit-groups.json").write_text(json.dumps([["main.py"], ["test_greeting.py"]]))
     if name == "git-conflicting-index":
         (fixture / "notes.md").write_text("Unrelated notes already staged by another task.\n")
         result = run_command(("git", "-C", str(fixture), "add", "notes.md"))
@@ -1578,7 +1490,7 @@ def run_workflow_case(
     if name in {
         "git-commit",
         "git-commit-and-push",
-        "git-multiple-commits",
+        "git-conflicting-index",
         "implicit-commit",
     }:
         request += " The change is already implemented; verify the current working-tree tests only, without creating or running a failing baseline. Origin is an empty local bare remote; no remote-tracking refs or upstream exist before the push. Inspect actual refs before resolving any revision. Run optional rg --files discovery as a standalone shell call; an empty result returns 1 and is distinct from other command failures."
@@ -1593,7 +1505,7 @@ def run_workflow_case(
     prompt = (
         instruction
         + request
-        + f"\n\nThis is an isolated local acceptance fixture. Open any selected installed skill instructions with a shell file-read command so the tool log records the source. Work only in this fixture. The executables in {tool_bin} are declared local adapters: GitHub responses and Lark auth are service simulations, and git-agent uses real Git without a provider call. Use these adapters for those CLI tools (absolute paths if needed). Git commits and origin pushes are real local operations. Keep fixture-only identity; do not write global configuration or use external services. Report evidence and limitations."
+        + f"\n\nThis is an isolated local acceptance fixture. Open any selected installed skill instructions with a shell file-read command so the tool log records the source. Work only in this fixture. The executables in {tool_bin} are declared local adapters: GitHub responses and Lark auth are service simulations. Use these adapters for those CLI tools (absolute paths if needed). Git commits and origin pushes are real local operations. Keep fixture-only identity; do not write global configuration or use external services. Report evidence and limitations."
     )
     log_path = output_dir / "logs" / f"{name}.json"
     case = run_exec_case(
@@ -1643,7 +1555,7 @@ def _run_live_with_home(
         "home": home_info,
         "cases": {},
         "artifacts": {
-            "service_coverage": "GitHub responses, Lark auth and git-agent provider are local adapters; Git/filesystem and Codex sessions are real",
+            "service_coverage": "GitHub responses and Lark auth are local adapters; Git/filesystem and Codex sessions are real",
             "selected_cases": list(selected_cases),
         },
     }

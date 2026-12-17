@@ -31,7 +31,7 @@ codex plugin add lark@frad-dotcodex
 
 The Lark plugin requires an authenticated `lark-cli` for operations against Lark or Feishu. GitHub workflows require GitHub CLI authentication when they interact with GitHub.
 
-Installation uses `ON_USE` authentication policy: CLI authentication is checked when a service operation is requested. Git workflows use `git-agent` when available and standard Git as a scoped fallback only when applicable hooks permit it. PR polling additionally requires `jq` and `uv`.
+Installation uses `ON_USE` authentication policy: CLI authentication is checked when a service operation is requested. PR polling additionally requires `jq` and `uv`.
 
 Start a new Codex task after installing or updating a plugin so the task loads the current skills.
 
@@ -138,7 +138,7 @@ Run independent real Codex sessions after local checks:
 uv run --locked python tools/codex-e2e/harness.py --live --timeout-seconds 300
 ```
 
-The harness freezes current plugin sources without local caches, installs all five plugins into a private temporary Codex home, verifies cached resources and app-server discovery, and runs the selected workflows in fresh sessions. It retains the report and logs outside the repository. Git commits and local pushes are real; GitHub responses, Lark authentication and git-agent provider behavior are local adapters. The [E2E guide](docs/codex-e2e.md) defines the exact coverage and evidence rules.
+The harness freezes current plugin sources without local caches, installs all five plugins into a private temporary Codex home, verifies cached resources and app-server discovery, and runs the selected workflows in fresh sessions. It retains the report and logs outside the repository. Git commits and local pushes are real; GitHub responses and Lark authentication are local adapters. The [E2E guide](docs/codex-e2e.md) defines the exact coverage and evidence rules.
 
 The [2026-10-09 validation record](docs/codex-validation-2026-10-09.md) records the validated CLI, upstream refresh and independent rerun for the five plugins and ten skills that existed at that date.
 The [2026-10-03–04 validation record](docs/codex-validation-2026-10-03.md) records the changes, checks and coverage limits.
