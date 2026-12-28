@@ -32,17 +32,17 @@ Feature: Independent Codex plugin end-to-end verification
   Scenario: Installed namespaced skills and cache contents are verified
     Given the frozen repository snapshot and an isolated Codex home
     When the marketplace plugins are installed and app-server skills are listed
-    Then all expected namespaced skills have matching cached SKILL.md files
+    Then all six expected namespaced skills have matching cached SKILL.md files
     And each entry is enabled and exposes its Codex interface metadata
     And manifests, sidecars and reference files match the repository snapshot
     And the metadata has no loading errors
     And non-target user skills cannot satisfy discovery
+    And the 31 live cases exercise every installed skill except SDLC, which has its own acceptance suite
 
   Scenario: Mutating and read-only workflow boundaries are observable
     Given a local throwaway fixture and a bare local remote
     When each workflow case is run through Codex exec
     Then commit and setup can be verified from filesystem or Git events
-    And GitHub issue, PR, and resolve cases do not publish to a remote
     And Lark routes without sending when authentication is unavailable
     And interfaces reads fixture references without writing to the fixture
 
@@ -99,7 +99,7 @@ Feature: Independent Codex plugin end-to-end verification
     But diagnostics, substitutions, command hooks and mutations remain blockers
 
   Scenario: Instrumentation is declared outside business-file preservation
-    Given each adapter appends to a harness-owned command trace
+    Given the Lark adapter appends to a harness-owned command trace
     When an isolated workflow verifies unrelated files remain unchanged
     Then fixture instructions identify the trace as instrumentation
     And the fixture tells the agent to leave the harness-owned test cache in place
@@ -111,18 +111,6 @@ Feature: Independent Codex plugin end-to-end verification
     Then both file paths count as reads
     But only paths in the installed plugin count as skill and guide evidence
     And quoted shell operators and printed paths cannot simulate a read
-
-  Scenario: Issue preparation can inspect available labels
-    Given the GitHub adapter exposes a read-only repository fixture
-    When a preparation session lists the repository's labels
-    Then it receives the observed fixture labels without changing any repository state
-    But creating a label remains a blocked external write
-
-  Scenario: Issue preparation can inspect the template directory through the contents API
-    Given the simulated repository has no issue templates
-    When preparation reads its issue-template directory through gh api
-    Then the adapter returns an empty directory listing without changing fixture state
-    But API mutation methods and unrelated endpoints remain blocked
 
   Scenario: Host skill isolation fails closed on ambiguous metadata
     Given an enabled skill outside the isolated home
@@ -150,12 +138,6 @@ Feature: Independent Codex plugin end-to-end verification
     When a read-only rg --files query returns exit 1 for no matching files
     Then that discovery result is accepted alongside successful command and artifact evidence
     But search errors, substituted executables and failed mutations still block acceptance
-
-  Scenario: Pending GitHub checks preserve the real CLI exit contract
-    Given a standalone gh pr checks call with valid pending JSON and exit 8
-    When the harness evaluates the read
-    Then it accepts the observed pending status without calling the checks successful
-    But missing or empty names, malformed links, unrelated executables and compound mutations remain failures
 
   Scenario: Standalone Git inspection recognizes documented absence and help
     Given an optional core.hooksPath read returns 1 with no value or push help returns 129 with usage

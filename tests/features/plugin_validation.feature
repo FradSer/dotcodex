@@ -1,6 +1,11 @@
 Feature: Current Codex plugin compatibility
   Plugins must load predictably and retain their contracts when installed from a clone.
 
+  Scenario: Only supported plugins ship
+    Given the local marketplace and plugin directory
+    When their contents are compared
+    Then both contain only sdlc, git, lark and interfaces
+
   Scenario: Skill invocation is deliberate
     Given every discoverable skill in the marketplace
     When its Codex metadata is validated

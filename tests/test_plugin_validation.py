@@ -38,6 +38,12 @@ class PluginValidationTests(unittest.TestCase):
                         with self.subTest(skill=skill, target=target):
                             self.assertTrue((skill.parent / target.split("#")[0]).exists())
 
+    def test_marketplace_contains_only_supported_plugins(self) -> None:
+        catalog = load_json((ROOT / ".agents/plugins/marketplace.json").read_text())
+        expected = ["sdlc", "git", "lark", "interfaces"]
+        self.assertEqual(expected, [entry["name"] for entry in catalog["plugins"]])
+        self.assertEqual(set(expected), {path.name for path in (ROOT / "plugins").iterdir() if path.is_dir()})
+
     def test_current_plugins_are_valid(self) -> None:
         self.assertEqual([], validate_repository(ROOT))
 

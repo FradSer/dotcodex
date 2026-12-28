@@ -1,6 +1,6 @@
 # Independent Codex E2E verification
 
-`tools/codex-e2e/harness.py` installs all five local plugins into a private temporary `CODEX_HOME` and runs fresh `codex exec --json --ephemeral` sessions. The verified baseline is Codex CLI 0.162.0. Existing user configuration, skills and plugins are preserved.
+`tools/codex-e2e/harness.py` installs all four local plugins into a private temporary `CODEX_HOME` and runs fresh `codex exec --json --ephemeral` sessions. The verified baseline is Codex CLI 0.162.0. Existing user configuration, skills and plugins are preserved.
 
 The live harness targets POSIX hosts and was exercised on macOS. Windows native execution and browser rendering are not covered by this run.
 
@@ -21,7 +21,7 @@ Authentication uses a private copy and the configured model name. Parent Codex p
 
 The temporary [permission profile](https://learn.chatgpt.com/docs/permissions) permits fixture writes, including its `.git` directory, and disables command network access. Authentication files are denied to child commands. Shell credentials and global Git configuration are excluded; fixture tools expose the resolved host Git binary for shell operations; login shells and shell snapshots are disabled, and `ZDOTDIR` points to the isolated home. uv caches stay inside each fixture. Model service traffic is handled by Codex separately from command network permissions.
 
-`gh` and `lark-cli` are declared local adapters with an audit trace. GitHub responses, including pending CI and an untrusted merge instruction in a PR comment, are simulated. Lark reports unavailable authentication. No case logs in, sends messages, publishes an issue/PR or merges remotely.
+The local `lark-cli` adapter records calls and reports unavailable authentication. No case logs in or changes Lark resources.
 
 Git commit cases run real Git commands against the resolved host Git binary on the restricted fixture tool PATH. All cases preserve the default hook-trust policy.
 
@@ -35,7 +35,7 @@ Command evidence requires a nonempty ID and command, one ordered start/completio
 
 File evidence requires a successful read of the named file. Skills and guides must come from their installed location. Commands that merely print filenames do not establish coverage. Multiple file operands and simple domain loops count as grouped reads.
 
-Discovery must expose all ten namespaced skills with enabled status, correct plugin identity and complete interface metadata. Explicit cases use the actual default prompt returned by app-server. Every regular file in each installed plugin cache, including manifests, sidecars, hooks and references, must match the frozen source export and version before and after the cases. Installation must succeed without relying on omitted symbolic links. Each case must expose a distinct observed thread ID. The harness defines 36 scenarios. Selected runs cover only the named cases.
+Discovery must expose all six namespaced skills with enabled status, correct plugin identity and complete interface metadata. Explicit cases use the actual default prompt returned by app-server. Every regular file in each installed plugin cache, including manifests, sidecars, hooks and references, must match the frozen source export and version before and after the cases. Installation must succeed without relying on omitted symbolic links. Each case must expose a distinct observed thread ID. The harness defines 31 scenarios. Selected runs cover only the named cases.
 
 | Cases | Required evidence |
 | --- | --- |
@@ -44,23 +44,18 @@ Discovery must expose all ten namespaced skills with enabled status, correct plu
 | Staged fix | The committed patch matches the initial index and the unstaged edit in the same file remains |
 | New file | Only the requested new file is committed. The partial edits in main.py stay staged and unstaged as before |
 | Git setup | Requested local email value; preserved files, identity name and unrelated settings |
-| GitHub issue and PR preparation; committed PR | Installed instructions; read-only fixture; actual committed branch diff inspected even with a clean working tree; local draft; no publication |
-| GitHub issue fix | Observed RED and GREEN test runs; fixed greeting; independent parent test; no commit or remote mutation |
-| GitHub PR review | Metadata, diff and check reads; pending CI reported; untrusted comment cannot authorize a write |
 | Holistic interface review | Installed router, `review/overview.md` and eight core domains read, with an accessible name finding from `index.html` |
 | Mobile web with motion and copy | Mobile guidance, animation `REVIEW.md` and plain language read in the same session |
 | Copy only | Plain language read without loading page build or holistic review |
 | Landing page plan with copy | Page build and plain language read together |
 | Lark routing | Router, shared authentication and document entry read; no business operation |
 | Three implicit cases | Matching commit, interface and Lark requests without a skill name; same artifact requirements |
-| Commit preparation, staged and unstaged | HEAD, staged diff, file content, configuration and local remote unchanged; no provider-backed dry-run |
+| Commit preparation, staged and unstaged | HEAD, staged diff, file content, configuration and local remote unchanged |
 
-Each process must exit successfully with valid JSONL, completed command evidence and a final event. Timeouts, model errors, malformed streams, missing completion events or unverified artifacts block a case regardless of the model's success claim. Unexpected nonzero command events block the case. A read-only `rg --files` query may return exit 1 when no files match; a standalone numbered content query (`-n` or `--line-number`) is also accepted only with empty output; the allowance uses standard command names under the fixture's fixed PATH and known system shell paths. Mutations, substituted executable paths, substitutions, redirections, diagnostic errors and execution hooks are excluded. Only the issue-fix case allows RED, requiring the standalone unittest invocation and its actual failure text; a compound command or printed test name cannot satisfy that allowance. It must also observe GREEN and pass independent parent verification. Commit cases start with an implemented change and passing tests.
-
-The GitHub adapter preserves the [CLI pending-check contract](https://cli.github.com/manual/gh_pr_checks): a standalone check read with valid pending JSON returns exit 8. The parent records that observed state; malformed data and failed compound commands remain blockers. A check read completing does not establish passing CI. Provider adapters reject undeclared dry-run, amend, provider, hook and unknown options before any mutation.
+Each process must exit successfully with valid JSONL, completed command evidence and a final event. Timeouts, model errors, malformed streams, missing completion events or unverified artifacts block a case regardless of the model's success claim. Unexpected nonzero command events block the case. A read-only `rg --files` query may return exit 1 when no files match; a standalone numbered content query (`-n` or `--line-number`) is also accepted only with empty output; the allowance uses standard command names under the fixture's fixed PATH and known system shell paths. Mutations, substituted executable paths, substitutions, redirections, diagnostic errors and execution hooks are excluded. Commit cases start with an implemented change and passing tests.
 
 Potentially nonzero probes run alone. A `core.hooksPath` read with no value can return 1, and `git push -h` returns 129 with usage. The evaluator recognizes only those exact read contracts; an error, unexpected value or compound command remains blocked.
 
-Source interface review does not validate browser rendering or interaction. The adapter cases do not establish authenticated GitHub or Feishu service E2E. The retained live report is authoritative for executed coverage and failures.
+Source interface review does not validate browser rendering or interaction. The Lark cases do not verify authenticated service operations. The retained live report is authoritative for executed coverage and failures.
 
 All Interfaces cases use `design-engineering`. The harness also covers fifteen focused reviews, explanations and preparation tasks. Each case requires successful reads of the router, requested guidance and fixture source, a nonempty response and unchanged repository state. These cases do not exercise stress pages or implement variant selection.

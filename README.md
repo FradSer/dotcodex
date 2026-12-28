@@ -1,20 +1,19 @@
 # Frad's Codex plugins
 
-A local Codex marketplace containing focused Git, GitHub, SDLC, interface-design, and Lark/Feishu workflow skills.
+A local Codex marketplace containing focused Git, SDLC, interface-design, and Lark/Feishu workflow skills.
 
 ## Plugins
 
 | Plugin | Purpose | Skills |
 | --- | --- | --- |
 | `git` | Conventional commits, push workflows, and repository setup | `commit`, `commit-and-push`, `setup` |
-| `github` | Issue and pull-request workflows with validation gates | `create-issues`, `resolve-issues`, `create-pr`, `review-pr` |
 | `sdlc` | Intent-to-maintain SDLC with artifact and approval gates | `sdlc` |
 | `interfaces` | Interface quality, motion, imagery and design engineering taste | `design-engineering` (Jakub, Emil and design taste reference workflows) |
 | `lark` | Router for Lark/Feishu CLI workflows | `lark` |
 
 The marketplace definition is [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json). Each plugin owns its manifest under `plugins/<name>/.codex-plugin/plugin.json`.
 
-The validated compatibility baseline is **Codex CLI 0.162.0** (released 2026-10-08, validated 2026-10-09), checked against the [official changelog](https://learn.chatgpt.com/docs/changelog), [plugin documentation](https://developers.openai.com/plugins/build/plugins) and [skill metadata reference](https://learn.chatgpt.com/docs/build-skills). The SDLC intent checks below ran on the newer Codex CLI 0.163.0 (2026-10-15). Each of the ten skills includes `agents/openai.yaml` with its display metadata, prompt and invocation policy. Commit, SDLC, Lark routing and interface guidance may match requests implicitly; specialized interface modes run only when requested; other repository workflows require explicit invocation. Preparing or reviewing a workflow preserves its state until the user requests execution.
+The validated compatibility baseline is **Codex CLI 0.162.0** (released 2026-10-08, validated 2026-10-09), checked against the [official changelog](https://learn.chatgpt.com/docs/changelog), [plugin documentation](https://developers.openai.com/plugins/build/plugins) and [skill metadata reference](https://learn.chatgpt.com/docs/build-skills). The SDLC intent checks below ran on the newer Codex CLI 0.163.0 (2026-10-15). Each of the six skills includes `agents/openai.yaml` with its display metadata, prompt and invocation policy. Commit, SDLC, Lark routing and interface guidance may match requests implicitly. Request specialized interface modes explicitly. The Git setup and commit-and-push skills require explicit invocation. Preparing or reviewing a workflow preserves its state until the user requests execution.
 
 ## Install locally
 
@@ -23,15 +22,12 @@ From a clone of this repository:
 ```bash
 codex plugin marketplace add "$PWD"
 codex plugin add git@frad-dotcodex
-codex plugin add github@frad-dotcodex
 codex plugin add sdlc@frad-dotcodex
 codex plugin add interfaces@frad-dotcodex
 codex plugin add lark@frad-dotcodex
 ```
 
-The Lark plugin requires an authenticated `lark-cli` for operations against Lark or Feishu. GitHub workflows require GitHub CLI authentication when they interact with GitHub.
-
-Installation uses `ON_USE` authentication policy: CLI authentication is checked when a service operation is requested. PR polling additionally requires `jq` and `uv`.
+The Lark plugin requires an authenticated `lark-cli` for operations against Lark or Feishu. The `ON_USE` policy checks authentication when a service operation is requested.
 
 Start a new Codex task after installing or updating a plugin so the task loads the current skills.
 
@@ -138,7 +134,7 @@ Run independent real Codex sessions after local checks:
 uv run --locked python tools/codex-e2e/harness.py --live --timeout-seconds 300
 ```
 
-The harness freezes current plugin sources without local caches, installs all five plugins into a private temporary Codex home, verifies cached resources and app-server discovery, and runs the selected workflows in fresh sessions. It retains the report and logs outside the repository. Git commits and local pushes are real; GitHub responses and Lark authentication are local adapters. The [E2E guide](docs/codex-e2e.md) defines the exact coverage and evidence rules.
+The harness freezes current plugin sources without local caches, installs all four plugins into a private temporary Codex home, verifies cached resources and app-server discovery, and runs the selected workflows in fresh sessions. It retains the report and logs outside the repository. Git commits and pushes run against local fixtures. A local adapter simulates unavailable Lark authentication. The [E2E guide](docs/codex-e2e.md) defines the exact coverage and evidence rules.
 
 The [single-router and rendered-test record](docs/interfaces-router-validation-2026-10-04.md) records the single-router architecture before the design engineering merge.
 The [combined design engineering record](docs/interfaces-design-engineering-validation-2026-10-04.md) covers the design engineering merge.

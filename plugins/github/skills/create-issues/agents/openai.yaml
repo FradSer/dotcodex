@@ -1,6 +1,0 @@
-interface:
-  display_name: GitHub Issues
-  short_description: Draft or create a GitHub issue.
-  default_prompt: "$github:create-issues Draft or create the requested GitHub issue."
-policy:
-  allow_implicit_invocation: false

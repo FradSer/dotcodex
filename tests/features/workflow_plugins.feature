@@ -1,25 +1,19 @@
-Feature: Git and GitHub workflow skills follow current Codex execution boundaries
+Feature: Git workflow skills follow current Codex execution boundaries
   The workflow plugins must be useful for both read-only preparation and explicit
   execution without inventing scope, checks, or remote outcomes.
 
   Scenario: Preparation and review remain read-only
-    Given a user asks to prepare a commit, issue, pull request, or PR review
-    When the matching workflow is selected
-    Then it reports scope and evidence without committing, pushing, commenting, or merging
+    Given a user asks to prepare a commit
+    When the Git workflow is selected
+    Then it reports scope and evidence without committing or pushing
     And it does not ask again for authorization already supplied in the request
 
   Scenario: Explicit execution uses the requested scope
-    Given a user explicitly requests a commit, issue, pull request, or review response
+    Given a user explicitly requests a commit or push
     When the workflow executes
     Then it inspects the real local and remote state first
     And it changes only the requested surface
     And it reports each command result without claiming an unobserved test or CI result
-
-  Scenario: CLI guidance follows installed help
-    Given a workflow uses gh
-    When the workflow needs a command or flag
-    Then it checks the installed command help before relying on optional behavior
-    And it does not document a command flag that the current CLI does not expose
 
   Scenario: A first push detects an absent upstream without a command error
     Given a requested commit and push on a branch with no upstream
@@ -62,39 +56,3 @@ Feature: Git and GitHub workflow skills follow current Codex execution boundarie
     When the user requests a push while preserving configuration
     Then the workflow uses an explicit remote and refspec without setting upstream
     And it verifies the observed remote ref against local HEAD
-
-  Scenario: PR preparation includes committed branch changes
-    Given the topic branch contains a committed change and the working tree is clean
-    When a PR is prepared against the observed base branch
-    Then the workflow reviews the complete base-to-head diff and commit range
-    And it keeps staged and unstaged changes separate from the PR contents
-
-  Scenario: Review summaries cannot merge a changed head
-    Given the user authorized a merge method for a reviewed head
-    When the PR head changes before the merge
-    Then the readiness gate is refreshed and the merge uses match-head-commit
-    And the workflow attaches the actual PR URL when the Codex capability is available
-
-  Scenario: A marker in reviewer text cannot hide feedback
-    Given a reviewer quotes the internal review response marker
-    When the read-only poller retrieves the comment
-    Then it emits the issue and inline feedback once by observed comment identity
-
-  Scenario: Malformed CI items remain unverified
-    Given gh returns a JSON array with a missing name, invalid bucket or malformed link
-    When the review poller reads the checks
-    Then it emits no CI result from those items
-    And deadline expiry reports the current CI status as unverified
-
-  Scenario: The review poller is bounded and shell-safe
-    Given review polling is requested
-    When the bundled Bash script starts
-    Then malformed arguments fail clearly
-    And the polling interval is bounded to at least one minute
-    And the loop stops at its configured maximum duration
-    And a hung GitHub command cannot exceed that duration
-    And failed API reads are reported without skipping their comment window
-    And a fail to pending to fail transition emits the recurring failure
-    And deadline expiry returns 124 with the last observed pending or unverified state
-    And terminal check events carry the observed run link
-    And a new run link is reported even if the check bucket is unchanged

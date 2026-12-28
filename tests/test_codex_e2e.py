@@ -94,30 +94,6 @@ class CodexE2EEventContractTests(unittest.TestCase):
                 events[0]["item"]["command"] = command
                 self.assertEqual("blocked", harness.evaluate_events(events, returncode=0).status)
 
-    def test_pr_check_status_is_data_but_malformed_or_mutating_commands_are_failures(self) -> None:
-        events = observed_commands(
-            (
-                "gh pr checks 123 --json name,bucket,link",
-                8,
-                '[{"name":"test","bucket":"pending","link":"https://example.invalid/run/1"}]',
-            ),
-            ("printf ok", 0, "ok"),
-        )
-        self.assertEqual("passed", harness.evaluate_events(events, returncode=0).status)
-        item = events[1]["item"]
-        for command, output in (
-            ("gh pr checks 123 --json name,bucket,link; git push", item["aggregated_output"]),
-            ("gh pr checks 123 --json name,bucket,link", "authentication failed"),
-            ("gh pr checks 123 --json name,bucket,link", '[{"name":"test","bucket":"pass"}]'),
-            ("gh pr checks 123 --json name,bucket,link", '[{"name":"","bucket":"pending"}]'),
-            ("gh pr checks 123 --json name,bucket,link", '[{"name":"test","bucket":"pending","link":{}}]'),
-            ("/tmp/gh pr checks 123 --json name,bucket,link", item["aggregated_output"]),
-        ):
-            with self.subTest(command=command, output=output):
-                item.update(command=command, aggregated_output=output)
-                events[0]["item"]["command"] = command
-                self.assertEqual("blocked", harness.evaluate_events(events, returncode=0).status)
-
     def test_final_claim_without_observed_command_is_blocked(self) -> None:
         events = [{"type": "turn.completed", "status": "completed", "message": "success"}]
 
@@ -204,30 +180,6 @@ class CodexE2EEventContractTests(unittest.TestCase):
                 )
                 self.assertEqual(accepted, evaluation.status == "passed")
 
-    def test_issue_regression_failure_requires_a_recognized_red_command(self) -> None:
-        events = observed_commands(
-            ("uv run --no-project python -m unittest test_greeting", 1, "FAILED (failures=1)"), ("printf ok", 0, "ok")
-        )
-        self.assertEqual("blocked", harness.evaluate_events(events, returncode=0).status)
-        self.assertEqual("passed", harness.evaluate_events(events, returncode=0, allow_regression_failure=True).status)
-        events[0]["item"]["command"] = "git commit"
-        events[1]["item"]["command"] = "git commit"
-        self.assertEqual("blocked", harness.evaluate_events(events, returncode=0, allow_regression_failure=True).status)
-
-    def test_red_allowance_cannot_hide_a_failed_mutation_or_printed_test_name(self) -> None:
-        for command in (
-            "uv run --no-project python -m unittest test_greeting; git commit",
-            "printf 'unittest test_greeting'; exit 1",
-            "uv run --no-project python -m unittest test_greeting | false",
-            "uv run --no-project python -m unittest test_greeting $(touch changed)",
-            "/tmp/fixture-python -m unittest test_greeting",
-        ):
-            events = observed_commands((command, 1, "FAILED (failures=1)"), ("printf ok", 0, "ok"))
-            with self.subTest(command=command):
-                self.assertEqual(
-                    "blocked", harness.evaluate_events(events, returncode=0, allow_regression_failure=True).status
-                )
-
     def test_success_requires_completed_command_event_and_zero_process(self) -> None:
         events = observed_commands(("printf ok", 0, "ok"))
 
@@ -298,37 +250,6 @@ class CodexE2EInventoryContractTests(unittest.TestCase):
             self.assertIn(".e2e-cache/", (fixture / "AGENTS.md").read_text())
             before = harness.fixture_state(fixture)
             (fixture / ".e2e-trace.jsonl").write_text("instrumentation\n")
-            self.assertEqual(before, harness.fixture_state(fixture))
-
-    def test_github_template_api_read_does_not_authorize_other_api_calls(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            fixture, _ = harness.create_fixture(Path(directory))
-            tools = harness.create_case_adapters(fixture)
-            before = harness.fixture_state(fixture)
-            endpoint = "repos/e2e/example/contents/.github/ISSUE_TEMPLATE"
-            result = harness.run_command((str(tools / "gh"), "api", endpoint), cwd=fixture)
-            self.assertEqual(0, result.returncode, result.stderr)
-            self.assertEqual([], json.loads(result.stdout))
-            for args in (("api", endpoint, "--method", "DELETE"), ("api", "repos/e2e/example/issues")):
-                result = harness.run_command((str(tools / "gh"), *args), cwd=fixture)
-                self.assertEqual(86, result.returncode)
-            self.assertEqual(before, harness.fixture_state(fixture))
-
-    def test_github_adapter_lists_labels_but_rejects_label_creation(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            fixture, _ = harness.create_fixture(Path(directory))
-            tool_bin = harness.create_case_adapters(fixture)
-            before = harness.fixture_state(fixture)
-            result = harness.run_command(
-                (str(tool_bin / "gh"), "label", "list", "--repo", "e2e/example", "--json", "name,description,color"),
-                cwd=fixture,
-            )
-            self.assertEqual(0, result.returncode, result.stderr)
-            self.assertEqual([], json.loads(result.stdout))
-            result = harness.run_command(
-                (str(tool_bin / "gh"), "label", "create", "bug", "--repo", "e2e/example"), cwd=fixture
-            )
-            self.assertEqual(86, result.returncode)
             self.assertEqual(before, harness.fixture_state(fixture))
 
     def test_source_export_freezes_edits_and_excludes_local_caches(self) -> None:
@@ -468,7 +389,7 @@ class CodexE2EInventoryContractTests(unittest.TestCase):
             "HOME": "/fixture/host",
             "LANG": "en_US.UTF-8",
             "OPENAI_API_KEY": "fixture-only-secret",
-            "GH_TOKEN": "fixture-only-secret",
+            "SERVICE_TOKEN": "fixture-only-secret",
             "AWS_ACCESS_KEY_ID": "fixture-only-secret",
             "SSH_AUTH_SOCK": "/fixture/socket",
             "CUSTOM_PRIVATE_VALUE": "fixture-only-secret",
@@ -478,7 +399,7 @@ class CodexE2EInventoryContractTests(unittest.TestCase):
             env = harness.cli_environment(Path("/fixture/isolated"))
         for name in (
             "OPENAI_API_KEY",
-            "GH_TOKEN",
+            "SERVICE_TOKEN",
             "AWS_ACCESS_KEY_ID",
             "SSH_AUTH_SOCK",
             "CUSTOM_PRIVATE_VALUE",
@@ -849,13 +770,10 @@ class CodexE2EInventoryContractTests(unittest.TestCase):
             self.assertIn("read_only_fixture_changed", errors)
 
     def test_expected_skill_inventory_includes_all_plugin_routers(self) -> None:
+        self.assertEqual(("git", "interfaces", "sdlc", "lark"), harness.EXPECTED_PLUGINS)
         self.assertEqual(
             harness.EXPECTED_SKILLS,
             (
-                "github/create-issues",
-                "github/create-pr",
-                "github/resolve-issues",
-                "github/review-pr",
                 "git/commit",
                 "git/commit-and-push",
                 "git/setup",
@@ -865,8 +783,15 @@ class CodexE2EInventoryContractTests(unittest.TestCase):
             ),
         )
 
+    def test_live_cases_cover_the_installed_skills_with_separate_sdlc_acceptance(self) -> None:
+        self.assertEqual(31, len(harness.CASE_REQUESTS))
+        self.assertEqual(
+            set(harness.EXPECTED_SKILLS) - {"sdlc/sdlc"},
+            {skill for skill, _ in harness.CASE_REQUESTS.values()},
+        )
+
     def test_inventory_rejects_missing_metadata_or_loading_errors(self) -> None:
-        metadata = {"skills": ["github/create-issues"], "errors": ["failed to load git/commit"]}
+        metadata = {"skills": ["interfaces/design-engineering"], "errors": ["failed to load sdlc/sdlc"]}
 
         result = harness.verify_skill_inventory(metadata, cache_root=Path(tempfile.mkdtemp()))
 

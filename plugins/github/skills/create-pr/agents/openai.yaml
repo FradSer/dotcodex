@@ -1,6 +1,0 @@
-interface:
-  display_name: GitHub Pull Request
-  short_description: Prepare or create a GitHub pull request.
-  default_prompt: "$github:create-pr Prepare or create the requested pull request."
-policy:
-  allow_implicit_invocation: false
