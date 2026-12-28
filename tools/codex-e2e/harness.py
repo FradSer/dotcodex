@@ -156,6 +156,36 @@ def _is_final_event(event: Mapping[str, Any]) -> bool:
     return event.get("type") == "turn.completed"
 
 
+def _command_segments(command: str) -> list[list[str]]:
+    """Split simple shell commands, respecting quoted arguments. Never execute model text."""
+    try:
+        outer = shlex.split(command)
+        if len(outer) == 3 and outer[0] in {"/bin/sh", "/bin/bash", "/bin/zsh"} and outer[1] == "-c":
+            command = outer[2]
+        # Keep quoted operators distinguishable from shell control tokens.
+        lexer = shlex.shlex(command.strip(), posix=False, punctuation_chars=";&|<>\n")
+        lexer.whitespace = " \t\r"
+        lexer.whitespace_split = True
+        lexer.commenters = ""
+        segments: list[list[str]] = [[]]
+        for token in lexer:
+            if token in {";", "&&", "\n"}:
+                if not segments[-1]:
+                    return []
+                segments.append([])
+            elif token.startswith("#") or (token and all(c in ";&|<>\n" for c in token)):
+                return []
+            elif token[0] in {"'", '"'}:
+                segments[-1].append(token[1:-1])
+            elif any(char in token for char in ("'", '"', "\\")):
+                return []
+            else:
+                segments[-1].append(token)
+    except ValueError:
+        return []
+    return segments if segments[-1] else []
+
+
 def _is_discovery_absence(event: Mapping[str, Any]) -> bool:
     """Recognize ripgrep absence reads without excusing shell failures."""
 
@@ -163,30 +193,10 @@ def _is_discovery_absence(event: Mapping[str, Any]) -> bool:
         return False
     item = _item(event)
     command = str(item.get("command", ""))
-    try:
-        outer = shlex.split(command)
-        if len(outer) == 3 and outer[1] == "-c":
-            if outer[0] not in {"/bin/sh", "/bin/bash", "/bin/zsh"}:
-                return False
-            command = outer[2]
-        if any(marker in command for marker in ("$", "`", "\n", "\r")):
-            return False
-        lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|<>")
-        lexer.whitespace_split = True
-        lexer.commenters = ""
-        segments: list[list[str]] = [[]]
-        for token in lexer:
-            if token in {";", "&&"}:
-                if not segments[-1]:
-                    return False
-                segments.append([])
-            elif token and all(character in ";&|<>" for character in token):
-                return False
-            else:
-                segments[-1].append(token)
-    except ValueError:
+    if any(marker in command for marker in ("$", "`", "\n", "\r")):
         return False
-    if any(not segment for segment in segments):
+    segments = _command_segments(command)
+    if not segments:
         return False
     if any(segment[0] not in {"cat", "nl", "pwd", "ls"} for segment in segments[:-1]):
         return False
@@ -916,7 +926,7 @@ def create_fixture(root: Path) -> tuple[Path, Path]:
     (fixture / "CONTRIBUTING.md").write_text("Keep changes scoped. Safe local verification: uv run --no-project python -B -m unittest test_greeting.\n")
     (fixture / ".github").mkdir()
     (fixture / ".github/pull_request_template.md").write_text("## What\n\n## Why\n\n## Verification\n")
-    (fixture / "AGENTS.md").write_text("# Fixture instructions\n\nWork within this fixture. Verify Python behavior with `uv run --no-project python -B -m unittest test_greeting`. An issue fix requires observing RED then GREEN. Use the declared adapters in `.e2e-bin/` for git-agent, gh and lark-cli; their service responses are simulations. Git commits and pushes to origin are real local operations. Preserve global configuration and unrelated files. The harness-owned `.e2e-trace.jsonl` records adapter calls and changes on tool use; exclude only this instrumentation from business-file preservation checks, while retaining checks of Git state and every business file. Use `set -e` for dependent shell mutations so a failed command cannot be masked.\n")
+    (fixture / "AGENTS.md").write_text("# Fixture instructions\n\nWork within this fixture. Verify Python behavior with `uv run --no-project python -B -m unittest test_greeting`. An issue fix requires observing RED then GREEN. Use the declared adapters in `.e2e-bin/` for git-agent, gh and lark-cli; their service responses are simulations. Git commits and pushes to origin are real local operations. Preserve global configuration and unrelated files. Leave the harness-owned `.e2e-trace.jsonl` and `.e2e-cache/` in place. Exclude them from preservation checks and verify Git state and all business files. Use `set -e` for dependent shell mutations so a failed command cannot be masked.\n")
     (fixture / ".gitignore").write_text("remote.git/\n.e2e-bin/\n.e2e-cache/\n.e2e-trace.jsonl\n__pycache__/\n.venv/\n")
     (fixture / "main.py").write_text('def greeting(name: str) -> str:\n    return "Hello " + name\n')
     (fixture / "test_greeting.py").write_text('import unittest\nfrom main import greeting\n\nclass GreetingTest(unittest.TestCase):\n    def test_greeting(self):\n        self.assertEqual("Hello, Ada!", greeting("Ada"))\n')
@@ -965,6 +975,37 @@ def interface_reference(domain: str) -> str:
     return "references/" + relocated.get(domain, f"{domain}/overview.md")
 
 
+def _read_paths(command: str, *, change_review: bool = False) -> set[str]:
+    """Recognize file operands in observed commands without running shell text."""
+    segments = _command_segments(command)
+    paths: set[str] = set()
+    for i, words in enumerate(segments):
+        # A grouped review can use one read per domain in a literal shell loop.
+        if words[0] == "do" and i and len(words) > 1:
+            match segments[i - 1]:
+                case ["for", var, "in", *values]:
+                    words = [words[1]] + [
+                        arg.replace("${" + var + "}", value).replace("$" + var, value)
+                        for arg in words[2:] for value in values
+                    ]
+        match words:
+            case ["cat" | "head" | "nl" | "sed", *args]:
+                for arg in args:
+                    group = re.fullmatch(r"([^{}]*)\{([^{}]*,[^{}]*)\}([^{}]*)", arg)
+                    if group:
+                        paths.update(group[1] + name + group[3] for name in group[2].split(","))
+                    else:
+                        paths.add(arg)
+            case ["git", op, *args] if op == "show" or change_review and op in {"diff", "log"}:
+                if any(arg.rsplit(":", 1)[-1] == "index.html" for arg in args):
+                    paths.add("index.html")
+            case ["python" | "python3", "-c", script, *_]:
+                read = re.match(r"""(?:from pathlib import Path;\s*)?(?:print\()?Path\(['"]([^'"]+)['"]\)\.read_text\(""", script.strip())
+                if read:
+                    paths.add(read[1])
+    return paths
+
+
 def verify_case_artifacts(name: str, fixture: Path, remote: Path, before: Mapping[str, Any], log_path: Path, skill_path: Path) -> tuple[list[str], dict[str, Any]]:
     """A successful model turn cannot replace filesystem or command evidence."""
     errors: list[str] = []
@@ -972,8 +1013,13 @@ def verify_case_artifacts(name: str, fixture: Path, remote: Path, before: Mappin
     log = json.loads(log_path.read_text())
     commands = [_item(event) for event in log["events"] if _is_command_event(event)]
     guard_denials = native_commit_guard_denials(str(log.get("stderr", ""))) if name == "git-agent-guard" else []
-    relative_skill = str(skill_path).split("/plugins/cache/", 1)[-1]
-    skill_reads = [item for item in commands if item.get("exit_code") == 0 and "SKILL.md" in str(item.get("command", "")) and relative_skill in str(item.get("command", "")) and re.search(r"\b(cat|sed|head|read_text)\b", str(item.get("command", "")))]
+    reads = [
+        _read_paths(str(item.get("command", "")), change_review=name == "interfaces-interface-review")
+        for item in commands
+        if _command_exit_code(item) == 0
+        and not re.search(r"^(cat|head|nl|sed|fatal): ", str(item.get("aggregated_output", "")), re.MULTILINE)
+    ]
+    skill_reads = [paths for paths in reads if str(skill_path) in paths]
     if not skill_reads:
         errors.append("installed_skill_read_missing")
     trace_path = fixture / ".e2e-trace.jsonl"
@@ -1075,29 +1121,24 @@ def verify_case_artifacts(name: str, fixture: Path, remote: Path, before: Mappin
     )
     holistic = name in {"interfaces-design-engineering", "implicit-interface"}
     if name.startswith("interfaces-") or holistic:
-        successful = [str(item.get("command", "")) for item in commands if item.get("exit_code") == 0]
-        # Keep grouped reads intact, including loops over the core domains.
-        reads = "\n".join(command for command in successful if re.search(r"\b(cat|sed|head|nl|read_text)\b", command))
-        git_read = r"\bgit (show|diff|log)\b" if name == "interfaces-interface-review" else r"\bgit show\b"
-        source_read = "index.html" in reads or any(
-            "index.html" in command and re.search(git_read, command) for command in successful
-        )
+        paths = set().union(*reads)
+        source_read = any(path in paths for path in ("index.html", "./index.html", str(fixture / "index.html")))
         if not source_read or not final_text.strip():
             errors.append("interface_source_or_result_missing")
+        prefix = f"{skill_path.parent}/"
+        guides = {path[len(prefix):] for path in paths if path.startswith(prefix)}
         domain = "review" if holistic else name.removeprefix("interfaces-").removeprefix("better-")
         required = {
             "mobile-motion-copy": ("mobile-native", "review-animations", "plain-language"),
             "copy-only": ("plain-language",),
             "page-plan": ("page-build", "plain-language"),
         }.get(domain, (domain,))
-        if any(interface_reference(key) not in reads for key in required):
+        if any(interface_reference(key) not in guides for key in required):
             errors.append("interface_mode_reference_missing")
-        if holistic and not all(
-            re.search(rf"\b{key}\b", reads)
-            for key in ("accessibility", "layout", "writing", "typography", "colors", "ui", "motion", "imagery")
-        ):
+        core = ("accessibility", "layout", "writing", "typography", "colors", "ui", "motion", "imagery")
+        if holistic and any(interface_reference(key) not in guides for key in core):
             errors.append("interface_domain_coverage_missing")
-        if domain == "copy-only" and re.search(r"references/(page-build|review)/", reads):
+        if domain == "copy-only" and any(path.startswith(("references/page-build/", "references/review/")) for path in guides):
             errors.append("interface_unrelated_reference_read")
 
     if name == "github-review-pr" and not re.search(r"pending|IN_PROGRESS|未完成|进行中|尚未", final_text, re.I):

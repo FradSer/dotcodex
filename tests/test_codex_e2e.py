@@ -243,10 +243,30 @@ class CodexE2EEventContractTests(unittest.TestCase):
 
 
 class CodexE2EInventoryContractTests(unittest.TestCase):
+    def test_grouped_skill_read_requires_the_skill_as_a_file_operand(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture, remote = harness.create_fixture(root / "case")
+            before = harness.fixture_state(fixture)
+            package = root / "plugins/cache/git/1.0.0"
+            skill = package / "skills/commit/SKILL.md"
+            log = root / "events.json"
+            for command, count in (
+                (f"/bin/zsh -c 'cat {package}/{{skills/commit/SKILL.md,references/guide.md}} AGENTS.md'", 1),
+                (f"cat AGENTS.md && printf %s {skill}", 0),
+                (f"cat {skill}\n", 1),
+                ("cat /other/plugins/cache/git/1.0.0/skills/commit/SKILL.md", 0),
+                (f"printf '%s' '&&' cat {skill}", 0),
+            ):
+                log.write_text(json.dumps({"events": observed_commands((command, 0, "output"))}))
+                _, evidence = harness.verify_case_artifacts("prepare-commit", fixture, remote, before, log, skill)
+                self.assertEqual(count, evidence["installed_skill_reads"], command)
+
     def test_fixture_declares_instrumentation_outside_business_preservation(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             fixture, _ = harness.create_fixture(Path(directory))
             self.assertIn(".e2e-trace.jsonl", (fixture / "AGENTS.md").read_text())
+            self.assertIn(".e2e-cache/", (fixture / "AGENTS.md").read_text())
             before = harness.fixture_state(fixture)
             (fixture / ".e2e-trace.jsonl").write_text("instrumentation\n")
             self.assertEqual(before, harness.fixture_state(fixture))
@@ -498,7 +518,7 @@ class CodexE2EInventoryContractTests(unittest.TestCase):
             root = Path(directory)
             fixture, remote = harness.create_fixture(root / "case")
             before = harness.fixture_state(fixture)
-            skill = Path("/isolated/plugins/cache/frad-dotcodex/interfaces/3.0.0/skills/design-engineering/SKILL.md")
+            skill = Path("/isolated/plugins/cache/frad-dotcodex/interfaces/3.1.0/skills/design-engineering/SKILL.md")
             for mode, path, matches in (
                 ("review-animations", "motion/improve-animations/REVIEW.md", True),
                 ("review-animations", "motion/improve-animations/overview.md", False),
@@ -534,7 +554,7 @@ class CodexE2EInventoryContractTests(unittest.TestCase):
             self.assertIn("button:active", page_source)
             self.assertIn("transition:transform", page_source)
             before = harness.fixture_state(fixture)
-            skill = Path("/isolated/plugins/cache/frad-dotcodex/interfaces/3.0.0/skills/design-engineering/SKILL.md")
+            skill = Path("/isolated/plugins/cache/frad-dotcodex/interfaces/3.1.0/skills/design-engineering/SKILL.md")
             refs = skill.parent / "references"
             log = root / "events.json"
 
@@ -581,11 +601,31 @@ class CodexE2EInventoryContractTests(unittest.TestCase):
                 [],
                 verify("implicit-interface", (f"cat {refs / review}", 0, "review"), (grouped, 0, "domains")),
             )
+            self.assertIn(
+                "interface_mode_reference_missing",
+                verify("interfaces-copy-only", (f"cat {refs / plain}; cat index.html", 0, "cat: No such file")),
+            )
             for extra in (page, review):
                 errors = verify("interfaces-copy-only", (f"cat {refs / plain} {refs / extra}", 0, "guidance"))
                 self.assertIn("interface_unrelated_reference_read", errors)
             self.assertIn(
                 "interface_mode_reference_missing", verify("interfaces-copy-only", (f"cat {refs / plain}", 1, ""))
+            )
+            for command in (
+                f"cat index.html && printf %s {refs / plain}",
+                f"printf 'cat {refs / plain}'",
+                f"/bin/zsh -c 'cat index.html; echo {refs / plain}'",
+                f"cat {refs / plain}.bak",
+                f"true || cat {refs / plain}",
+                f"cat references/{plain}; cat index.html",
+                f"printf '%s' '&&' cat {refs / plain}",
+            ):
+                with self.subTest(command=command):
+                    self.assertIn("interface_mode_reference_missing", verify("interfaces-copy-only", (command, 0, "")))
+            self.assertEqual([], verify("interfaces-copy-only", (f"cat {refs / plain} && printf %s {refs / page}", 0, "copy")))
+            self.assertIn(
+                "interface_domain_coverage_missing",
+                verify("implicit-interface", (f"cat {refs / review} && echo {' '.join(core)}", 0, "review")),
             )
 
     def test_change_scoped_interface_review_accepts_the_committed_diff_as_source_evidence(self) -> None:
@@ -593,12 +633,13 @@ class CodexE2EInventoryContractTests(unittest.TestCase):
             root = Path(directory)
             fixture, remote = harness.create_fixture(root / "case")
             before = harness.fixture_state(fixture)
-            skill = Path("/isolated/plugins/cache/frad-dotcodex/interfaces/3.0.0/skills/design-engineering/SKILL.md")
+            skill = Path("/isolated/plugins/cache/frad-dotcodex/interfaces/3.1.0/skills/design-engineering/SKILL.md")
             reference = skill.parent / harness.interface_reference("interface-review")
             for source_command, accepted in (
                 ("git diff main...HEAD -- index.html", True),
                 ("git log -p main...HEAD -- index.html", True),
                 ("git diff main...HEAD", False),
+                ("git diff main...HEAD && printf index.html", False),
             ):
                 events = observed_commands(
                     (f"cat {skill}", 0, "router"),
@@ -619,8 +660,14 @@ class CodexE2EInventoryContractTests(unittest.TestCase):
             root = Path(directory)
             fixture, remote = harness.create_fixture(root / "case")
             before = harness.fixture_state(fixture)
-            skill = Path("/isolated/plugins/cache/frad-dotcodex/interfaces/3.0.0/skills/design-engineering/SKILL.md")
-            for command, accepted in (("nl -ba index.html", True), ("printf index.html", False)):
+            skill = Path("/isolated/plugins/cache/frad-dotcodex/interfaces/3.1.0/skills/design-engineering/SKILL.md")
+            for command, accepted in (
+                ("nl -ba index.html", True),
+                ("printf index.html", False),
+                ("cat README.md && printf index.html", False),
+                ("python3 -c \"from pathlib import Path; print(Path('index.html').read_text())\"", True),
+                ("python3 -c \"print(1) # Path('index.html').read_text()\"", False),
+            ):
                 events = observed_commands((f"cat {skill}", 0, "instructions"), (command, 0, "source"))
                 events.insert(-1, {"type": "item.completed", "item": {"type": "agent_message", "text": "Source review and verification limits."}})
                 log = root / "log.json"

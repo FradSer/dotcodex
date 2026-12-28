@@ -33,6 +33,8 @@ Those cases do not establish intent hook or summary behavior.
 
 Command evidence requires a nonempty ID and command, one ordered start/completion pair with matching ID and command, and an integer exit code. Duplicate IDs, missing fields, unmatched completions and missing completions block acceptance.
 
+File evidence requires a successful read of the named file. Skills and guides must come from their installed location. Commands that merely print filenames do not establish coverage. Multiple file operands and simple domain loops count as grouped reads.
+
 Discovery must expose all eleven namespaced skills with enabled status, correct plugin identity and complete interface metadata. Explicit cases use the actual default prompt returned by app-server. Every regular file in each installed plugin cache, including manifests, sidecars, hooks and references, must match the frozen source export and version before and after the cases. Installation must succeed without relying on omitted symbolic links. Each case must expose a distinct observed thread ID. The harness defines 42 scenarios. Selected runs cover only the named cases.
 
 | Cases | Required evidence |

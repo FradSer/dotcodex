@@ -32,7 +32,7 @@ Feature: Independent Codex plugin end-to-end verification
   Scenario: Installed namespaced skills and cache contents are verified
     Given the frozen repository snapshot and an isolated Codex home
     When the marketplace plugins are installed and app-server skills are listed
-    Then all ten expected namespaced skills have matching cached SKILL.md files
+    Then all expected namespaced skills have matching cached SKILL.md files
     And each entry is enabled and exposes its Codex interface metadata
     And manifests, sidecars and reference files match the repository snapshot
     And the metadata has no loading errors
@@ -107,7 +107,15 @@ Feature: Independent Codex plugin end-to-end verification
     Given each adapter appends to a harness-owned command trace
     When an isolated workflow verifies unrelated files remain unchanged
     Then fixture instructions identify the trace as instrumentation
+    And the fixture tells the agent to leave the harness-owned test cache in place
     And preservation checks still cover the business files and Git state
+
+  Scenario: A grouped read opens the installed skill and its reference
+    Given a shell command that reads both files using a brace list
+    When the command succeeds
+    Then both file paths count as reads
+    But only paths in the installed plugin count as skill and guide evidence
+    And quoted shell operators and printed paths cannot simulate a read
 
   Scenario: Issue preparation can inspect available labels
     Given the GitHub adapter exposes a read-only repository fixture
@@ -188,3 +196,9 @@ Feature: Independent Codex plugin end-to-end verification
     But standalone copy reads plain language without loading page build or holistic review
     And explicit and implicit holistic reviews read the review workflow and all eight core domains including motion and imagery
     And printing a path or failing to read it cannot establish reference coverage
+
+  Scenario: Compound shell commands prove only the files actually read
+    Given a successful command that reads the fixture and prints the name of a guide
+    When the harness checks source, router and reference coverage
+    Then the printed guide contributes no evidence
+    And reading several files together or looping over the requested domains still counts
