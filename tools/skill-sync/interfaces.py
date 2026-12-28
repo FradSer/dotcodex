@@ -141,8 +141,7 @@ def is_dropped(relative: str, dropped: list[str]) -> bool:
 def emil_entry_files(target: Path, mapping: dict, router: str) -> dict[str, Path]:
     """Where each upstream skill folder's entry file lands in the candidate."""
     entries = {
-        name: target / router / "references" / domain / name / "overview.md"
-        for name, domain in mapping["workflows"].items()
+        name: target / router / "references" / folder / "overview.md" for name, folder in mapping["workflows"].items()
     }
     for source, destination in mapping["singletons"].items():
         if source.endswith("/SKILL.md"):
@@ -185,13 +184,13 @@ def distribute_emil(upstream: Path, target: Path, sync: dict) -> None:
         if is_dropped(relative, dropped):
             continue
         raise ValueError(f"unmapped design engineering file: {relative}")
-    for name, domain in sorted(mapping["workflows"].items()):
+    for name in sorted(mapping["workflows"]):
         source = upstream / name
         if not source.is_dir():
             continue
         if not (source / "SKILL.md").is_file():
             raise ValueError(f"missing design engineering workflow entry: {name}")
-        destination = target / sync["router"] / "references" / domain / name
+        destination = entry_files[name].parent
         shutil.copytree(source, destination, ignore=shutil.ignore_patterns("agents"))
         for entry in dropped:
             if entry.startswith(f"{name}/"):
@@ -200,7 +199,7 @@ def distribute_emil(upstream: Path, target: Path, sync: dict) -> None:
                     shutil.rmtree(discarded)
                 elif discarded.exists():
                     discarded.unlink()
-        (destination / "SKILL.md").rename(destination / "overview.md")
+        (destination / "SKILL.md").rename(entry_files[name])
         for file in destination.rglob("*.md"):
             body = strip_frontmatter(file.read_text()) if file.name == "overview.md" else file.read_text()
             body = repoint_emil_links(body, file, entry_files)

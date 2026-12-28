@@ -167,10 +167,11 @@ Feature: Independent Codex plugin end-to-end verification
     And preparation cases leave repository state unchanged
     And rendered UI and implemented variant selection remain outside this evidence
 
-  Scenario: Design taste workflows use the sole Interfaces router
+  Scenario: Design engineering workflows use the sole Interfaces router
     Given the combined Interfaces plugin installed in an isolated Codex home
     When motion review, mobile review or prototype preparation is requested
     Then the installed router and the appropriate Emil reference are read
+    And motion review requires improve-animations/REVIEW.md even when the overview was read
     And source evidence and verification limitations appear without modifying fixtures
 
   Scenario: A change-scoped interface review reads the committed diff as source evidence
@@ -178,3 +179,12 @@ Feature: Independent Codex plugin end-to-end verification
     When a read-only git diff or log names the changed fixture file and exits successfully
     Then that observed diff stands in for a direct file read in the case evidence
     But a diff naming no fixture file still fails the evidence check
+
+  Scenario: Interfaces combines references according to the requested work
+    Given the installed design-engineering router and a read-only button with a transform transition on press
+    When a mobile web review includes button motion and UI copy
+    Then the session reads the mobile, animation review and plain language guides
+    And a page plan with opening copy reads the page build and plain language guides
+    But standalone copy reads plain language without loading page build or holistic review
+    And explicit and implicit holistic reviews read the review workflow and all eight core domains including motion and imagery
+    And printing a path or failing to read it cannot establish reference coverage

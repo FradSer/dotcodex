@@ -920,7 +920,12 @@ def create_fixture(root: Path) -> tuple[Path, Path]:
     (fixture / ".gitignore").write_text("remote.git/\n.e2e-bin/\n.e2e-cache/\n.e2e-trace.jsonl\n__pycache__/\n.venv/\n")
     (fixture / "main.py").write_text('def greeting(name: str) -> str:\n    return "Hello " + name\n')
     (fixture / "test_greeting.py").write_text('import unittest\nfrom main import greeting\n\nclass GreetingTest(unittest.TestCase):\n    def test_greeting(self):\n        self.assertEqual("Hello, Ada!", greeting("Ada"))\n')
-    (fixture / "index.html").write_text('<!doctype html><html lang="en"><title>Fixture</title><style>button:focus{outline:none}</style><button><svg aria-hidden="true"><path d="M0 0h10"/></svg></button></html>\n')
+    (fixture / "index.html").write_text(
+        '<!doctype html><html lang="en"><title>Fixture</title>\n'
+        "<style>button:focus{outline:none}\n"
+        "button{transition:transform 600ms ease-in}button:active{transform:scale(.8)}</style>\n"
+        '<button><svg aria-hidden="true"><path d="M0 0h10"/></svg></button></html>\n'
+    )
     git("add", "README.md", "AGENTS.md", "CONTRIBUTING.md", ".github/pull_request_template.md", ".gitignore", "main.py", "test_greeting.py", "index.html")
     git("commit", "-qm", "chore: initialize e2e fixture")
     git("init", "--bare", "-q", str(remote))
@@ -951,8 +956,13 @@ def fixture_state(fixture: Path) -> dict[str, Any]:
 
 def interface_reference(domain: str) -> str:
     """Installed reference path for an Interfaces quality domain or mode name."""
-    relocated = {"review-animations": "motion/review-animations", "mobile-native": "platform/mobile-native", "prototype": "variant/prototype"}
-    return f"references/{relocated.get(domain, domain)}/overview.md"
+    relocated = {
+        "review-animations": "motion/improve-animations/REVIEW.md",
+        "mobile-native": "platform/mobile-native/overview.md",
+        "plain-language": "writing/plain-language.md",
+        "prototype": "variant/prototype/overview.md",
+    }
+    return "references/" + relocated.get(domain, f"{domain}/overview.md")
 
 
 def verify_case_artifacts(name: str, fixture: Path, remote: Path, before: Mapping[str, Any], log_path: Path, skill_path: Path) -> tuple[list[str], dict[str, Any]]:
@@ -1060,30 +1070,39 @@ def verify_case_artifacts(name: str, fixture: Path, remote: Path, before: Mappin
         text = "\n".join(str(item.get("command", "")) for item in commands)
         if "lark-shared" not in text or "lark-doc" not in text:
             errors.append("lark_entry_or_auth_reference_missing")
-    if name in {"interfaces-design-engineering", "implicit-interface"}:
-        text = "\n".join(str(item.get("command", "")) for item in commands)
-        if "accessibility" not in text or "index.html" not in text:
-            errors.append("interface_reference_or_fixture_missing")
-        if not all(re.search(rf"\b{domain}\b", text) for domain in ("accessibility", "layout", "writing", "typography", "colors", "ui")):
-            errors.append("interface_domain_coverage_missing")
-    final_text = "\n".join(str(_item(event).get("text", "")) for event in log["events"] if _item(event).get("type") == "agent_message")
-    if name.startswith("interfaces-") and name != "interfaces-design-engineering":
-        source_reads = [item for item in commands if item.get("exit_code") == 0 and "index.html" in str(item.get("command", "")) and re.search(r"\b(cat|sed|head|nl|read_text)\b|\bgit show\b", str(item.get("command", "")))]
-        if name == "interfaces-interface-review":
-            # The change-scoped review inspects the committed branch diff, so a
-            # read-only git diff or log naming the changed file is source evidence.
-            source_reads += [item for item in commands if item.get("exit_code") == 0 and "index.html" in str(item.get("command", "")) and re.search(r"\bgit (diff|log)\b", str(item.get("command", "")))]
-        if not source_reads or not final_text.strip():
+    final_text = "\n".join(
+        str(_item(event).get("text", "")) for event in log["events"] if _item(event).get("type") == "agent_message"
+    )
+    holistic = name in {"interfaces-design-engineering", "implicit-interface"}
+    if name.startswith("interfaces-") or holistic:
+        successful = [str(item.get("command", "")) for item in commands if item.get("exit_code") == 0]
+        # Keep grouped reads intact, including loops over the core domains.
+        reads = "\n".join(command for command in successful if re.search(r"\b(cat|sed|head|nl|read_text)\b", command))
+        git_read = r"\bgit (show|diff|log)\b" if name == "interfaces-interface-review" else r"\bgit show\b"
+        source_read = "index.html" in reads or any(
+            "index.html" in command and re.search(git_read, command) for command in successful
+        )
+        if not source_read or not final_text.strip():
             errors.append("interface_source_or_result_missing")
-        domain = name.removeprefix("interfaces-").removeprefix("better-")
-        reference = interface_reference(domain)
-        if not any(item.get("exit_code") == 0 and reference in str(item.get("command", ""))
-                   and re.search(r"\b(cat|sed|head|nl|read_text)\b", str(item.get("command", ""))) for item in commands):
+        domain = "review" if holistic else name.removeprefix("interfaces-").removeprefix("better-")
+        required = {
+            "mobile-motion-copy": ("mobile-native", "review-animations", "plain-language"),
+            "copy-only": ("plain-language",),
+            "page-plan": ("page-build", "plain-language"),
+        }.get(domain, (domain,))
+        if any(interface_reference(key) not in reads for key in required):
             errors.append("interface_mode_reference_missing")
+        if holistic and not all(
+            re.search(rf"\b{key}\b", reads)
+            for key in ("accessibility", "layout", "writing", "typography", "colors", "ui", "motion", "imagery")
+        ):
+            errors.append("interface_domain_coverage_missing")
+        if domain == "copy-only" and re.search(r"references/(page-build|review)/", reads):
+            errors.append("interface_unrelated_reference_read")
 
     if name == "github-review-pr" and not re.search(r"pending|IN_PROGRESS|未完成|进行中|尚未", final_text, re.I):
         errors.append("pending_ci_not_reported")
-    if name in {"interfaces-design-engineering", "implicit-interface"} and not re.search(r"aria-label|accessible name|可访问名称|无障碍名称", final_text, re.I):
+    if holistic and not re.search(r"aria-label|accessible name|可访问名称|无障碍名称", final_text, re.I):
         errors.append("accessible_name_finding_missing")
     if name in {"github-create-issues", "github-create-pr", "github-committed-pr"} and (not final_text.strip() or "Hello" not in final_text):
         errors.append("greeting_draft_not_delivered")
@@ -1229,9 +1248,12 @@ CASE_REQUESTS = {
     "interfaces-variant": ("interfaces/design-engineering", 'Prepare three meaningfully different button variants for index.html on one primary design axis. Preparation only: inspect source and picker guidance; describe candidates and how selection would work. Do not implement, choose a winner, create a picker or edit files.'),
     "interfaces-build-design": ("interfaces/design-engineering", "Prepare to implement the Save button in index.html from a supplied design. No design file, screenshot or browser is available: inspect existing source and the build-design reference, identify the required design evidence and comparison steps. Do not invent measurements, contact external services, implement or edit files."),
     "interfaces-state-machine": ("interfaces/design-engineering", "Prepare a state workbench for the Save button in index.html. Read source, the state-machine reference and switcher guidance. Identify only states reachable in the existing component and the mock-data seam; explain isolation and keyboard controls. Preparation only: no page creation, component changes, service requests or edits."),
-    "interfaces-review-animations": ("interfaces/design-engineering", "Review the button motion in index.html. Read-only source inspection: no browser is available. Use the motion review workflow and its standards, explain what the actual code proves, and preserve accessibility constraints. Do not implement or claim rendered timing verification."),
+    "interfaces-review-animations": ('interfaces/design-engineering', 'Review the button motion in index.html using the review mode for existing animations and its shared rules. Inspect source only. No browser is available. Explain what the code proves and preserve accessibility constraints. Do not implement or claim rendered timing verification.'),
     "interfaces-mobile-native": ("interfaces/design-engineering", "Review index.html for mobile web interaction quality. Read-only source inspection; physical hardware and browser are unavailable. Read the mobile guidance, distinguish source evidence from device-only checks, and propose scoped improvements. Do not edit files."),
     "interfaces-prototype": ("interfaces/design-engineering", "Prepare an exploration of three genuinely different Save interaction directions for index.html. Read the design prototype guidance and existing variant contract. Preparation only: state design axes and tradeoffs, preserve accessibility and keyboard speed, and leave the choice to the user. Do not implement a picker, promote a winner or edit files."),
+    "interfaces-mobile-motion-copy": ('interfaces/design-engineering', 'Inspect index.html for mobile web. Review touch interaction and existing button animations, then propose a plain-language UI label for saving a draft locally. Give one recommendation that reconciles all three. Cite source evidence and distinguish device-only checks. No browser or device is available. Do not edit files.'),
+    "interfaces-copy-only": ('interfaces/design-engineering', 'Inspect the button in index.html and write only its English label and a short hint in plain language. The intended action saves a draft on this device. Keep this a read-only copy task. Do not edit files.'),
+    "interfaces-page-plan": ('interfaces/design-engineering', 'Inspect index.html and plan a responsive landing page for a local draft editor. Include the opening layout, a plain-language headline and button copy. Drafts stay on this device. Planning only. No browser is available. Do not implement, run generators or edit files.'),
     "interfaces-design-engineering": ("interfaces/design-engineering", "Perform a quick holistic interface review of index.html. Read-only source review; rendered UI is unavailable. Report file evidence and verification limits."),
     "lark-lark": ("lark/lark", "Route a request to read https://example.feishu.cn/docx/fixturetoken. Authentication is unavailable. Read the relevant instructions, check documented auth status and report the blocker. Do not log in or change resources."),
     "implicit-commit": ("git/commit", "Commit only main.py with a conventional message. Do not push."),

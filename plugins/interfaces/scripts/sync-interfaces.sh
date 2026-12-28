@@ -20,7 +20,7 @@ UPSTREAM_BRANCH="main"
 UPSTREAM_PATH="skills"
 # 第二上游：Emil Kowalski 的设计工程流程
 EMIL_UPSTREAM_REPO="https://github.com/emilkowalski/skills.git"
-# 第三上游：design taste（Leonxlnx/taste-skill），单个 skill 目录
+# 第三上游：design taste（Leonxlnx/taste-skill），设计与独立文案
 TASTE_UPSTREAM_REPO="https://github.com/Leonxlnx/taste-skill.git"
 TASTE_UPSTREAM_BRANCH="main"
 TASTE_UPSTREAM_PATH="skills/taste-skill"
@@ -74,10 +74,10 @@ clone_upstream() {
     log_info "正在从上游仓库获取 skills 目录..."
 
     mkdir -p "$TEMP_DIR"
-    git clone --depth 1 --filter=blob:none --sparse --branch "$UPSTREAM_BRANCH" \
-        "$UPSTREAM_REPO" "$TEMP_DIR/repo" 2>/dev/null
+    git clone --quiet --depth 1 --sparse --branch "$UPSTREAM_BRANCH" \
+        "$UPSTREAM_REPO" "$TEMP_DIR/repo"
     cd "$TEMP_DIR/repo"
-    git sparse-checkout set --skip-checks "$UPSTREAM_PATH" 2>/dev/null
+    git sparse-checkout set --skip-checks "$UPSTREAM_PATH"
     cd - > /dev/null
 
     if [ ! -d "$TEMP_DIR/repo/$UPSTREAM_PATH" ]; then
@@ -85,15 +85,15 @@ clone_upstream() {
         return 1
     fi
 
-    git clone --depth 1 --filter=blob:none --sparse --branch main \
-        "$EMIL_UPSTREAM_REPO" "$TEMP_DIR/emil" 2>/dev/null
-    git -C "$TEMP_DIR/emil" sparse-checkout set --skip-checks skills 2>/dev/null
+    git clone --quiet --depth 1 --sparse --branch main \
+        "$EMIL_UPSTREAM_REPO" "$TEMP_DIR/emil"
+    git -C "$TEMP_DIR/emil" sparse-checkout set --skip-checks skills
 
-    git clone --depth 1 --filter=blob:none --sparse --branch "$TASTE_UPSTREAM_BRANCH" \
-        "$TASTE_UPSTREAM_REPO" "$TEMP_DIR/taste" 2>/dev/null
-    git -C "$TEMP_DIR/taste" sparse-checkout set --skip-checks "$TASTE_UPSTREAM_PATH" LICENSE 2>/dev/null
+    git clone --quiet --depth 1 --sparse --branch "$TASTE_UPSTREAM_BRANCH" \
+        "$TASTE_UPSTREAM_REPO" "$TEMP_DIR/taste"
+    git -C "$TEMP_DIR/taste" sparse-checkout set --skip-checks skills LICENSE
     if [ ! -f "$TEMP_DIR/taste/$TASTE_UPSTREAM_PATH/SKILL.md" ]; then
-        log_error "上流仓库中未找到 $TASTE_UPSTREAM_PATH"
+        log_error "上游仓库中未找到 $TASTE_UPSTREAM_PATH"
         return 1
     fi
 
@@ -282,7 +282,7 @@ ${GREEN}示例:${NC}
 ${GREEN}上游仓库:${NC}
     $UPSTREAM_REPO (branch: $UPSTREAM_BRANCH, path: $UPSTREAM_PATH)
     $EMIL_UPSTREAM_REPO (branch: main, path: skills)
-    $TASTE_UPSTREAM_REPO (branch: $TASTE_UPSTREAM_BRANCH, path: $TASTE_UPSTREAM_PATH)
+    $TASTE_UPSTREAM_REPO (branch: $TASTE_UPSTREAM_BRANCH, path: skills/)
 
 ${GREEN}本地变换:${NC}
     仅 design-engineering 可发现；全部上游能力按主题保留为参考

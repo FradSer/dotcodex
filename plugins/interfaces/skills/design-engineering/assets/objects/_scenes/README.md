@@ -23,7 +23,7 @@ fit tech or gaming sites, a local coffee shop never.
 
 - **Place, service and local-business pages** (a cafe, a bar, a shop, a hotel, a clinic, a studio
   people visit): no scene. Their photographs show plain, never printed as a halftone, a dither or
-  dots (`references/imagery/overview.md`).
+  dots (`references/imagery/photos.md`).
 - **Product pages** (a maker of bikes, furniture, lamps, devices): no scene. The product's own
   photographs show plain; without photographs its object render (`assets/objects/print-*`,
   `_print-core/README.md`), never a scene and never stock of something else.

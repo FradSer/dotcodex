@@ -8,15 +8,17 @@
   "owned": [
     "design-engineering/SKILL.md",
     "design-engineering/agents",
+    "design-engineering/references/review/overview.md",
     "design-engineering/references/platform/overview.md",
-    "design-engineering/references/page-build/overview.md"
+    "design-engineering/references/page-build/overview.md",
+    "design-engineering/references/imagery/overview.md"
   ],
   "curated": {
     "design-engineering/references/platform/overview.md": [
       {
         "repo": "emilkowalski/skills",
         "path": "apple-design/SKILL.md",
-        "sha256": "9f2bcfe67110632119406acc2582a13a7c3d5e04f92cb71f6c67edac2bae7ed1"
+        "sha256": "1e24c9e028398f5c387f677482b90e876cc8e3e667482e5ea97b48f5bbd90de5"
       },
       {
         "repo": "emilkowalski/skills",
@@ -26,14 +28,14 @@
       {
         "repo": "emilkowalski/skills",
         "path": "mobile-native/SKILL.md",
-        "sha256": "153a52f33f1dbe992404a05139616fb9e1c227fee4e81d5a0513780a5caf0331"
+        "sha256": "eae237a933b6d8e7675603c93f352e61375f00d2eadf53a7c02733a9f8417a7e"
       }
     ],
     "design-engineering/references/page-build/overview.md": [
       {
         "repo": "Leonxlnx/taste-skill",
         "path": "SKILL.md",
-        "sha256": "0c7a5852a5217be79cab422c6d58329b776f0c25bd6da8a7a01707ce75be6206"
+        "sha256": "eb02bf1f1b24813f44bcf548d7036327dd0860379e2fc8699a2b1bbfb8c71e78"
       }
     ]
   },
@@ -52,27 +54,22 @@
   },
   "emil": {
     "workflows": {
-      "animate": "motion",
-      "animate-expo": "motion",
-      "animation-performance": "motion",
-      "animation-vocabulary": "motion",
-      "choreograph": "motion",
-      "find-animation-opportunities": "motion",
-      "gestures": "motion",
-      "improve-animations": "motion",
-      "interrupt-ui": "motion",
-      "remove-animations": "motion",
-      "review-animations": "motion",
-      "apple-design": "platform",
-      "mobile-native": "platform",
-      "write-swift": "platform",
-      "fix-layout-shift": "layout",
-      "learn-taste": "ui",
-      "prototype": "variant",
-      "break-ui": "break"
+      "emil-design-eng": "motion/build",
+      "animate-expo": "motion/animate-expo",
+      "animation-vocabulary": "motion/animation-vocabulary",
+      "choreograph": "motion/choreograph",
+      "gestures": "motion/gestures",
+      "improve-animations": "motion/improve-animations",
+      "apple-design": "platform/apple-design",
+      "mobile-native": "platform/mobile-native",
+      "write-swift": "platform/write-swift",
+      "fix-layout-shift": "layout/fix-layout-shift",
+      "learn-taste": "ui/learn-taste",
+      "ui-research": "ui/ui-research",
+      "prototype": "variant/prototype",
+      "break-ui": "break/break-ui"
     },
     "singletons": {
-      "emil-design-eng/SKILL.md": "references/ui/craft-principles.md",
       "pick-ui-library/SKILL.md": "references/ui/library-selection.md",
       "ask-sonner/SKILL.md": "references/ui/sonner.md",
       "ask-sonner/API.md": "references/ui/sonner-api.md",
@@ -89,7 +86,7 @@
     "derived": [
       {
         "source": "references/photos.md",
-        "target": "references/imagery/overview.md"
+        "target": "references/imagery/photos.md"
       },
       {
         "source": "references/backgrounds.md",
@@ -174,6 +171,90 @@
       {
         "source": "references/perf.md",
         "target": "references/page-build/perf.md"
+      },
+      {
+        "source": "references/kit.md",
+        "target": "references/page-build/kit.md"
+      },
+      {
+        "source": "references/frameworks.md",
+        "target": "references/page-build/frameworks.md"
+      },
+      {
+        "source": "references/architecture.md",
+        "target": "references/page-build/architecture.md"
+      },
+      {
+        "source": "references/expressive.md",
+        "target": "references/page-build/expressive.md"
+      },
+      {
+        "source": "references/library.md",
+        "target": "references/page-build/library.md"
+      },
+      {
+        "source": "references/story.md",
+        "target": "references/page-build/story.md"
+      },
+      {
+        "source": "references/studio.md",
+        "target": "references/page-build/studio.md"
+      },
+      {
+        "source": "references/compose.md",
+        "target": "references/layout/compose.md"
+      },
+      {
+        "source": "references/layouts.md",
+        "target": "references/layout/layouts.md"
+      },
+      {
+        "source": "references/craft.md",
+        "target": "references/imagery/craft.md"
+      },
+      {
+        "source": "references/drawing.md",
+        "target": "references/imagery/drawing.md"
+      },
+      {
+        "source": "references/grounds.md",
+        "target": "references/imagery/grounds.md"
+      },
+      {
+        "source": "references/mockups.md",
+        "target": "references/imagery/mockups.md"
+      },
+      {
+        "source": "references/picture-idea.md",
+        "target": "references/imagery/picture-idea.md"
+      },
+      {
+        "source": "references/three.md",
+        "target": "references/imagery/three.md"
+      },
+      {
+        "source": "references/tools.md",
+        "target": "references/imagery/tools.md"
+      },
+      {
+        "source": "references/interactions.md",
+        "target": "references/motion/interactions.md"
+      },
+      {
+        "source": "references/scene.md",
+        "target": "references/motion/scene.md"
+      },
+      {
+        "source": "references/type-elements.md",
+        "target": "references/typography/type-elements.md"
+      },
+      {
+        "source": "references/writing.md",
+        "target": "references/writing/plain-language.md"
+      },
+      {
+        "source": "references/craft-checklist.json",
+        "target": "references/imagery/craft-checklist.json"
       }
     ],
     "copied": [
@@ -188,6 +269,10 @@
       {
         "source": "assets",
         "target": "assets"
+      },
+      {
+        "source": "tools",
+        "target": "tools"
       }
     ],
     "consumed": [
@@ -226,36 +311,44 @@
       {
         "pattern": "tasteskill",
         "replacement": "design engineering"
+      },
+      {
+        "pattern": "taste-styles-",
+        "replacement": "design-engineering-styles-"
+      },
+      {
+        "pattern": "Taste Copywriting",
+        "replacement": "Plain language"
+      },
+      {
+        "pattern": "Taste [Ss]kill",
+        "replacement": "Design engineering"
       }
-    ]
+    ],
+    "guides": {
+      "page-build/styles": [
+        "character",
+        "index",
+        "objects",
+        "operations",
+        "photographic",
+        "print",
+        "signal",
+        "space",
+        "type",
+        "workspace"
+      ],
+      "imagery": [
+        "brand-mark",
+        "data-picture",
+        "illustrate",
+        "image-direction",
+        "mascot"
+      ]
+    }
   },
   "rewrites": [],
   "taste_notes": {
     "skill_folder": "`<skill>` is the installed `design-engineering` folder. Run every command from the project root, so the working files land in `.design-engineering/` there."
-  },
-  "reference_rewrites": {
-    "references/backgrounds.md": "references/imagery/backgrounds.md",
-    "references/cards.md": "references/ui/page-cards.md",
-    "references/copy-moves.md": "references/writing/page-copy-moves.md",
-    "references/copy-registers.md": "references/writing/page-copy-registers.md",
-    "references/copy-tells.md": "references/writing/page-copy-tells.md",
-    "references/copy-voice.md": "references/writing/page-copy-voice.md",
-    "references/copy.md": "references/writing/page-copy.md",
-    "references/diagrams.md": "references/imagery/diagrams.md",
-    "references/effects-creative.md": "references/imagery/effects-creative.md",
-    "references/effects-objects.md": "references/imagery/effects-objects.md",
-    "references/effects-usage.md": "references/imagery/effects-usage.md",
-    "references/gate.md": "references/page-build/gate.md",
-    "references/icons.md": "references/ui/page-icons.md",
-    "references/layout-v4.md": "references/layout/page-composition.md",
-    "references/moments.md": "references/motion/page-moments.md",
-    "references/motion.md": "references/motion/page-motion.md",
-    "references/perf.md": "references/page-build/perf.md",
-    "references/photos.md": "references/imagery/overview.md",
-    "references/scenes.md": "references/motion/scenes.md",
-    "references/sections-library.md": "references/page-build/sections-library.md",
-    "references/sections.md": "references/page-build/sections.md",
-    "references/system.md": "references/page-build/system.md",
-    "SKILL.md": "references/page-build/overview.md"
   }
 }

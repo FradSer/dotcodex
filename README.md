@@ -183,8 +183,8 @@ The Lark and Interfaces plugins contain transformed mirrors of upstream skill re
 
 This repository is licensed under the [MIT License](LICENSE). Mirrored upstream material remains subject to its upstream license and attribution.
 
-Interfaces combines [Jakub Krehel’s interface quality workflows](https://github.com/jakubkrehel/skills)
-with [Emil Kowalski’s design engineering](https://github.com/emilkowalski/skills)
-through one `design-engineering` skill. Taste guides design decisions; accessibility,
-content resilience and interaction correctness constrain them. Both upstreams are
-maintained as reference packs by the same sync script.
+Interfaces combines [Jakub Krehel’s interface quality workflows](https://github.com/jakubkrehel/skills),
+[Emil Kowalski’s design engineering](https://github.com/emilkowalski/skills)
+and [Leonxlnx’s page design and copywriting](https://github.com/Leonxlnx/taste-skill)
+through one `design-engineering` skill. The [sync guide](plugins/interfaces/SYNC.md)
+describes the subject references, workflow boundaries and bundled asset credits.

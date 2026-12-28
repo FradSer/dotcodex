@@ -1,6 +1,6 @@
 """Build the design taste upstream as subject-owned references.
 
-The upstream ships one skill folder. Its reference workflows become domain
+The design kit, its nested guides and the standalone copy skill become domain
 references named after their subject, and its runtime tooling moves to the
 skill root. Every upstream file is claimed as derived, copied, consumed or
 dropped, so an unmapped upstream file fails the build instead of disappearing.
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 from pathlib import Path
@@ -52,20 +53,30 @@ class Mapping:
             (re.compile(rule["pattern"]), rule["replacement"], rule["pattern"])
             for rule in sync["rewrites"]
         ]
-        # One table drives both the path form and the bare name, so a relocated
-        # reference is rewritten wherever it appears: prose, scripts or assets.
-        # The path form also matches behind a relative prefix ("../../references/x.md"),
-        # which keeps a link that walks up to the skill root pointing at the installed file.
-        names = [
-            (re.compile(rf"(?<![\w.-]){re.escape(source)}"), target)
-            for source, target in sync["reference_rewrites"].items()
-            if "/" in source
-        ]
-        bare = [
-            (re.compile(rf"(?<![\w/.-]){re.escape(source.rsplit('/', 1)[-1])}"), target)
-            for source, target in sync["reference_rewrites"].items()
-        ]
-        self.reference_rewrites = names + [rule for rule in bare if rule not in names]
+        # The installation map also drives references in text and runtime paths.
+        self.paths = {item["source"]: item["target"] for item in self.data["derived"]}
+        self.guides = {
+            f"subskills/{name}": f"references/{domain}/{name}"
+            for domain, names in self.data["guides"].items()
+            for name in names
+        }
+        self.paths.update({f"{src}/SKILL.md": f"{dst}/overview.md" for src, dst in self.guides.items()})
+        self.paths.update(self.guides)
+        self.paths["subskills/<name>/SKILL.md"] = "references/imagery/<name>/overview.md"
+        self.paths["SKILL.md"] = self.paths["references/kit.md"]
+        # Bare filenames are shorthand in kit prose. Preserve project copy.md,
+        # quoted JS filenames, and relative links to a guide's own drawing.md.
+        self.paths.update(
+            {
+                Path(item["source"]).name: item["target"]
+                for item in self.data["derived"]
+                if Path(item["source"]).name != "copy.md"
+            }
+        )
+        paths = "|".join(re.escape(name) for name in self.paths if "/" in name)
+        bare = "|".join(re.escape(name) for name in self.paths if "/" not in name)
+        self.mentions = re.compile(rf"""(?<![\w.-])(?:{paths}|(?<![/'"])(?<!\]\()(?:{bare}))(?![\w-])""")
+        self.explicit_paths = re.compile(rf"(?<![\w.-])(?:{paths})(?![\w-])")
         self.required = {rule["pattern"] for rule in sync["rewrites"] if rule.get("required")}
         self.matched = {pattern: 0 for pattern in self.required}
         self.brand = [(re.compile(rule["pattern"]), rule["replacement"]) for rule in self.data["brand"]]
@@ -73,6 +84,7 @@ class Mapping:
         self.router = sync["router"]
         self.derived = list(self.data["derived"])
         self.copied = list(self.data["copied"])
+        self.copied.extend({"source": src, "target": dst} for src, dst in self.guides.items())
         self.consumed = list(self.data["consumed"])
         self.dropped = list(self.data["dropped"])
         self.claimed: set[str] = set(self.consumed) | {entry["source"] for entry in self.derived}
@@ -118,11 +130,11 @@ class Mapping:
                 if absolute == path or absolute.startswith(f"{path}/"):
                     raise ValueError(f"design taste transform would overwrite an owned path: {target}")
 
-    def apply_rewrites(self, text: str, original: str) -> str:
+    def apply_rewrites(self, text: str, original: str, *, literal: bool = False) -> str:
         for pattern, replacement in self.brand:
             text = pattern.sub(replacement, text)
-        for pattern, replacement in self.reference_rewrites:
-            text = pattern.sub(replacement, text)
+        pattern = self.explicit_paths if literal else self.mentions
+        text = pattern.sub(lambda m: self.paths[m[0]], text)
         for pattern, replacement, source in self.rewrites:
             text = pattern.sub(replacement, text)
             if source in self.matched:
@@ -147,12 +159,69 @@ class Mapping:
         if unmatched:
             raise ValueError("required rewrite no longer matches upstream text: " + " | ".join(unmatched))
 
-    def copy_asset(self, source: Path, destination: Path) -> None:
-        if source.suffix in TEXT_SUFFIXES:
-            body = source.read_text(encoding="utf-8")
-            destination.write_text(self.apply_rewrites(body, body), encoding="utf-8")
+    def relocate(self, body: str, source: str, target: str) -> str:
+        """Preserve relative resources and the paths assembled by the Node tools."""
+        if source.startswith(("references/", "subskills/")):
+            depth = len(Path(source).parent.parts)
+            prefix = "../" * len(Path(target).parent.parts)
+            for folder in ("assets/", "scripts/", "tools/"):
+                body = body.replace("../" * depth + folder, prefix + folder)
+        if source.startswith("references/"):
+            # Copy notes and voice cards are edited in the project. Other
+            # backticked mentions in kit prose refer to the writing guide.
+            body = re.sub(
+                r"(?<=copy notes \()`copy\.md`|(?<=voice card \()`copy\.md`|`copy\.md`(?= or the waivers)",
+                "`.design-engineering/copy.md`",
+                body,
+            )
+            body = body.replace("`copy.md`", "`references/copy.md`")
+            if "](layouts.md)" in body:
+                layouts = self.paths["references/layouts.md"]
+                link = os.path.relpath(layouts, Path(target).parent)
+                body = body.replace("](layouts.md)", f"]({link})")
+        if source == "references/kit.md":
+            body = body.replace("[SKILL.md](../SKILL.md)", "[page build](overview.md)")
+            body = body.replace("`<skill>` is the folder containing SKILL.md, one level above this guide. ", "")
+        if source == "scripts/lib/style-catalogue.mjs":
+            body = body.replace(
+                "'subskills/' + r.family + '/SKILL.md'", "'references/page-build/styles/' + r.family + '/overview.md'"
+            )
+        if source == "scripts/start.mjs":
+            body = body.replace("'/subskills/' + name + '/SKILL.md'", "'/references/imagery/' + name + '/overview.md'")
+        if source == "scripts/studied-import.mjs":
+            body = body.replace(
+                "readdirSync(path.join(SKILL, 'references'))",
+                "readdirSync(path.join(SKILL, 'references'), {recursive: true})",
+            )
+        if source == "scripts/blocks-index.mjs":
+            # Keep expanded domain paths out of recipe keywords and truncated descriptions.
+            body = body.replace(
+                "const body = m[2];",
+                r"const body = m[2].replace(/references\/[\w-]+\/(?:page-)?([\w-]+\.md)/g, '$1');",
+            )
+        if source in {"scripts/section-index.mjs", "scripts/blocks-index.mjs"}:
+            # The gallery parsers read Markdown links in the relocated layouts guide.
+            body = body.replace(r"\.\.\/assets\/own", r"\.\.\/\.\.\/assets\/own")
+        if source in {"scripts/section-index.mjs", "scripts/inspect.mjs"}:
+            body = re.sub(r"'references',\s*'([\w.-]+)'", r"'references/\1'", body)
+        return body
+
+    def install(self, path: Path, upstream: Path, destination: Path, target: Path) -> None:
+        source = path.relative_to(upstream).as_posix()
+        relative = destination.relative_to(target).as_posix()
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if path.suffix not in TEXT_SUFFIXES:
+            shutil.copyfile(path, destination)
+            return
+        body = self.relocate(path.read_text(encoding="utf-8"), source, relative)
+        if path.suffix == ".md" and source.startswith(("references/", "subskills/")):
+            body = self.render(body)
         else:
-            shutil.copyfile(source, destination)
+            body = self.apply_rewrites(body, body, literal=path.suffix == ".json")
+            if path.suffix == ".html":
+                body = re.sub(r"[ \t]+$", "", body, flags=re.MULTILINE)
+            body = body.removesuffix("\n") if body.endswith("\n\n") else body
+        destination.write_text(body, encoding="utf-8")
 
 
 def load_mapping(sync: dict | None = None) -> Mapping:
@@ -160,18 +229,36 @@ def load_mapping(sync: dict | None = None) -> Mapping:
     return Mapping(sync if sync is not None else load_sync())
 
 
+def skill_body(entry: Path, expected: str) -> str:
+    if not entry.is_file():
+        raise ValueError(f"missing upstream skill: {expected}")
+    text = entry.read_text(encoding="utf-8")
+    body = strip_frontmatter(text)
+    if body == text:
+        raise ValueError(f"missing frontmatter: {expected}")
+    metadata = yaml.safe_load(text.split("\n---\n", 1)[0])
+    if not isinstance(metadata, dict) or metadata.get("name") != expected:
+        raise ValueError(f"invalid skill identity: {expected}")
+    return body.strip()
+
+
 def build(upstream: Path, target: Path, sync: dict) -> None:
     """Derive every design taste reference and runtime resource into target."""
     mapping = load_mapping(sync)
-    entry = upstream / "SKILL.md"
-    if not entry.is_file():
-        raise ValueError("missing upstream design taste skill")
-    text = entry.read_text(encoding="utf-8")
-    if not text.startswith("---\n") or len(text.split("---", 2)) != 3:
-        raise ValueError("missing design taste frontmatter")
-    metadata = yaml.safe_load(text.split("---", 2)[1])
-    if not isinstance(metadata, dict) or metadata.get("name") != "design-taste-frontend":
-        raise ValueError("invalid design taste skill identity")
+    skill_body(upstream / "SKILL.md", "design-taste-frontend")
+    # Upstream publishes its writing guide twice. A future divergence needs
+    # an explicit destination instead of silently losing one of the bodies.
+    copy = upstream.parent / "taste-copywriting"
+    writing = skill_body(copy / "SKILL.md", "taste-copywriting")
+    if writing != (upstream / "references/writing.md").read_text(encoding="utf-8").strip():
+        raise ValueError("taste-copywriting differs from references/writing.md")
+    extra = [
+        str(p.relative_to(upstream.parent))
+        for p in upstream.parent.rglob("*")
+        if p.is_file() and upstream not in p.parents and p != copy / "SKILL.md"
+    ]
+    if extra:
+        raise ValueError("unclaimed design taste skills: " + ", ".join(extra))
     mapping.claim(upstream)
     mapping.validate_targets(sync["owned"])
 
@@ -180,19 +267,34 @@ def build(upstream: Path, target: Path, sync: dict) -> None:
         if not source.is_file():
             continue
         destination = target / item["target"]
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_text(mapping.render(source.read_text(encoding="utf-8")), encoding="utf-8")
+        mapping.install(source, upstream, destination, target)
 
     for item in mapping.copied:
         source = upstream / item["source"]
         if not source.is_dir():
             continue
+        if item["source"] in mapping.guides:
+            prefix = "taste-style-" if item["target"].startswith("references/page-build/") else "taste-"
+            skill_body(source / "SKILL.md", prefix + source.name)
         for path in sorted(source.rglob("*")):
             if not path.is_file():
                 continue
             destination = target / item["target"] / path.relative_to(source)
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            mapping.copy_asset(path, destination)
+            if path.name == "SKILL.md":
+                if path != source / "SKILL.md" or item["source"] not in mapping.guides:
+                    raise ValueError(f"unexpected nested skill: {path}")
+                destination = destination.with_name("overview.md")
+            mapping.install(path, upstream, destination, target)
+
+    # A release can carry stale scene rows. Match scenes-index.mjs using the
+    # installed source metadata and keep the upstream timestamp reproducible.
+    index = target / "assets/scenes/index.json"
+    if index.is_file():
+        catalogue = json.loads(index.read_text(encoding="utf-8"))
+        scenes = [json.loads(path.read_text(encoding="utf-8")) for path in sorted(index.parent.glob("*/meta.json"))]
+        if catalogue["scenes"] != scenes:
+            catalogue["scenes"] = scenes
+            index.write_text(json.dumps(catalogue, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
 
     mapping.verify_required()
 

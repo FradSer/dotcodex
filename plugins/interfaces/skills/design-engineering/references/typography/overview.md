@@ -151,8 +151,6 @@ Keep text selectable by default. `::selection` can carry brand into the reading 
 
 A standalone review takes its severity ladder and format from [reporting.md](reporting.md).
 
-## Public page type
+## Template kit type
 
-A page built from a brief does not take this domain's scale: the kit deals its faces, weights and sizes. [Page composition](../layout/page-composition.md) section 5 sets the pairing, the weights and the size steps, and [the page system](../page-build/system.md) sets the type tokens, the measure and the floors. The pairing is dealt, never picked, and the `:root` block is kept as the kit prints it.
-
-Those values govern the page-build mode alone. A product interface keeps this overview's scale, its heading mapping and its measured values.
+Only for the [template kit](../page-build/kit.md), use its assigned pairing and the [page system](../page-build/system.md) for tokens, measure and size limits. Follow [page composition](../layout/page-composition.md) for type scale and weight.

@@ -62,16 +62,15 @@ Icons use `currentColor` and take hover, selected and disabled states from CSS c
 
 A standalone review takes its severity ladder and format from [reporting.md](reporting.md).
 
-## Craft, libraries and page cards
+## UI research and implementation
 
 | Read | When |
 | --- | --- |
-| `references/ui/craft-principles.md` | Choosing a coherent direction for a product's personality, its component principles and its cohesion before changing type, spacing, surfaces or motion. |
-| `references/ui/library-selection.md` | Choosing or replacing a UI dependency: toasts, charts, drag and drop and the rest of the curated list. |
+| `references/ui/ui-research/overview.md` | Research a design decision before building. Compare observed behavior and sources, then recommend one approach without changing project code. Write a handoff only on request. |
+| [Interaction design](../motion/build/overview.md) | Polish a component, including its feedback, timing and exit. |
+| `references/ui/library-selection.md` | Choose or replace a UI dependency such as a toast, chart or drag-and-drop library. |
 | `references/ui/sonner.md` | The project uses or requests Sonner. Its [API](sonner-api.md) is beside the guidance. |
-| `references/ui/ui-cheatsheet.md` | One UI problem needs one proven fix: a stale timestamp, a jittering number, an unresponsive button. |
-| `references/ui/learn-taste/overview.md` | Turning the design corrections a user makes in a session into rules the next session reads. |
-| `references/ui/page-cards.md` | A page built from a brief places feature cards that carry real product UI. |
-| `references/ui/page-icons.md` | A page built from a brief shows the real icons of the tools it names. |
+| `references/ui/ui-cheatsheet.md` | Fix one UI problem such as a stale timestamp, a jittering number or an unresponsive button. |
+| `references/ui/learn-taste/overview.md` | Turn design corrections from a session into proposed rules for future work. |
 
-The last two belong to the page-build mode, which applies the house rules in [page build](../page-build/overview.md). A product interface keeps this file's guidance; the rule that applies is the one the active mode owns.
+Only existing or explicitly requested [legacy kit](../page-build/kit.md) builds use [page cards](page-cards.md) and [page icons](page-icons.md).

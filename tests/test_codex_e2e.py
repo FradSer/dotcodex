@@ -499,15 +499,94 @@ class CodexE2EInventoryContractTests(unittest.TestCase):
             fixture, remote = harness.create_fixture(root / "case")
             before = harness.fixture_state(fixture)
             skill = Path("/isolated/plugins/cache/frad-dotcodex/interfaces/3.0.0/skills/design-engineering/SKILL.md")
-            for mode in ("review-animations", "mobile-native", "prototype"):
-                reference = skill.parent / harness.interface_reference(mode)
-                for verb, accepted in (("cat", True), ("printf", False)):
-                    events = observed_commands((f"cat {skill}", 0, "router"), ("cat index.html", 0, "source"), (f"{verb} {reference}", 0, "guidance"))
-                    events.insert(-1, {"type": "item.completed", "item": {"type": "agent_message", "text": "Source evidence and verification limits."}})
+            for mode, path, matches in (
+                ("review-animations", "motion/improve-animations/REVIEW.md", True),
+                ("review-animations", "motion/improve-animations/overview.md", False),
+                ("review-animations", "motion/review-animations/overview.md", False),
+                ("mobile-native", "platform/mobile-native/overview.md", True),
+                ("prototype", "variant/prototype/overview.md", True),
+            ):
+                reference = skill.parent / "references" / path
+                for verb in ("cat", "printf"):
+                    events = observed_commands(
+                        (f"cat {skill}", 0, "router"),
+                        ("cat index.html", 0, "source"),
+                        (f"{verb} {reference}", 0, "guidance"),
+                    )
+                    events.insert(
+                        -1,
+                        {
+                            "type": "item.completed",
+                            "item": {"type": "agent_message", "text": "Source evidence and verification limits."},
+                        },
+                    )
                     log = root / "events.json"
                     log.write_text(json.dumps({"events": events}))
                     errors, _ = harness.verify_case_artifacts(f"interfaces-{mode}", fixture, remote, before, log, skill)
-                    self.assertEqual(accepted, "interface_mode_reference_missing" not in errors, errors)
+                    with self.subTest(path=path, verb=verb):
+                        self.assertEqual(matches and verb == "cat", "interface_mode_reference_missing" not in errors)
+
+    def test_interface_composition_requires_successful_reads_and_keeps_copy_scoped(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture, remote = harness.create_fixture(root / "case")
+            page_source = (fixture / "index.html").read_text()
+            self.assertIn("button:active", page_source)
+            self.assertIn("transition:transform", page_source)
+            before = harness.fixture_state(fixture)
+            skill = Path("/isolated/plugins/cache/frad-dotcodex/interfaces/3.0.0/skills/design-engineering/SKILL.md")
+            refs = skill.parent / "references"
+            log = root / "events.json"
+
+            def verify(name: str, *reads: tuple[str, int, str]) -> list[str]:
+                events = observed_commands((f"cat {skill}", 0, "router"), ("cat index.html", 0, "source"), *reads)
+                events.insert(
+                    -1,
+                    {"type": "item.completed", "item": {"type": "agent_message", "text": "Missing accessible name."}},
+                )
+                log.write_text(json.dumps({"events": events}))
+                return harness.verify_case_artifacts(name, fixture, remote, before, log, skill)[0]
+
+            plain = "writing/plain-language.md"
+            page = "page-build/overview.md"
+            review = "review/overview.md"
+            core = [
+                f"{d}/overview.md"
+                for d in ("accessibility", "layout", "writing", "typography", "colors", "ui", "motion", "imagery")
+            ]
+            for name, paths in (
+                (
+                    "interfaces-mobile-motion-copy",
+                    ["platform/mobile-native/overview.md", "motion/improve-animations/REVIEW.md", plain],
+                ),
+                ("interfaces-copy-only", [plain]),
+                ("interfaces-page-plan", [page, plain]),
+                ("interfaces-design-engineering", [review, *core]),
+                ("implicit-interface", [review, *core]),
+            ):
+                reads = [(f"cat {refs / path}", 0, "guidance") for path in paths]
+                with self.subTest(name=name):
+                    self.assertEqual("interfaces/design-engineering", harness.CASE_REQUESTS[name][0])
+                    self.assertEqual([], verify(name, *reads))
+                for index, path in enumerate(paths):
+                    with self.subTest(name=name, path=path):
+                        invalid = reads.copy()
+                        invalid[index] = (f"printf {refs / path}", 0, path)
+                        error = (
+                            "interface_domain_coverage_missing" if path in core else "interface_mode_reference_missing"
+                        )
+                        self.assertIn(error, verify(name, *invalid))
+            grouped = f'for d in accessibility layout writing typography colors ui motion imagery; do cat "{refs}/$d/overview.md"; done'
+            self.assertEqual(
+                [],
+                verify("implicit-interface", (f"cat {refs / review}", 0, "review"), (grouped, 0, "domains")),
+            )
+            for extra in (page, review):
+                errors = verify("interfaces-copy-only", (f"cat {refs / plain} {refs / extra}", 0, "guidance"))
+                self.assertIn("interface_unrelated_reference_read", errors)
+            self.assertIn(
+                "interface_mode_reference_missing", verify("interfaces-copy-only", (f"cat {refs / plain}", 1, ""))
+            )
 
     def test_change_scoped_interface_review_accepts_the_committed_diff_as_source_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

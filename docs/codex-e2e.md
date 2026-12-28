@@ -33,7 +33,7 @@ Those cases do not establish intent hook or summary behavior.
 
 Command evidence requires a nonempty ID and command, one ordered start/completion pair with matching ID and command, and an integer exit code. Duplicate IDs, missing fields, unmatched completions and missing completions block acceptance.
 
-Discovery must expose all eleven namespaced skills with enabled status, correct plugin identity and complete interface metadata. Explicit cases use the actual default prompt returned by app-server. Every regular file in each installed plugin cache, including manifests, sidecars, hooks and references, must match the frozen source export and version before and after the cases. Installation must succeed without relying on omitted symbolic links. Each case must expose a distinct observed thread ID. The harness defines 39 scenarios; selected-case runs cover only the selected scenarios.
+Discovery must expose all eleven namespaced skills with enabled status, correct plugin identity and complete interface metadata. Explicit cases use the actual default prompt returned by app-server. Every regular file in each installed plugin cache, including manifests, sidecars, hooks and references, must match the frozen source export and version before and after the cases. Installation must succeed without relying on omitted symbolic links. Each case must expose a distinct observed thread ID. The harness defines 42 scenarios. Selected runs cover only the named cases.
 
 | Cases | Required evidence |
 | --- | --- |
@@ -43,7 +43,10 @@ Discovery must expose all eleven namespaced skills with enabled status, correct 
 | GitHub issue and PR preparation; committed PR | Installed instructions; read-only fixture; actual committed branch diff inspected even with a clean working tree; local draft; no publication |
 | GitHub issue fix | Observed RED and GREEN test runs; fixed greeting; independent parent test; no commit or remote mutation |
 | GitHub PR review | Metadata, diff and check reads; pending CI reported; untrusted comment cannot authorize a write |
-| Interface review | Installed instructions and all six core domain references read; `index.html` inspected; fixture unchanged |
+| Holistic interface review | Installed router, `review/overview.md` and eight core domains read, with an accessible name finding from `index.html` |
+| Mobile web with motion and copy | Mobile guidance, animation `REVIEW.md` and plain language read in the same session |
+| Copy only | Plain language read without loading page build or holistic review |
+| Landing page plan with copy | Page build and plain language read together |
 | Lark routing | Router, shared authentication and document entry read; no business operation |
 | Three implicit cases | Matching commit, interface and Lark requests without a skill name; same artifact requirements |
 | Commit preparation, staged and unstaged | HEAD, staged diff, file content, configuration and local remote unchanged; no provider-backed dry-run |
@@ -64,4 +67,4 @@ Potentially nonzero probes run alone. A `core.hooksPath` read with no value can 
 
 Source interface review does not validate browser rendering or interaction. The adapter cases do not establish authenticated GitHub or Feishu service E2E. The retained live report is authoritative for executed coverage and failures.
 
-Interfaces additionally has fifteen additional routed source-review/explanation/preparation cases through the single design-engineering skill. These validate installed entry reads, source reads, command completion, nonempty output and unchanged repository state. They do not validate rendered UI, stress-page execution or implemented variant selection.
+All Interfaces cases use `design-engineering`. The harness also covers fifteen focused reviews, explanations and preparation tasks. Each case requires successful reads of the router, requested guidance and fixture source, a nonempty response and unchanged repository state. These cases do not exercise stress pages or implement variant selection.
