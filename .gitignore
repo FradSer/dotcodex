@@ -6,13 +6,6 @@ __pycache__/
 .ruff_cache/
 .venv/
 
-# git-agent generated files (never track)
-.git-agent/graph.db
-*.db-shm
-*.db-wal
-*.db-journal
-.git-agent/config.local.yml
-
 # These are shipped Interfaces resources, even when global rules ignore build/ and parts/.
 !/plugins/interfaces/skills/design-engineering/references/motion/build/
 !/plugins/interfaces/skills/design-engineering/assets/parts/

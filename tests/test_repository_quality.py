@@ -6,7 +6,6 @@ import subprocess
 import unittest
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
 MARKETPLACE = ROOT / ".agents/plugins/marketplace.json"
 
@@ -88,6 +87,37 @@ class RepositoryQualityTests(unittest.TestCase):
             or ".venv" in Path(path).parts
         ]
         self.assertEqual([], offenders)
+
+    def test_legacy_workspace_sdlc_paths_are_not_presented_as_current(self) -> None:
+        # Task documents moved to the global control plane under ~/.sdlc. Only
+        # the engine and its adapters may still name the workspace layout, as
+        # the migration bridge for older repositories.
+        tracked = subprocess.run(
+            ["git", "ls-files", "-z"],
+            cwd=ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.split("\0")
+        legacy = re.compile(r"\.sdlc/(?:tasks|inbox|config\.json|state\.json)")
+        offenders = []
+        for relative in tracked:
+            path = Path(relative)
+            if path.suffix not in {".md", ".py", ".yml", ".yaml", ".json", ".sh"}:
+                continue
+            if path.parts[:2] in (("plugins", "lark"), ("plugins", "interfaces")):
+                continue
+            if "scripts" in path.parts or "hooks" in path.parts:
+                continue
+            if legacy.search((ROOT / path).read_text(encoding="utf-8")):
+                offenders.append(relative)
+        self.assertEqual([], offenders)
+
+    def test_every_feature_file_has_a_test_module(self) -> None:
+        features = sorted(path.stem for path in (ROOT / "tests/features").glob("*.feature"))
+        modules = [path.name for path in (ROOT / "tests").glob("test_*.py")]
+        self.assertTrue(features)
+        self.assertEqual([], [name for name in features if not any(m.startswith(f"test_{name}") for m in modules)])
 
 
 if __name__ == "__main__":

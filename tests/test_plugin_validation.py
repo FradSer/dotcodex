@@ -7,7 +7,6 @@ from pathlib import Path
 
 from tools.validate_plugins import load_json, load_yaml, resolve_resource, validate_repository
 
-
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -15,16 +14,25 @@ class PluginValidationTests(unittest.TestCase):
     def test_plugin_resources_survive_an_installer_that_copies_regular_files(self) -> None:
         for plugin in (ROOT / "plugins").iterdir():
             with self.subTest(plugin=plugin.name):
-                self.assertEqual([], [str(path.relative_to(plugin)) for path in plugin.rglob("*") if path.is_symlink()],
-                                 "Codex 0.160.0 omits symlinks from plugin caches; use direct package-relative references")
+                self.assertEqual(
+                    [],
+                    [str(path.relative_to(plugin)) for path in plugin.rglob("*") if path.is_symlink()],
+                    "Codex 0.160.0 omits symlinks from plugin caches; use direct package-relative references",
+                )
 
     def test_markdown_reference_paths_resolve_after_copying_without_symlinks(self) -> None:
         import shutil
+
         with tempfile.TemporaryDirectory() as directory:
             copied = Path(directory)
-            shutil.copytree(ROOT / "plugins", copied / "plugins", ignore=lambda parent, names: [name for name in names if (Path(parent) / name).is_symlink()])
+            shutil.copytree(
+                ROOT / "plugins",
+                copied / "plugins",
+                ignore=lambda parent, names: [name for name in names if (Path(parent) / name).is_symlink()],
+            )
             for skill in (copied / "plugins").rglob("SKILL.md"):
                 import re
+
                 for target in re.findall(r"\]\(([^)\s]+)\)", skill.read_text()):
                     if "://" not in target and not target.startswith("#"):
                         with self.subTest(skill=skill, target=target):
@@ -38,7 +46,9 @@ class PluginValidationTests(unittest.TestCase):
             for skill in plugin.glob("skills/*/SKILL.md"):
                 metadata = load_yaml((skill.parent / "agents/openai.yaml").read_text())
                 with self.subTest(skill=skill.relative_to(ROOT)):
-                    self.assertTrue(metadata["interface"]["default_prompt"].startswith(f"${plugin.name}:{skill.parent.name} "))
+                    self.assertTrue(
+                        metadata["interface"]["default_prompt"].startswith(f"${plugin.name}:{skill.parent.name} ")
+                    )
 
     def test_skill_frontmatter_uses_supported_codex_fields(self) -> None:
         allowed = {"name", "description", "license", "metadata", "allowed-tools"}
@@ -85,10 +95,14 @@ class PluginValidationTests(unittest.TestCase):
             plugin = root / "plugins/git/.codex-plugin"
             plugin.mkdir(parents=True)
             (plugin / "plugin.json").write_text(json.dumps({"name": "git"}))
-            (root / ".agents/plugins/marketplace.json").write_text(json.dumps({
-                "name": "fixture",
-                "plugins": [{"name": "git", "source": {"source": "local", "path": "./plugins/other"}}],
-            }))
+            (root / ".agents/plugins/marketplace.json").write_text(
+                json.dumps(
+                    {
+                        "name": "fixture",
+                        "plugins": [{"name": "git", "source": {"source": "local", "path": "./plugins/other"}}],
+                    }
+                )
+            )
             errors = validate_repository(root)
             self.assertTrue(any("source" in error for error in errors), errors)
 

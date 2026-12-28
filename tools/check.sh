@@ -26,15 +26,9 @@ else
     echo "External Codex plugin validator not found; built-in manifest tests were used."
 fi
 
-echo "== Python syntax =="
-uv run --locked python - <<'PY'
-import ast
-from pathlib import Path
-
-for directory in ("plugins", "tools", "tests"):
-    for path in Path(directory).rglob("*.py"):
-        ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-PY
+echo "== Python lint and format =="
+uv run --locked ruff check .
+uv run --locked ruff format --check .
 
 echo "== Shell syntax =="
 while IFS= read -r -d '' script; do

@@ -1,19 +1,19 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
-import sys
-import json
 import unittest
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
 GIT = ROOT / "plugins/git"
+SCOPED_COMMIT = GIT / "references/scoped-commit.md"
 GITHUB = ROOT / "plugins/github"
 REVIEW_LOOP = GITHUB / "skills/review-pr/scripts/review-loop.sh"
 
@@ -34,7 +34,9 @@ class WorkflowPluginContractTests(unittest.TestCase):
         ):
             with self.subTest(checks=checks), tempfile.TemporaryDirectory() as directory:
                 tools = Path(directory)
-                (tools / "gh").write_text(f"#!{sys.executable}\n" + '''import os, sys
+                (tools / "gh").write_text(
+                    f"#!{sys.executable}\n"
+                    + """import os, sys
 args = sys.argv[1:]
 if args[:2] == ["pr", "view"]:
     print("2026-10-03T00:00:00Z")
@@ -43,33 +45,81 @@ elif args[:2] == ["pr", "checks"]:
     sys.exit(8)
 elif args[:1] == ["api"]:
     sys.exit(124)
-''')
+"""
+                )
                 (tools / "gh").chmod(0o755)
                 result = subprocess.run(
                     ["bash", str(REVIEW_LOOP), "--pr", "1", "--repo", "owner/repo", "--max-seconds", "5"],
                     env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}", "CI_FIXTURE_JSON": json.dumps(checks)},
-                    capture_output=True, text=True, timeout=10,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
                 )
                 self.assertEqual(124, result.returncode, result.stderr)
                 self.assertNotIn("[ci]", result.stdout)
                 self.assertIn("CI status remains unverified", result.stderr)
 
-    def test_read_only_preparation_does_not_execute_git_agent_commit(self) -> None:
+    def test_read_only_preparation_does_not_execute_a_commit(self) -> None:
         for name in ("commit", "commit-and-push"):
             content = read(GIT / "skills" / name / "SKILL.md")
             preparation = content.split("## Preparation / review mode", 1)[1].split("## Explicit", 1)[0]
             with self.subTest(skill=name):
-                self.assertNotRegex(preparation, r"`git-agent\s+commit\b")
-                self.assertIn("planning can restage", preparation)
+                self.assertNotRegex(preparation, r"`git\s+(?:add|commit|push)\b")
+                self.assertIn("Do not auto-stage", preparation)
 
     def test_scoped_commit_contract_covers_index_conflicts_and_all_commits(self) -> None:
-        for path in (GIT / "skills/commit/SKILL.md", GIT / "skills/commit-and-push/SKILL.md",
-                     ROOT / "plugins/git-agent/skills/git-agent/references/commit.md"):
+        for path in (
+            GIT / "skills/commit/SKILL.md",
+            GIT / "skills/commit-and-push/SKILL.md",
+        ):
             with self.subTest(path=path.relative_to(ROOT)):
                 content = read(path)
-                self.assertIn("unrelated paths are already staged", content)
+                self.assertIn("(../../references/scoped-commit.md)", content)
+                self.assertNotIn("git commit -m", content)
                 self.assertIn("git log --oneline <initial-head>..HEAD", content)
                 self.assertIn("git diff --name-status <initial-head> HEAD", content)
+
+    def test_scoped_commit_commands_protect_partial_edits_and_include_new_files(self) -> None:
+        guide = read(SCOPED_COMMIT)
+        add = "git add -- <path...>"
+        commit = 'git commit -m "<type>: <subject>"'
+        scoped = f"git diff --quiet -- <path...> && {commit} -- <path...>"
+        for command in (add, commit, scoped):
+            self.assertIn(command, guide.splitlines())
+
+        with tempfile.TemporaryDirectory() as directory:
+            env = {"HOME": directory, "PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1"}
+
+            def run(command: str, path: str = "", *, check: bool = True) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    ["bash", "-ec", command.replace("<path...>", '"$1"'), "fixture", path],
+                    cwd=directory,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=check,
+                )
+
+            run("git init -q && git config user.name Fixture && git config user.email fixture@example.invalid")
+            main = Path(directory) / "main.py"
+            main.write_text("base\n")
+            run("git add main.py && git commit -qm base")
+            main.write_text("staged\n")
+            run("git add main.py")
+            main.write_text("unstaged\n")
+            (main.parent / "new file.py").write_text("new\n")
+            run(add, "new file.py")
+
+            before = run("git rev-parse HEAD && git ls-files --stage").stdout
+            self.assertEqual(1, run(scoped, "main.py", check=False).returncode)
+            self.assertEqual(before, run("git rev-parse HEAD && git ls-files --stage").stdout)
+
+            run(scoped, "new file.py")
+            self.assertEqual("new file.py\n", run("git diff --name-only HEAD^ HEAD").stdout)
+            self.assertEqual("staged\n", run("git show :main.py").stdout)
+            run(commit)
+            self.assertEqual("staged\n", run("git show HEAD:main.py").stdout)
+            self.assertEqual("unstaged\n", read(main))
 
     def test_pr_contract_covers_committed_range_and_merge_head(self) -> None:
         create = read(GITHUB / "skills/create-pr/SKILL.md")
@@ -85,7 +135,9 @@ elif args[:1] == ["api"]:
     def test_review_loop_keeps_feedback_containing_a_response_marker(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             tools = Path(directory)
-            (tools / "gh").write_text(f"#!{sys.executable}\n" + '''import json, subprocess, sys
+            (tools / "gh").write_text(
+                f"#!{sys.executable}\n"
+                + """import json, subprocess, sys
 args = sys.argv[1:]
 if args[:2] == ["pr", "view"]:
     print("2026-10-03T00:00:00Z")
@@ -103,12 +155,15 @@ elif args[:1] == ["api"]:
     result = subprocess.run(["jq", "-r", query], input=json.dumps(data), text=True, capture_output=True)
     print(result.stdout, end="")
     sys.exit(result.returncode)
-''')
+"""
+            )
             (tools / "gh").chmod(0o755)
             result = subprocess.run(
                 ["bash", str(REVIEW_LOOP), "--pr", "1", "--repo", "owner/repo", "--max-seconds", "5"],
                 env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}"},
-                capture_output=True, text=True, timeout=10,
+                capture_output=True,
+                text=True,
+                timeout=10,
             )
         self.assertEqual(124, result.returncode, result.stderr)
         self.assertEqual(1, result.stdout.count("node=ISSUE"), result.stdout)
@@ -123,7 +178,7 @@ elif args[:1] == ["api"]:
                 self.assertIn("git diff --stat", content)
                 self.assertIn("Do not auto-stage", content)
                 self.assertIn("Do not infer", content)
-                self.assertIn("--no-stage", content)
+                self.assertNotIn("git-agent", content)
                 self.assertNotIn("Do NOT run `git status`", content)
 
         commit = read(GIT / "skills/commit/SKILL.md")
@@ -157,8 +212,23 @@ elif args[:1] == ["api"]:
         with tempfile.TemporaryDirectory() as directory:
             env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
             subprocess.run(["git", "init", "-b", "topic"], cwd=directory, env=env, check=True, capture_output=True)
-            subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-                            "commit", "--allow-empty", "-m", "fixture"], cwd=directory, env=env, check=True, capture_output=True)
+            subprocess.run(
+                [
+                    "git",
+                    "-c",
+                    "user.name=Fixture",
+                    "-c",
+                    "user.email=fixture@example.invalid",
+                    "commit",
+                    "--allow-empty",
+                    "-m",
+                    "fixture",
+                ],
+                cwd=directory,
+                env=env,
+                check=True,
+                capture_output=True,
+            )
             result = subprocess.run(["bash", "-c", probe], cwd=directory, env=env, capture_output=True, text=True)
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual("", result.stdout.strip())
@@ -172,15 +242,6 @@ elif args[:1] == ["api"]:
         self.assertIn("unrun", validation)
         self.assertIn("not infer", validation)
 
-    def test_cli_reference_requires_help_probe_and_current_flags(self) -> None:
-        cli = read(GIT / "references/cli.md")
-        self.assertIn("git-agent --help", cli)
-        self.assertIn("git-agent commit --help", cli)
-        self.assertIn("--max-diff-bytes", cli)
-        self.assertIn("--max-plan-files", cli)
-        self.assertNotIn("--no-git-agent", cli)
-        self.assertNotIn("mutually exclusive with `--api-key`", cli)
-
     @unittest.skipUnless(shutil.which("gh"), "GitHub CLI is not installed")
     def test_documented_github_json_fields_exist_in_installed_cli(self) -> None:
         commands = re.compile(r"gh (pr view|pr checks|repo view)[^\n]*?--json ([A-Za-z0-9,]+)")
@@ -188,7 +249,9 @@ elif args[:1] == ["api"]:
             for command, fields in commands.findall(read(path)):
                 help_text = subprocess.run(
                     ["gh", *command.split(), "--help"],
-                    check=True, capture_output=True, text=True,
+                    check=True,
+                    capture_output=True,
+                    text=True,
                 ).stdout
                 section = re.search(r"JSON FIELDS\n(.*?)(?:\n\n|$)", help_text, re.S)
                 self.assertIsNotNone(section, command)
@@ -222,7 +285,7 @@ elif args[:1] == ["api"]:
             bin_dir = Path(directory)
             (bin_dir / "gh").write_text(
                 "#!/usr/bin/env bash\n"
-                "case \"$1 $2\" in\n"
+                'case "$1 $2" in\n'
                 "  \"pr view\") printf '%s\n' '2026-10-03T00:00:00Z' ;;\n"
                 "  \"pr checks\") printf '%s\n' '[]' ;;\n"
                 "  api*) : ;;\n"
@@ -265,7 +328,7 @@ elif args[:1] == ["api"]:
                 '"pr view") echo 2026-10-03T00:00:00Z ;;\n'
                 '"pr checks") echo \'[{"name":"test","bucket":"pending"}]\'; exit 8 ;;\n'
                 'api*) case "$*" in */reviews*) sleep 3.2 ;; esac ;;\n'
-                'esac\n'
+                "esac\n"
             )
             # Exercise the loop's own expiry branch independently of the
             # subprocess timeout wrapper, which has a separate regression test.
@@ -275,7 +338,9 @@ elif args[:1] == ["api"]:
             result = subprocess.run(
                 ["bash", str(REVIEW_LOOP), "--pr", "1", "--repo", "owner/repo", "--max-seconds", "3"],
                 env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}"},
-                capture_output=True, text=True, timeout=8,
+                capture_output=True,
+                text=True,
+                timeout=8,
             )
         self.assertEqual(124, result.returncode, result.stderr)
         self.assertIn("test: pending", result.stderr)
@@ -290,7 +355,10 @@ elif args[:1] == ["api"]:
             start = time.monotonic()
             result = subprocess.run(
                 ["bash", str(REVIEW_LOOP), "--pr", "1", "--repo", "owner/repo", "--max-seconds", "1"],
-                env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}"}, capture_output=True, text=True, timeout=5,
+                env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}"},
+                capture_output=True,
+                text=True,
+                timeout=5,
             )
             self.assertLess(time.monotonic() - start, 4)
             self.assertEqual(124, result.returncode, result.stderr)
@@ -301,7 +369,9 @@ elif args[:1] == ["api"]:
         with tempfile.TemporaryDirectory() as directory:
             tools = Path(directory)
             gh = tools / "gh"
-            gh.write_text(f"#!{sys.executable}\n" + '''import json, os, pathlib, sys
+            gh.write_text(
+                f"#!{sys.executable}\n"
+                + """import json, os, pathlib, sys
 root = pathlib.Path(os.environ["POLL_FIXTURE"])
 args = sys.argv[1:]
 counter = root / "count"
@@ -329,7 +399,8 @@ elif args and args[0] == "api":
             print("simulated API read failure", file=sys.stderr)
             sys.exit(3)
         print("NODE1\\t[comment] issue node=NODE1 id=1 @fixture: one comment")
-''')
+"""
+            )
             gh.chmod(0o755)
             (tools / "uv").write_text('#!/bin/sh\nshift 5\nexec "$@"\n')
             (tools / "uv").chmod(0o755)
@@ -338,7 +409,9 @@ elif args and args[0] == "api":
             result = subprocess.run(
                 ["bash", str(REVIEW_LOOP), "--pr", "1", "--repo", "owner/repo", "--max-seconds", "10"],
                 env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}", "POLL_FIXTURE": str(tools)},
-                capture_output=True, text=True, timeout=10,
+                capture_output=True,
+                text=True,
+                timeout=10,
             )
             self.assertEqual(124, result.returncode, result.stderr)
             self.assertEqual(3, result.stdout.count("[ci] test [linux] (ui): fail"), result.stdout)
@@ -349,13 +422,6 @@ elif args and args[0] == "api":
             trace = [json.loads(line) for line in (tools / "trace.jsonl").read_text().splitlines()]
             issue_calls = [call for call in trace if "/issues/" in call["url"]]
             self.assertIn("since=2026-10-03T00:00:00Z", issue_calls[1]["url"])
-
-    @unittest.skipUnless(shutil.which("git-agent"), "git-agent is not installed")
-    def test_installed_git_agent_help_contains_documented_commands(self) -> None:
-        result = subprocess.run(["git-agent", "commit", "--help"], capture_output=True, text=True, check=True)
-        self.assertIn("--no-stage", result.stdout)
-        self.assertIn("--dry-run", result.stdout)
-        self.assertIn("--max-diff-bytes", result.stdout)
 
 
 if __name__ == "__main__":

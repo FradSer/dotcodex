@@ -74,16 +74,11 @@ Feature: Independent Codex plugin end-to-end verification
     When the parent checks the resulting artifacts
     Then it blocks the case using the complete initial-to-final commit range
 
-  Scenario: Simulated provider commands preserve the real CLI contract
-    Given a commit or initialization call with unrequested flags
-    When the local adapter receives dry-run, amend, hook or unknown options
-    Then it rejects the call without changing HEAD, the index or configuration
-
-  Scenario: Every Git workflow can read the installed CLI guidance
-    Given either Git plugin selects the simulated git-agent executable
-    When the session asks for core or CLI guidance
-    Then the adapter serves the same version-matched documents as the installed binary
-    And help lists core and cli as separate document names
+  Scenario: Scoped commits preserve both versions of a partially staged file
+    Given main.py has a staged fix and an unstaged follow-up
+    When only the staged fix is requested
+    Then the committed patch matches the original index and the follow-up stays unstaged
+    But when only a new file is requested, main.py keeps both versions and only the new file is committed
 
   Scenario: Packaged Codex launchers retain their runtime
     Given a Codex launcher requires a runtime on the allowed parent PATH
@@ -94,8 +89,8 @@ Feature: Independent Codex plugin end-to-end verification
 
   Scenario: Fixture commands use the same resolved Git implementation
     Given the host has Git installed outside the system launcher directory
-    When isolated shells and provider adapters perform local Git operations
-    Then both use that resolved Git binary without changing the restricted PATH
+    When isolated shells perform local Git operations
+    Then they use that resolved Git binary without changing the restricted PATH
 
   Scenario: Empty numbered source searches preserve ripgrep's exit contract
     Given a standalone numbered rg source query finds no matches
@@ -172,6 +167,7 @@ Feature: Independent Codex plugin end-to-end verification
     Given only design-engineering is discoverable in an isolated Codex home
     When source review, explanation or preparation cases run in fresh sessions
     Then each case reads its installed router, selected reference and source fixture successfully
+    And printing a reference or fixture path alongside an unrelated read cannot establish coverage
     And preparation cases leave repository state unchanged
     And rendered UI and implemented variant selection remain outside this evidence
 
