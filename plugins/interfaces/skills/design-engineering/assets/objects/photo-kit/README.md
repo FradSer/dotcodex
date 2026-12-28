@@ -18,7 +18,7 @@ Each folder's `demo.html` (served over http) shows it in the light, dark and col
 - **Yes:** one moment on a software, AI, design-tool or gaming page: the page's one photograph band,
   or a feature tile whose subject is the photograph (an imaging or design tool printing a picture,
   `tint: 1` for the brand's ink). One print per page; a row of three only on a page about prints.
-- **Never** over the hero photograph or a section's main photograph (`references/imagery/overview.md`): a
+- **Never** over the hero photograph or a section's main photograph (`references/imagery/photos.md`): a
   print there reads as broken or low-resolution. Never on a café, guesthouse, shop or other local
   business page: those show their photographs plain.
 - **Never** a caption under it that explains the effect, and no note that it is a print.
@@ -43,8 +43,8 @@ largest `srcset` size), keeps its `alt`, and takes its `object-position` as the 
 
 ```html
 <div class="print-frame" style="aspect-ratio: 4 / 5; border-radius: var(--radius-card)">
-  <img src="assets/img/photo-d88.jpg" srcset="..." sizes="(max-width: 1023px) 100vw, 50vw"
-       width="1280" height="1757" alt="Cream ceramic table lamp in low sun" loading="lazy" decoding="async"
+  <img src="assets/img/photo-m61880133.jpg" srcset="..." sizes="(max-width: 1023px) 100vw, 50vw"
+       width="1280" height="1927" alt="A small lamp on a window sill above a cushioned seat" loading="lazy" decoding="async"
        style="object-position: 50% 40%">
 </div>
 <script type="module">

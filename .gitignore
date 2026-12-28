@@ -5,3 +5,8 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .venv/
+
+# These are shipped Interfaces resources, even when global rules ignore build/ and parts/.
+!/plugins/interfaces/skills/design-engineering/references/motion/build/
+!/plugins/interfaces/skills/design-engineering/assets/parts/
+!/plugins/interfaces/skills/design-engineering/assets/motion/parts/

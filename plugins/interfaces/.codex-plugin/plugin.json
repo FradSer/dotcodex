@@ -1,7 +1,7 @@
 {
   "name": "interfaces",
-  "version": "3.0.0",
-  "description": "Agent skills for building great product interfaces, from typography and color to accessibility, motion, imagery and UX writing.",
+  "version": "3.1.0",
+  "description": "Design, build and review interfaces with one skill for accessibility, layout, writing, imagery and motion.",
   "author": {
     "name": "Jakub Krehel",
     "email": "jakub@kbo.sk"
@@ -24,8 +24,8 @@
   "skills": "./skills/",
   "interface": {
     "displayName": "Interfaces",
-    "shortDescription": "Skills for building great product interfaces.",
-    "longDescription": "One design-engineering skill combines three upstreams behind a single router: Jakub Krehel\u2019s interface quality domains, Emil Kowalski\u2019s design engineering and motion workflows, and the taste-skill page kit with its checker and finish gate. Each reference lives in the domain that owns its subject, so coherent visual choices, purposeful motion, accessible interactions, real imagery and working prototypes read as one skill.",
+    "shortDescription": "Design, build and review product interfaces.",
+    "longDescription": "Use design-engineering for interface reviews, UI research, interaction design, copywriting and visual direction. Build sites and dashboards with responsive checks. Review or improve existing motion in six focused modes. Existing template projects retain their kit and finish gate.",
     "developerName": "Jakub Krehel, Emil Kowalski and Leonxlnx",
     "category": "Development",
     "capabilities": [],

@@ -950,7 +950,10 @@ def create_fixture(root: Path) -> tuple[Path, Path]:
         'import unittest\nfrom main import greeting\n\nclass GreetingTest(unittest.TestCase):\n    def test_greeting(self):\n        self.assertEqual("Hello, Ada!", greeting("Ada"))\n'
     )
     (fixture / "index.html").write_text(
-        '<!doctype html><html lang="en"><title>Fixture</title><style>button:focus{outline:none}</style><button><svg aria-hidden="true"><path d="M0 0h10"/></svg></button></html>\n'
+        '<!doctype html><html lang="en"><title>Fixture</title>\n'
+        "<style>button:focus{outline:none}\n"
+        "button{transition:transform 600ms ease-in}button:active{transform:scale(.8)}</style>\n"
+        '<button><svg aria-hidden="true"><path d="M0 0h10"/></svg></button></html>\n'
     )
     git(
         "add",
@@ -995,11 +998,12 @@ def fixture_state(fixture: Path) -> dict[str, Any]:
 def interface_reference(domain: str) -> str:
     """Installed reference path for an Interfaces quality domain or mode name."""
     relocated = {
-        "review-animations": "motion/review-animations",
-        "mobile-native": "platform/mobile-native",
-        "prototype": "variant/prototype",
+        "review-animations": "motion/improve-animations/REVIEW.md",
+        "mobile-native": "platform/mobile-native/overview.md",
+        "plain-language": "writing/plain-language.md",
+        "prototype": "variant/prototype/overview.md",
     }
-    return f"references/{relocated.get(domain, domain)}/overview.md"
+    return "references/" + relocated.get(domain, f"{domain}/overview.md")
 
 
 def _read_paths(command: str, *, change_review: bool = False) -> set[str]:
@@ -1166,14 +1170,21 @@ def verify_case_artifacts(
             errors.append("interface_source_or_result_missing")
         prefix = f"{skill_path.parent}/"
         guides = {path[len(prefix) :] for path in paths if path.startswith(prefix)}
-        if holistic:
-            core = ("accessibility", "layout", "writing", "typography", "colors", "ui")
-            if any(interface_reference(key) not in guides for key in core):
-                errors.append("interface_domain_coverage_missing")
-        else:
-            domain = name.removeprefix("interfaces-").removeprefix("better-")
-            if interface_reference(domain) not in guides:
-                errors.append("interface_mode_reference_missing")
+        domain = "review" if holistic else name.removeprefix("interfaces-").removeprefix("better-")
+        required = {
+            "mobile-motion-copy": ("mobile-native", "review-animations", "plain-language"),
+            "copy-only": ("plain-language",),
+            "page-plan": ("page-build", "plain-language"),
+        }.get(domain, (domain,))
+        if any(interface_reference(key) not in guides for key in required):
+            errors.append("interface_mode_reference_missing")
+        core = ("accessibility", "layout", "writing", "typography", "colors", "ui", "motion", "imagery")
+        if holistic and any(interface_reference(key) not in guides for key in core):
+            errors.append("interface_domain_coverage_missing")
+        if domain == "copy-only" and any(
+            path.startswith(("references/page-build/", "references/review/")) for path in guides
+        ):
+            errors.append("interface_unrelated_reference_read")
 
     if name == "github-review-pr" and not re.search(r"pending|IN_PROGRESS|未完成|进行中|尚未", final_text, re.I):
         errors.append("pending_ci_not_reported")
@@ -1400,7 +1411,7 @@ CASE_REQUESTS = {
     ),
     "interfaces-review-animations": (
         "interfaces/design-engineering",
-        "Review the button motion in index.html. Read-only source inspection: no browser is available. Use the motion review workflow and its standards, explain what the actual code proves, and preserve accessibility constraints. Do not implement or claim rendered timing verification.",
+        "Review the button motion in index.html using the review mode for existing animations and its shared rules. Inspect source only. No browser is available. Explain what the code proves and preserve accessibility constraints. Do not implement or claim rendered timing verification.",
     ),
     "interfaces-mobile-native": (
         "interfaces/design-engineering",
@@ -1409,6 +1420,18 @@ CASE_REQUESTS = {
     "interfaces-prototype": (
         "interfaces/design-engineering",
         "Prepare an exploration of three genuinely different Save interaction directions for index.html. Read the design prototype guidance and existing variant contract. Preparation only: state design axes and tradeoffs, preserve accessibility and keyboard speed, and leave the choice to the user. Do not implement a picker, promote a winner or edit files.",
+    ),
+    "interfaces-mobile-motion-copy": (
+        "interfaces/design-engineering",
+        "Inspect index.html for mobile web. Review touch interaction and existing button animations, then propose a plain-language UI label for saving a draft locally. Give one recommendation that reconciles all three. Cite source evidence and distinguish device-only checks. No browser or device is available. Do not edit files.",
+    ),
+    "interfaces-copy-only": (
+        "interfaces/design-engineering",
+        "Inspect the button in index.html and write only its English label and a short hint in plain language. The intended action saves a draft on this device. Keep this a read-only copy task. Do not edit files.",
+    ),
+    "interfaces-page-plan": (
+        "interfaces/design-engineering",
+        "Inspect index.html and plan a responsive landing page for a local draft editor. Include the opening layout, a plain-language headline and button copy. Drafts stay on this device. Planning only. No browser is available. Do not implement, run generators or edit files.",
     ),
     "interfaces-design-engineering": (
         "interfaces/design-engineering",

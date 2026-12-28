@@ -10,10 +10,12 @@ A platform's own conventions win where they conflict with a stylistic preference
 | `references/platform/write-swift/overview.md` | Implementing a Swift or SwiftUI interface. Supporting implementation guidance; do not broaden a UI request into unrelated Swift work. |
 | `references/platform/mobile-native/overview.md` | Mobile web, a PWA, or an interaction that depends on device behaviour such as a safe area, a gesture or a virtual keyboard. |
 
+For Apple-style materials, check increased contrast and reduced transparency together in each supported theme. Keep the fallback surface and text legible as a pair. On mobile web, scope tap feedback and scroll changes to the requested control. Replace a tap highlight only where pressed feedback exists, and apply each safe-area inset once.
+
 ## What this domain does not own
 
 - Accessibility requirements, including touch target size and reduced motion, are [accessibility](../accessibility/overview.md)'s, on every platform.
-- Scroll and gesture animation timing is [motion](../motion/overview.md)'s. React Native and Expo motion has its own workflow there.
+- Scroll and gesture animation timing is [motion](../motion/overview.md)'s. Use [component motion](../motion/build/overview.md) for new web interactions, [existing motion](../motion/improve-animations/overview.md) for review and diagnosis, and [Expo](../motion/animate-expo/overview.md) for React Native.
 - Layout breakpoints and safe-area insets are [layout](../layout/overview.md)'s.
 
 ## Reporting

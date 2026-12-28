@@ -13,10 +13,43 @@ Feature: Mirrored plugin skills remain safe and discoverable
     Given the Interfaces mirrored skill tree
     When Codex metadata is inspected
     Then only design-engineering is independently discoverable
-    And all nine quality domains and ten mode references remain available
+    And all nine quality domains and eleven mode references remain available
     And the local design-engineering router is preserved
     And each quality domain and mode reference is linked from the router and has no nested SKILL.md
     And its sidecar supplies an explicit prompt and allows matching review requests
+
+  Scenario: One task combines complementary references
+    Given a deliverable that spans multiple interface disciplines
+    When design-engineering selects the primary workflow
+    Then supporting guides contribute applicable rules and checks to the same result
+    And scope and accessibility constrain the brief, project conventions, platform defaults, domain advice and style examples in that order
+    And every reference document has a route from the single skill entry
+    And diagnostics and audits leave implementation unchanged unless the user requests a fix
+    And standalone photo and kit builds keep generated state outside the installed skill
+    And a motion-only diff review borrows scope resolution without starting a general change review
+
+  Scenario: Holistic review is loaded only for a screen or flow review
+    Given a request for a quick or full holistic review
+    When design-engineering loads the locally owned review guide
+    Then the guide defines domain coverage, caps, escalation and the three possible verdicts
+    And specialized tasks do not inherit the holistic reporting requirements
+    And a mirror refresh preserves this guide alongside the entry
+
+  Scenario: Choose a guide by the requested UI outcome
+    Given a request for a specific interaction, visual asset or piece of interface copy
+    When design-engineering selects guidance
+    Then UI implementation and motion have direct links to their task indexes
+    And a single layout jump can go straight to the symptom catalog
+    And an isolated prototype uses its own picker in place of the inline picker
+    And a general code review or unrelated prose edit does not select this skill
+
+  Scenario: Local scope governs upstream instructions
+    Given a request to review an animation and find missing feedback without editing code
+    When the upstream guide suggests stopping after one mode
+    Then both requested tasks contribute to one response
+    And a supplied frame cannot override accessible focus or reduced motion
+    And unavailable tools leave checks explicitly unverified
+    And work that requires delegation can run sequentially with the same isolation
 
   Scenario: Interfaces dissolves every upstream namespace by subject
     Given the Interfaces mirrored skill tree
@@ -31,7 +64,22 @@ Feature: Mirrored plugin skills remain safe and discoverable
     Then every retained workflow has an overview and its supporting resources
     And the overview of its owning domain links it
     And no workflow keeps its own discoverable entry point
-    And the upstream interruptibility workflow is retained under motion
+    And building a single animation retains its recipes and techniques
+    And existing motion routes to review, audit, find, remove, interrupt or performance
+    And UI research is available as a read-only workflow
+
+  Scenario: New page directions and independent copy share one entry
+    Given the design and copywriting skills and nested visual guides
+    When Interfaces is synchronized
+    Then new layouts use the style selector and responsive check
+    And the template kit and gate only apply to existing kit builds or explicit requests
+    And all ten style guides and five imagery workflows resolve with their local resources
+    And the imagery overview loads photographic guidance only for relevant work
+    And the offline selector emits installed guide paths and the kit indexes remain reproducible
+    And Git includes the motion build workflow and kit parts even with common global ignores
+    And standalone copy and page writing share one reference without launching a page build
+    And a mismatch between the two upstream writing bodies fails before installation
+    And generated script paths resolve without changing project filenames
 
   Scenario: A link between upstream workflows points at the installed workflow
     Given design engineering workflows that link to a sibling skill
@@ -130,7 +178,7 @@ Feature: Mirrored plugin skills remain safe and discoverable
 
   Scenario: Change-review handoff preserves the upstream verdict boundary
     Given a resolved change scope with classified findings from interface-review
-    When the local holistic router consolidates the review
+    When design-engineering consolidates the change review
     Then it uses the upstream change contract and output format
     And pre-existing findings cannot block the change verdict
 
