@@ -1,0 +1,35 @@
+name: sdlc-native
+
+on:
+  pull_request:
+    paths:
+      - plugins/sdlc/**
+      - tools/sdlc-e2e.py
+      - tests/test_sdlc_*.py
+      - tests/fixtures/sdlc-models.json
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    # Ephemeral runner, read-only token and a loopback model provider: no secrets.
+    # Do not run untrusted fork code on a persistent privileged runner.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.11.18"
+          python-version: "3.11"
+      - name: Install the pinned Codex CLI
+        run: npm install -g @openai/codex@0.163.0
+      - name: Run native hooks and the full stage pipeline
+        run: uv run --locked python tools/sdlc-e2e.py --output "$RUNNER_TEMP/sdlc-native"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdlc-native-evidence
+          path: ${{ runner.temp }}/sdlc-native

@@ -1,11 +1,12 @@
-Feature: Capture intent and task context in the active workspace
+Feature: Capture intent and task context in the global task record
   Trusted plugin hooks retain the user's request and record turn progress.
 
   Scenario: A user submits a request
     Given a writable session directory outside or inside a Git repository
     When UserPromptSubmit receives a prompt
-    Then INTENT.md retains the exact prompt as quoted source text
+    Then INTENT.md in the global task record retains the exact prompt as quoted source text
     And HANDOFF.md records that work has started and links to INTENT.md
+    And the session directory receives no SDLC files
     And model context requests a faithful proto-spec before implementation
     And INTENT.md starts with Intent title and Author and Status metadata
     And its five sections are Problem, Proposed outcome, Affected users and systems, Constraints, and Open questions
@@ -98,7 +99,7 @@ Feature: Capture intent and task context in the active workspace
     And no continuation is requested
 
   Scenario: A change follows all six SDLC stages
-    Given a version-controlled intent and an SDLC workspace
+    Given an initialized global task record and a Git worktree
     When approved artifacts progress through intent, design, plan, build, test, review, deploy and maintain
     Then each transition checks its artifacts and current evidence
     And approvals name a role and bind to the exact artifact or release version
@@ -107,6 +108,12 @@ Feature: Capture intent and task context in the active workspace
     And unhealthy releases invoke a configured rollback without claiming success
     And deterministic metric breaches create a new intent through a gated diagnostic adapter
     And archived tasks remain separate from the next active task
+
+  Scenario: The scheduled monitor uploads the intents it generates
+    Given a managed monitor running on a GitHub Actions runner
+    When the monitor resolves SDLC_HOME in its execution step
+    Then the job environment does not require runner context
+    And the artifact includes the global project inbox from that same temporary home
 
   Scenario: Agent configuration changes are evaluated
     Given an independent evaluation suite and pinned task baselines
@@ -165,3 +172,31 @@ Feature: Capture intent and task context in the active workspace
     Then the global task record stores the installed method version, source and digest without a methods directory
     And the task and archive record the REVIEW.md policy version and external review or approval references without copying a second editable review policy
     And global events.jsonl records stage transitions, artifact digests, actors and session references without copying prompts, assistant replies, artifact prose or findings
+
+  Scenario: The worktree holds no SDLC files through the full chain
+    Given an initialized global task record and a Git worktree
+    When the task progresses through every stage and is archived
+    Then the worktree contains no intent, spec, plan, handoff, review policy or .sdlc directory
+    And the archived documents and metric intents live in the global project record
+    And a legacy worktree intent is imported into the record without being modified
+
+  Scenario: Native acceptance runs against the global task record
+    Given the native acceptance harness and a prepared fixture task
+    When the harness starts the native host and the engine commands it runs
+    Then they inherit the fixture's SDLC home and policy
+    And the harness reads the archived task and metric intents from the global project record
+    And the same pipeline fails when the engine cannot resolve the fixture task
+
+  Scenario: Engine invariants hold across randomized inputs
+    Given randomized readings, handoff texts and command sequences
+    When the metric classifier, lifecycle checkpoint and stage machine run
+    Then the tier never falls as the latest reading rises and readings older than thirty days are ignored
+    And a checkpoint keeps exactly one lifecycle block and preserves the text around it
+    And every command sequence follows the documented stage, evidence and rewind rules
+    And the walk visits every stage and meets refused commands
+
+  Scenario: The Pi mirror keeps its own template folder name
+    Given the portable SDLC scripts, templates and references
+    When they are transformed for the Pi package
+    Then no file still names the assets folder
+    And the engine and references point at the Pi templates folder

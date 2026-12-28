@@ -5,6 +5,7 @@ references named after their subject, and its runtime tooling moves to the
 skill root. Every upstream file is claimed as derived, copied, consumed or
 dropped, so an unmapped upstream file fails the build instead of disappearing.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -14,7 +15,6 @@ import shutil
 from pathlib import Path
 
 import yaml
-
 from denest import normalize_markdown, strip_frontmatter
 
 SYNC_PATH = Path(__file__).with_name("interfaces-sync.json")
@@ -49,8 +49,7 @@ class Mapping:
         self.data = sync["taste"]
         self.license = self.data["license"]
         self.rewrites = [
-            (re.compile(rule["pattern"]), rule["replacement"], rule["pattern"])
-            for rule in sync["rewrites"]
+            (re.compile(rule["pattern"]), rule["replacement"], rule["pattern"]) for rule in sync["rewrites"]
         ]
         # One table drives both the path form and the bare name, so a relocated
         # reference is rewritten wherever it appears: prose, scripts or assets.
@@ -218,7 +217,9 @@ def curated_drift(sync: dict, upstreams: dict[str, Path | None]) -> list[str]:
             if not source["sha256"]:
                 problems.append(f"curated {installed}: no recorded digest for {source['repo']}/{source['path']}")
             elif source["sha256"] != current:
-                problems.append(f"curated {installed}: upstream changed: {source['repo']}/{source['path']} needs a hand merge")
+                problems.append(
+                    f"curated {installed}: upstream changed: {source['repo']}/{source['path']} needs a hand merge"
+                )
     return problems
 
 

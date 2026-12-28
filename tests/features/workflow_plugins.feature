@@ -16,7 +16,7 @@ Feature: Git and GitHub workflow skills follow current Codex execution boundarie
     And it reports each command result without claiming an unobserved test or CI result
 
   Scenario: CLI guidance follows installed help
-    Given a workflow uses git-agent or gh
+    Given a workflow uses gh
     When the workflow needs a command or flag
     Then it checks the installed command help before relying on optional behavior
     And it does not document a command flag that the current CLI does not expose
@@ -27,19 +27,32 @@ Feature: Git and GitHub workflow skills follow current Codex execution boundarie
     Then an empty value selects the requested first push
     And no failed revision lookup is needed
 
-  Scenario: Staged commit preparation avoids provider-backed planning
+  Scenario: Staged commit preparation stays read-only
     Given the intended changes are already staged
     When a user asks only for a commit message or review
-    Then the workflow reads the diff without calling git-agent commit even with dry-run
+    Then the workflow reads the diff without staging or committing
     And it preserves the index, files and configuration
 
   Scenario: A scoped commit preserves another task's staged changes
     Given main.py is requested but unrelated notes.md is already staged
-    When the requested scope cannot be isolated by the installed CLI
-    Then the workflow reports the index conflict before committing or unstaging
+    When the workflow commits the requested scope
+    Then only main.py is committed
+    And notes.md stays staged exactly as it was
+
+  Scenario: A staged-only request preserves unstaged edits in the same file
+    Given main.py has both staged and unstaged edits
+    When the user asks to commit only the staged edits in main.py with or without a push
+    Then the workflow commits the index and preserves the unstaged edits
+    But if unrelated files are also staged it stops before staging, committing or pushing
+
+  Scenario: A new file can be committed alongside unrelated staged changes
+    Given the requested file is untracked and main.py is partially staged
+    When the workflow stages and commits the new file by path
+    Then only the new file is committed
+    And both versions of main.py remain unchanged
 
   Scenario: Every generated commit belongs to the requested scope
-    Given the CLI can split the selected changes into multiple commits
+    Given the workflow creates one or more commits
     When the workflow verifies the result
     Then it compares the initial HEAD with the complete resulting commit range
     And it reports every created hash and committed path

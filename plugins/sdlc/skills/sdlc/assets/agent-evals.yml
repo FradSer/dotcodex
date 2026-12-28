@@ -1,11 +1,13 @@
 name: Agent evaluations
 on:
   pull_request:
+    # The project config lives in the global project record, outside the
+    # repository; the schedule covers its changes.
     paths:
       - AGENTS.md
       - .agents/**
       - .codex/**
-      - .sdlc/config.json
+      - plugins/sdlc/**
       - evals/**
   schedule:
     - cron: '0 2 * * *'

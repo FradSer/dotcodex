@@ -17,10 +17,11 @@ jobs:
         with:
           persist-credentials: false
       - name: Classify readings and write a triage intent
+        env:
+          SDLC_HOME: ${{ runner.temp }}/sdlc
         run: /managed/sdlc/monitor "$GITHUB_WORKSPACE"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: metric-intents
-          path: .sdlc/inbox/
-          include-hidden-files: true
+          path: ${{ runner.temp }}/sdlc/projects/*/inbox/
