@@ -42,9 +42,7 @@ if command -v shellcheck >/dev/null 2>&1; then
     done < <(find plugins tools -type f -name '*.sh' -print0)
 fi
 
-echo "== Mirrored skill shape =="
-uv run --locked python tools/skill-sync/denest.py --tree plugins/lark/skills/lark --check
-
+echo "== Interfaces mirror =="
 uv run --locked python tools/skill-sync/denest.py --tree plugins/interfaces/skills --ref-pack design-engineering --strip-prefix better- --check
 
 echo "== Whitespace =="

@@ -40,7 +40,7 @@ class PluginValidationTests(unittest.TestCase):
 
     def test_marketplace_contains_only_supported_plugins(self) -> None:
         catalog = load_json((ROOT / ".agents/plugins/marketplace.json").read_text())
-        expected = ["sdlc", "git", "lark", "interfaces"]
+        expected = ["sdlc", "interfaces"]
         self.assertEqual(expected, [entry["name"] for entry in catalog["plugins"]])
         self.assertEqual(set(expected), {path.name for path in (ROOT / "plugins").iterdir() if path.is_dir()})
 
@@ -98,14 +98,14 @@ class PluginValidationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / ".agents/plugins").mkdir(parents=True)
-            plugin = root / "plugins/git/.codex-plugin"
+            plugin = root / "plugins/example/.codex-plugin"
             plugin.mkdir(parents=True)
-            (plugin / "plugin.json").write_text(json.dumps({"name": "git"}))
+            (plugin / "plugin.json").write_text(json.dumps({"name": "example"}))
             (root / ".agents/plugins/marketplace.json").write_text(
                 json.dumps(
                     {
                         "name": "fixture",
-                        "plugins": [{"name": "git", "source": {"source": "local", "path": "./plugins/other"}}],
+                        "plugins": [{"name": "example", "source": {"source": "local", "path": "./plugins/other"}}],
                     }
                 )
             )

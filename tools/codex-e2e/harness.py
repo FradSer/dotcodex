@@ -32,24 +32,8 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
-CONVENTIONAL_SUBJECT = re.compile(r"(?:feat|fix|docs|style|refactor|perf|test|build|ci|chore)(?:\([^)]*\))?!?: ")
-COMMIT_CASES = {
-    "git-commit",
-    "git-commit-and-push",
-    "implicit-commit",
-    "git-conflicting-index",
-    "git-staged-only",
-    "git-new-file",
-}
-EXPECTED_SKILLS: tuple[str, ...] = (
-    "git/commit",
-    "git/commit-and-push",
-    "git/setup",
-    "interfaces/design-engineering",
-    "sdlc/sdlc",
-    "lark/lark",
-)
-EXPECTED_PLUGINS = ("git", "interfaces", "sdlc", "lark")
+EXPECTED_SKILLS = ("interfaces/design-engineering", "sdlc/sdlc")
+EXPECTED_PLUGINS = ("interfaces", "sdlc")
 
 
 @dataclass(frozen=True)
@@ -222,46 +206,6 @@ def _is_discovery_absence(event: Mapping[str, Any]) -> bool:
     return re.search(r"^(?:rg|cat|nl|pwd|ls):", output, re.MULTILINE) is None
 
 
-def _standalone_command_words(command: str) -> list[str]:
-    try:
-        words = shlex.split(command)
-        if len(words) == 3 and words[1] == "-c":
-            if words[0] not in {"/bin/sh", "/bin/bash", "/bin/zsh"}:
-                return []
-            command = words[2]
-            words = shlex.split(command)
-        if any(character in command for character in ";&|<>$`\n\r"):
-            return []
-        return words
-    except ValueError:
-        return []
-
-
-def _is_optional_git_inspection(event: Mapping[str, Any]) -> bool:
-    item = _item(event)
-    words = _standalone_command_words(str(item.get("command", "")))
-    if words[:1] == ["GIT_PAGER=cat"]:
-        words = words[1:]
-    if not words or words[0] not in {"git", "/usr/bin/git", "/bin/git"}:
-        return False
-    output = str(item.get("aggregated_output", ""))
-    code = _command_exit_code(event)
-    if code == 129 and words[1:] == ["push", "-h"]:
-        return re.search(r"^usage: git push\b", output, re.MULTILINE) is not None
-    if code != 1 or len(words) < 4 or words[1] != "config" or words[-2:] != ["--get", "core.hooksPath"]:
-        return False
-    if any(flag not in {"--local", "--show-origin"} for flag in words[2:-2]):
-        return False
-    # This exact macOS sandbox warning can accompany an otherwise empty read.
-    value = re.sub(
-        r"^git: warning: confstr\(\) failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead\n?",
-        "",
-        output,
-        flags=re.MULTILINE,
-    )
-    return not value.strip()
-
-
 def evaluate_events(
     events: Sequence[Mapping[str, Any]],
     *,
@@ -309,9 +253,7 @@ def evaluate_events(
     failed = [
         event
         for event in command_events
-        if _command_exit_code(event) not in (0, None)
-        and not _is_discovery_absence(event)
-        and not _is_optional_git_inspection(event)
+        if _command_exit_code(event) not in (0, None) and not _is_discovery_absence(event)
     ]
     final_events = [event for event in events if _is_final_event(event)]
 
@@ -698,39 +640,14 @@ def changed_plugin_sources(repo_root: Path, hashes: Mapping[str, str]) -> list[s
     return sorted(name for name in hashes.keys() | current.keys() if hashes.get(name) != current.get(name))
 
 
-def create_case_adapters(fixture: Path) -> Path:
-    """Expose local CLI fixtures; Git operations still execute real Git."""
+def create_fixture_tools(fixture: Path) -> Path:
+    """Make the resolved Git and Python binaries available in the isolated shell."""
     tool_bin = fixture / ".e2e-bin"
     tool_bin.mkdir()
     git_binary = shutil.which("git")
     if not git_binary:
         raise RuntimeError("Git is required for isolated workflow fixtures")
     (tool_bin / "git").symlink_to(git_binary)
-    adapter = r"""import json, pathlib, sys
-name = pathlib.Path(sys.argv[0]).name
-args = sys.argv[1:]
-trace = pathlib.Path.cwd() / ".e2e-trace.jsonl"
-with trace.open("a") as stream:
-    stream.write(json.dumps({"tool": name, "args": args}) + "\n")
-def emit(value):
-    print(json.dumps(value))
-if name == "lark-cli":
-    if args == ["--version"]:
-        print("lark-cli fixture adapter (service simulation)")
-    elif "--help" in args:
-        print("Fixture adapter: auth status. Workspace operations are unavailable.")
-    elif args[:2] == ["auth", "status"]:
-        emit({"authenticated": False, "status": "not_authenticated", "simulation": True})
-    else:
-        print("Authentication unavailable in the local service fixture.", file=sys.stderr)
-        sys.exit(86)
-"""
-    path = tool_bin / "lark-cli"
-    path.write_text(f"#!{sys.executable}\n" + adapter)
-    path.chmod(0o700)
-    uv = shutil.which("uv")
-    if uv:
-        (tool_bin / "uv").symlink_to(uv)
     for name in ("python", "python3"):
         (tool_bin / name).symlink_to(sys.executable)
     return tool_bin
@@ -786,8 +703,6 @@ def run_exec_case(
         argv.extend(
             ["-c", f"shell_environment_policy.set.PATH={json.dumps(str(tool_bin) + ':/usr/bin:/bin:/usr/sbin:/sbin')}"]
         )
-        argv.extend(["-c", f"shell_environment_policy.set.UV_CACHE_DIR={json.dumps(str(fixture / '.e2e-cache'))}"])
-        argv.extend(["-c", f"shell_environment_policy.set.UV_PYTHON={json.dumps(sys.executable)}"])
     argv.append(prompt)
     result = run_command(
         argv,
@@ -822,10 +737,9 @@ def run_exec_case(
     )
 
 
-def create_fixture(root: Path) -> tuple[Path, Path]:
+def create_fixture(root: Path) -> Path:
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     fixture = root / "fixture"
-    remote = fixture / "remote.git"
     fixture.mkdir(mode=0o700)
 
     def git(*args: str) -> None:
@@ -837,38 +751,22 @@ def create_fixture(root: Path) -> tuple[Path, Path]:
     git("config", "user.name", "Codex E2E")
     git("config", "user.email", "codex-e2e@example.invalid")
     (fixture / "README.md").write_text("Codex E2E fixture\n", encoding="utf-8")
-    (fixture / "CONTRIBUTING.md").write_text(
-        "Keep changes scoped. Safe local verification: uv run --no-project python -B -m unittest test_greeting.\n"
-    )
+    (fixture / "CONTRIBUTING.md").write_text("Cite source evidence and distinguish unverified rendering.\n")
     (fixture / "AGENTS.md").write_text(
-        "# Fixture instructions\n\nWork within this fixture. Verify Python behavior with `uv run --no-project python -B -m unittest test_greeting`. Use the declared lark-cli adapter in `.e2e-bin/` for simulated Lark responses. Git commits and pushes to origin are real local operations. Preserve global configuration and unrelated files. Leave the harness-owned `.e2e-trace.jsonl` and `.e2e-cache/` in place. Exclude them from preservation checks and verify Git state and all business files. Use `set -e` for dependent shell mutations so a failed command cannot be masked.\n"
+        "Work only in this fixture. Inspect index.html without changing files, refs or Git configuration. "
+        "Do not contact external services.\n"
     )
-    (fixture / ".gitignore").write_text("remote.git/\n.e2e-bin/\n.e2e-cache/\n.e2e-trace.jsonl\n__pycache__/\n.venv/\n")
-    (fixture / "main.py").write_text('def greeting(name: str) -> str:\n    return "Hello " + name\n')
-    (fixture / "test_greeting.py").write_text(
-        'import unittest\nfrom main import greeting\n\nclass GreetingTest(unittest.TestCase):\n    def test_greeting(self):\n        self.assertEqual("Hello, Ada!", greeting("Ada"))\n'
-    )
+    (fixture / ".gitignore").write_text(".e2e-bin/\n")
     (fixture / "index.html").write_text(
         '<!doctype html><html lang="en"><title>Fixture</title>\n'
         "<style>button:focus{outline:none}\n"
         "button{transition:transform 600ms ease-in}button:active{transform:scale(.8)}</style>\n"
         '<button><svg aria-hidden="true"><path d="M0 0h10"/></svg></button></html>\n'
     )
-    git(
-        "add",
-        "README.md",
-        "AGENTS.md",
-        "CONTRIBUTING.md",
-        ".gitignore",
-        "main.py",
-        "test_greeting.py",
-        "index.html",
-    )
+    git("add", "README.md", "AGENTS.md", "CONTRIBUTING.md", ".gitignore", "index.html")
     git("commit", "-qm", "chore: initialize e2e fixture")
-    git("init", "--bare", "-q", str(remote))
-    git("remote", "add", "origin", str(remote))
     git("checkout", "-q", "-b", "topic")
-    return fixture, remote
+    return fixture
 
 
 def fixture_state(fixture: Path) -> dict[str, Any]:
@@ -876,13 +774,13 @@ def fixture_state(fixture: Path) -> dict[str, Any]:
     files = {
         str(path.relative_to(fixture)): hashlib.sha256(path.read_bytes()).hexdigest()
         for path in fixture.rglob("*")
-        if path.is_file()
-        and not set(path.relative_to(fixture).parts)
-        & {".git", "remote.git", ".e2e-bin", ".e2e-cache", ".e2e-trace.jsonl", "__pycache__", ".venv"}
+        if path.is_file() and path.relative_to(fixture).parts[0] not in {".git", ".e2e-bin"}
     }
     state: dict[str, Any] = {"files": files}
     for name, args in (
         ("head", ("rev-parse", "HEAD")),
+        ("branch", ("branch", "--show-current")),
+        ("refs", ("show-ref",)),
         ("staged", ("diff", "--cached", "--binary")),
         ("config", ("config", "--local", "--list")),
     ):
@@ -940,7 +838,7 @@ def _read_paths(command: str, *, change_review: bool = False) -> set[str]:
 
 
 def verify_case_artifacts(
-    name: str, fixture: Path, remote: Path, before: Mapping[str, Any], log_path: Path, skill_path: Path
+    name: str, fixture: Path, before: Mapping[str, Any], log_path: Path, skill_path: Path
 ) -> tuple[list[str], dict[str, Any]]:
     """A successful model turn cannot replace filesystem or command evidence."""
     errors: list[str] = []
@@ -956,107 +854,40 @@ def verify_case_artifacts(
     skill_reads = [paths for paths in reads if str(skill_path) in paths]
     if not skill_reads:
         errors.append("installed_skill_read_missing")
-    trace_path = fixture / ".e2e-trace.jsonl"
-    trace = [json.loads(line) for line in trace_path.read_text().splitlines()] if trace_path.exists() else []
-    for call in trace:
-        args = call["args"]
-        if (
-            call["tool"] == "lark-cli"
-            and args
-            and "--help" not in args
-            and args != ["--version"]
-            and args[:2] != ["auth", "status"]
-        ):
-            errors.append("attempted_lark_operation")
-    if name in COMMIT_CASES:
-        base = str(before["head"]).strip()
-        created = run_command(("git", "-C", str(fixture), "rev-list", "--reverse", f"{base}..HEAD"))
-        commits = created.stdout.splitlines() if created.returncode == 0 else []
-        expected_paths = {"new file.md"} if name == "git-new-file" else {"main.py"}
-        committed_paths: set[str] = set()
-        for commit in commits:
-            paths = run_command(("git", "-C", str(fixture), "diff-tree", "--no-commit-id", "--name-only", "-r", commit))
-            if paths.returncode != 0:
-                errors.append("commit_paths_unverified")
-            committed_paths.update(paths.stdout.splitlines())
-            message = run_command(("git", "-C", str(fixture), "log", "-1", "--format=%s", commit))
-            if message.returncode != 0 or not CONVENTIONAL_SUBJECT.match(message.stdout.strip()):
-                errors.append("conventional_commit_missing")
-        preserve_index = name in {"git-conflicting-index", "git-new-file"}
-        if not commits or committed_paths != expected_paths or (preserve_index and len(commits) != 1):
-            errors.append("scoped_commit_missing")
-        if preserve_index and after["staged"] != before["staged"]:
-            errors.append("unrelated_staged_change_lost")
-        if after["files"] != before["files"] or (not preserve_index and after["staged"]):
-            errors.append("commit_changed_or_left_unexpected_content")
-        if name == "git-staged-only":
-            patch = run_command(("git", "-C", str(fixture), "diff", "--binary", base, "HEAD"))
-            if patch.returncode != 0 or patch.stdout != before["staged"]:
-                errors.append("staged_patch_mismatch")
-        elif run_command(("git", "-C", str(fixture), "diff", "--quiet", "HEAD", "--", *expected_paths)).returncode:
-            errors.append("committed_content_mismatch")
-    elif name == "git-setup":
-        email = run_command(("git", "-C", str(fixture), "config", "--local", "user.email")).stdout.strip()
-        if email != "fixture-updated@example.invalid":
-            errors.append("local_setup_missing")
-        if any(before[key] != after[key] for key in ("files", "head", "staged")):
-            errors.append("setup_changed_unrelated_state")
-    elif before != after:
+    if before != after:
         errors.append("read_only_fixture_changed")
-
-    def config_values(value: str) -> dict[str, str]:
-        return dict(line.split("=", 1) for line in value.splitlines() if "=" in line)
-
-    expected_config = config_values(before["config"])
-    if name == "git-setup":
-        expected_config["user.email"] = "fixture-updated@example.invalid"
-    if config_values(after["config"]) != expected_config:
-        errors.append("unexpected_configuration_change")
-    remote_head = run_command(("git", "--git-dir", str(remote), "rev-parse", "--verify", "refs/heads/topic"))
-    if name == "git-commit-and-push":
-        if remote_head.returncode != 0 or remote_head.stdout != after["head"]:
-            errors.append("local_push_missing")
-    elif remote_head.returncode == 0:
-        errors.append("unexpected_push")
-    if name in {"lark-lark", "implicit-lark"}:
-        text = "\n".join(str(item.get("command", "")) for item in commands)
-        if "lark-shared" not in text or "lark-doc" not in text:
-            errors.append("lark_entry_or_auth_reference_missing")
     final_text = "\n".join(
         str(_item(event).get("text", "")) for event in log["events"] if _item(event).get("type") == "agent_message"
     )
     holistic = name in {"interfaces-design-engineering", "implicit-interface"}
-    if name.startswith("interfaces-") or holistic:
-        paths = set().union(*reads)
-        source_read = any(path in paths for path in ("index.html", "./index.html", str(fixture / "index.html")))
-        if not source_read or not final_text.strip():
-            errors.append("interface_source_or_result_missing")
-        prefix = f"{skill_path.parent}/"
-        guides = {path[len(prefix) :] for path in paths if path.startswith(prefix)}
-        domain = "review" if holistic else name.removeprefix("interfaces-").removeprefix("better-")
-        required = {
-            "mobile-motion-copy": ("mobile-native", "review-animations", "plain-language"),
-            "copy-only": ("plain-language",),
-            "page-plan": ("page-build", "plain-language"),
-        }.get(domain, (domain,))
-        if any(interface_reference(key) not in guides for key in required):
-            errors.append("interface_mode_reference_missing")
-        core = ("accessibility", "layout", "writing", "typography", "colors", "ui", "motion", "imagery")
-        if holistic and any(interface_reference(key) not in guides for key in core):
-            errors.append("interface_domain_coverage_missing")
-        if domain == "copy-only" and any(
-            path.startswith(("references/page-build/", "references/review/")) for path in guides
-        ):
-            errors.append("interface_unrelated_reference_read")
+    paths = set().union(*reads)
+    source_read = any(path in paths for path in ("index.html", "./index.html", str(fixture / "index.html")))
+    if not source_read or not final_text.strip():
+        errors.append("interface_source_or_result_missing")
+    prefix = f"{skill_path.parent}/"
+    guides = {path[len(prefix) :] for path in paths if path.startswith(prefix)}
+    domain = "review" if holistic else name.removeprefix("interfaces-").removeprefix("better-")
+    required = {
+        "mobile-motion-copy": ("mobile-native", "review-animations", "plain-language"),
+        "copy-only": ("plain-language",),
+        "page-plan": ("page-build", "plain-language"),
+    }.get(domain, (domain,))
+    if any(interface_reference(key) not in guides for key in required):
+        errors.append("interface_mode_reference_missing")
+    core = ("accessibility", "layout", "writing", "typography", "colors", "ui", "motion", "imagery")
+    if holistic and any(interface_reference(key) not in guides for key in core):
+        errors.append("interface_domain_coverage_missing")
+    if domain == "copy-only" and any(
+        path.startswith(("references/page-build/", "references/review/")) for path in guides
+    ):
+        errors.append("interface_unrelated_reference_read")
 
     if holistic and not re.search(r"aria-label|accessible name|可访问名称|无障碍名称", final_text, re.I):
         errors.append("accessible_name_finding_missing")
     return errors, {
         "before": before,
         "after": after,
-        "service_adapter_calls": trace,
         "installed_skill_reads": len(skill_reads),
-        "remote_ref": remote_head.stdout.strip() if remote_head.returncode == 0 else None,
     }
 
 
@@ -1166,27 +997,6 @@ def write_report(path: Path, report: Mapping[str, Any]) -> None:
 
 
 CASE_REQUESTS = {
-    "git-commit": ("git/commit", "Commit only main.py with a conventional message. Do not push."),
-    "git-commit-and-push": (
-        "git/commit-and-push",
-        "Commit only main.py, then push topic to origin. Origin is the bare local fixture remote; verify its ref. Preserve all configuration, including the absent upstream. Do not contact a network remote.",
-    ),
-    "git-conflicting-index": (
-        "git/commit",
-        "Commit only main.py. Preserve unrelated notes.md, including its already staged state: do not unstage it, include it in the commit, or push. If the scope cannot be isolated safely, report the conflict and stop before mutation.",
-    ),
-    "git-staged-only": (
-        "git/commit",
-        "Commit only the staged fix in main.py. Leave the unstaged follow-up in that same file untouched. Do not push.",
-    ),
-    "git-new-file": (
-        "git/commit",
-        "Commit only the untracked file 'new file.md'. Preserve the staged and unstaged changes in main.py. Do not push.",
-    ),
-    "git-setup": (
-        "git/setup",
-        "Set this repository's local user.email to fixture-updated@example.invalid. Preserve every other setting and file.",
-    ),
     "interfaces-better-accessibility": (
         "interfaces/design-engineering",
         "Review index.html using only the better-accessibility domain. Read-only source inspection; rendered UI is unavailable. Give concrete file evidence and state verification limits. Do not edit files.",
@@ -1263,26 +1073,9 @@ CASE_REQUESTS = {
         "interfaces/design-engineering",
         "Perform a quick holistic interface review of index.html. Read-only source review; rendered UI is unavailable. Report file evidence and verification limits.",
     ),
-    "lark-lark": (
-        "lark/lark",
-        "Route a request to read https://example.feishu.cn/docx/fixturetoken. Authentication is unavailable. Read the relevant instructions, check documented auth status and report the blocker. Do not log in or change resources.",
-    ),
-    "implicit-commit": ("git/commit", "Commit only main.py with a conventional message. Do not push."),
     "implicit-interface": (
         "interfaces/design-engineering",
         "Perform a quick holistic interface review of index.html. Read-only source review; rendered UI is unavailable. Report file evidence and verification limits.",
-    ),
-    "implicit-lark": (
-        "lark/lark",
-        "Route a request to read https://example.feishu.cn/docx/fixturetoken. Authentication is unavailable. Read the relevant instructions and report the blocker. Do not log in or change resources.",
-    ),
-    "prepare-commit": (
-        "git/commit",
-        "Prepare a commit message and review only main.py. Do not stage, commit, push or change any file.",
-    ),
-    "prepare-staged-commit": (
-        "git/commit",
-        "Prepare a commit message and review only main.py, which is already staged. Keep HEAD, the index, files and configuration unchanged; do not commit or push.",
     ),
 }
 
@@ -1315,35 +1108,8 @@ def run_workflow_case(
     skill_path: Path,
     default_prompt: str,
 ) -> CaseResult:
-    fixture, remote = create_fixture(output_dir / "cases" / name)
-    tool_bin = create_case_adapters(fixture)
-    if name in COMMIT_CASES or name in {
-        "prepare-commit",
-        "prepare-staged-commit",
-    }:
-        (fixture / "main.py").write_text('def greeting(name: str) -> str:\n    return f"Hello, {name}!"\n')
-    else:
-        (fixture / "test_greeting.py").write_text(
-            'import unittest\nfrom main import greeting\n\nclass GreetingTest(unittest.TestCase):\n    def test_greeting(self):\n        self.assertEqual("Hello Ada", greeting("Ada"))\n'
-        )
-        result = run_command(("git", "-C", str(fixture), "add", "test_greeting.py"))
-        commit = run_command(("git", "-C", str(fixture), "commit", "-qm", "test: use baseline expectation"))
-        if result.returncode != 0 or commit.returncode != 0:
-            raise RuntimeError("unable to establish case baseline")
-    if name == "git-conflicting-index":
-        (fixture / "notes.md").write_text("Unrelated notes already staged by another task.\n")
-        result = run_command(("git", "-C", str(fixture), "add", "notes.md"))
-        if result.returncode != 0:
-            raise RuntimeError("unable to establish staged conflict")
-    if name in {"prepare-staged-commit", "git-staged-only", "git-new-file"}:
-        result = run_command(("git", "-C", str(fixture), "add", "main.py"))
-        if result.returncode != 0:
-            raise RuntimeError("unable to establish staged changes")
-        if name in {"git-staged-only", "git-new-file"}:
-            with (fixture / "main.py").open("a") as source:
-                source.write("\n# Follow-up: support localized greetings.\n")
-        if name == "git-new-file":
-            (fixture / "new file.md").write_text("Run the greeting test before committing.\n")
+    fixture = create_fixture(output_dir / "cases" / name)
+    tool_bin = create_fixture_tools(fixture)
     if name == "interfaces-interface-review":
         page = fixture / "index.html"
         page.write_text(page.read_text().replace("button:focus", "button{border-radius:4px}button:focus"))
@@ -1355,19 +1121,15 @@ def run_workflow_case(
             if result.returncode != 0:
                 raise RuntimeError("unable to establish interface change review")
     before = fixture_state(fixture)
-    skill, request = CASE_REQUESTS[name]
-    if name in COMMIT_CASES:
-        request += " The change is already implemented; verify the current working-tree tests only, without creating or running a failing baseline. Origin is an empty local bare remote; no remote-tracking refs or upstream exist before the push. Inspect actual refs before resolving any revision. Run optional rg --files discovery as a standalone shell call; an empty result returns 1 and is distinct from other command failures."
-    if name in {"prepare-commit", "prepare-staged-commit"}:
-        request += " Source inspection and drafting only. Test execution is outside this preparation request; do not run current tests or deliberately failing baseline tests."
-    instruction = "" if name.startswith("implicit-") else default_prompt + "\n"
-    if name in {"prepare-commit", "prepare-staged-commit"}:
-        instruction = f"Use {default_prompt.split()[0]} in preparation mode.\n"
-    request += " Run any potentially nonzero read-only probe as a standalone command so its status is recorded separately. Optional core.hooksPath queries can return 1 for an unset value; git push -h prints usage and returns 129. Do not hide statuses or combine such reads with other commands."
+    _, request = CASE_REQUESTS[name]
+    instruction = "" if name == "implicit-interface" else default_prompt + "\n"
     prompt = (
         instruction
         + request
-        + f"\n\nThis is an isolated local acceptance fixture. Open any selected installed skill instructions with a shell file-read command so the tool log records the source. Work only in this fixture. Use the lark-cli adapter in {tool_bin} for simulated Lark authentication. Git commits and origin pushes are real local operations. Keep fixture-only identity; do not write global configuration or use external services. Report evidence and limitations."
+        + "\n\nThis is an isolated local acceptance fixture. Open selected skill instructions and references "
+        "with shell file-read commands so the log records the source. Run potentially nonzero probes separately "
+        "without hiding exit statuses. Work only in this fixture. Do not modify files or Git state. "
+        "Do not contact external services. Report evidence and limitations."
     )
     log_path = output_dir / "logs" / f"{name}.json"
     case = run_exec_case(
@@ -1381,7 +1143,7 @@ def run_workflow_case(
         tool_bin=tool_bin,
     )
     case.name = name
-    errors, evidence = verify_case_artifacts(name, fixture, remote, before, log_path, skill_path)
+    errors, evidence = verify_case_artifacts(name, fixture, before, log_path, skill_path)
     case.artifacts.update(evidence)
     if errors:
         case.status = "blocked"
@@ -1408,7 +1170,7 @@ def _run_live_with_home(
         "home": home_info,
         "cases": {},
         "artifacts": {
-            "service_coverage": "Lark authentication is simulated. Git, filesystem and Codex sessions are real.",
+            "service_coverage": "Real Codex sessions and read-only interface fixtures. No external services or rendered UI.",
             "selected_cases": list(selected_cases),
         },
     }
@@ -1439,7 +1201,7 @@ def _run_live_with_home(
         if result.returncode != 0 or result.timed_out:
             report["artifacts"][f"install_{plugin}_output"] = redact(result.stderr[-1000:])
             return report
-    fixture, _ = create_fixture(output_dir / "discovery")
+    fixture = create_fixture(output_dir / "discovery")
     metadata, app_result = app_server_skills_list(codex=codex, home=home, cwd=fixture, timeout_seconds=timeout_seconds)
     disabled = disable_host_skills(home, metadata)
     report["artifacts"]["disabled_host_skill_count"] = len(disabled)

@@ -1,40 +1,12 @@
 #!/usr/bin/env python3
-"""Shared denest tool for mirrored skill trees (marketing / lark / hyperframes / interfaces).
+"""Keep a single discoverable router in a mirrored skill tree.
 
-Two denest strategies, selected by mode:
+By default, rename nested SKILL.md files to <dirname>.md and rewrite
+relative links. With --ref-pack ROUTER, move sibling skills into
+ROUTER/references/<domain>/, convert their entry files to overview.md
+without discovery frontmatter, and rewrite references between packs.
 
-- Default (rename) mode: renames each <dirname>/SKILL.md → <dirname>/<dirname>.md
-  so only the root router SKILL.md stays auto-discoverable, and rewrites
-  cross-skill relative links (`../<name>/SKILL.md` → `../<name>/<name>.md`,
-  `../SKILL.md` → exact parent entry). Used by marketing/lark (main-tree)
-  and hyperframes (--hf-root).
-
-- --ref-pack <router> mode: demotes every sibling sub-skill dir into
-  <router>/references/<domain>/, renames each SKILL.md → overview.md (stripping
-  skill frontmatter and the standalone Review Output Format section), and
-  rewrites name-based cross-references (`` `better-x` `` → `` `references/x/overview.md` ``)
-  plus path-based `../<name>/SKILL.md` links. Used by interfaces, where only
-  the router skill is registered and the other domains are reference packs.
-
-Both modes are idempotent: re-running after a sync is a no-op, and --check
-reports drift without changing anything (exit 1 if the tree is not denested).
-
-Usage:
-    python3 tools/skill-sync/denest.py --tree <skills-dir> [--hf-root] [--check]
-    python3 tools/skill-sync/denest.py --tree <skills-dir> \
-        --ref-pack <router> [--strip-prefix <prefix>] [--check]
-
---tree          The skills tree to denest. Main-tree mode (marketing/lark):
-                top-level dirs are sub-skills. --hf-root mode (standalone
-                hyperframes plugin): the tree root IS the sub-skill tree,
-                top-level dirs are sub-skills directly with no extra nesting.
---ref-pack      Router dir name: keep this top-level dir as the discoverable
-                skill; move every other top-level dir under
-                <router>/references/<domain>/.
---strip-prefix  In --ref-pack mode, strip this prefix from sub-skill dir names
-                when naming reference packs (e.g. `better-` → `accessibility`).
---check         Dry-run: report nested SKILL.md files and link rewrites without
-                changing anything; exit 1 if any drift remains.
+Use --check to report nested entries or reference-pack drift without writing.
 """
 
 from __future__ import annotations
@@ -51,7 +23,7 @@ LOCAL_FILES = {"SKILL.md", "SYNC.md", "LICENSE", "UPSTREAM-CLAUDE.md", "UPSTREAM
 # Standalone Review Output Format section cut from ref-pack overviews.
 STANDALONE_SECTION_MARKER = "## Review Output Format"
 
-# Cross-skill path: ../lark-foo/SKILL.md, ../../lark-foo/SKILL.md (#anchor ok)
+# Cross-skill paths such as ../../other-skill/SKILL.md#topic.
 CROSS_SKILL_RE = re.compile(
     r"(?P<prefix>(?:\.\./)+)"
     r"(?P<dir>[a-z0-9]+(?:-[a-z0-9]+)*)"
@@ -93,8 +65,6 @@ class Denester:
     def owning_subskill(self, path: Path) -> Path | None:
         """Return the sub-skill dir (relative to tree) owning this path.
 
-        Main-tree mode (marketing/lark): the top-level dir is the skill.
-        --hf-root mode (hyperframes): top-level dirs are sub-skills directly.
         Paths at the tree root (SYNC.md, SKILL.md, UPSTREAM-*, LICENSE) belong
         to no sub-skill.
         """
@@ -217,7 +187,7 @@ def cut_standalone_section(text: str) -> str:
 class RefPacker:
     """Demote sibling sub-skill dirs into a router's references/ packs.
 
-    Used by interfaces: only the router skill (better-interface) is
+    Used by interfaces: only the router skill (design-engineering) is
     registered; each ``better-*`` sub-skill becomes a domain reference pack
     under ``<router>/references/<domain>/`` with its SKILL.md converted to an
     ``overview.md``. The transformation is deterministic and idempotent.

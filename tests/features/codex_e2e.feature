@@ -32,35 +32,17 @@ Feature: Independent Codex plugin end-to-end verification
   Scenario: Installed namespaced skills and cache contents are verified
     Given the frozen repository snapshot and an isolated Codex home
     When the marketplace plugins are installed and app-server skills are listed
-    Then all six expected namespaced skills have matching cached SKILL.md files
+    Then both expected namespaced skills have matching cached SKILL.md files
     And each entry is enabled and exposes its Codex interface metadata
     And manifests, sidecars and reference files match the repository snapshot
     And the metadata has no loading errors
     And non-target user skills cannot satisfy discovery
-    And the 31 live cases exercise every installed skill except SDLC, which has its own acceptance suite
+    And all 20 live cases exercise Interfaces while SDLC has its own acceptance suite
 
-  Scenario: Mutating and read-only workflow boundaries are observable
-    Given a local throwaway fixture and a bare local remote
-    When each workflow case is run through Codex exec
-    Then commit and setup can be verified from filesystem or Git events
-    And Lark routes without sending when authentication is unavailable
-    And interfaces reads fixture references without writing to the fixture
-
-  Scenario: A successful model turn without the requested artifact is blocked
-    Given a completed command and a final success message
-    But the requested scoped commit does not exist
-    When the harness checks the actual fixture state
-    Then the case is blocked with the missing commit evidence
-
-  Scenario: Optional implicit skills are exercised by fresh sessions
-    Given commit, interface and Lark skills permit implicit invocation
-    When independent sessions receive matching requests without a skill name
-    Then the selected installed instructions and required references are read
-
-  Scenario: A prepare request preserves both index and working tree
-    Given staged or unstaged fixture changes
-    When a session prepares a commit through source inspection without test execution or committing it
-    Then HEAD, the index, file contents and the local remote remain unchanged
+  Scenario: Interfaces workflows preserve the local fixture
+    Given a successful review with observed router, reference and source reads
+    When the harness checks the fixture after the session
+    Then changes to the working tree, index, HEAD or local configuration block the case
 
   Scenario: Installation uses an immutable source export
     Given tracked edits, a new plugin file and ignored local caches
@@ -68,17 +50,6 @@ Feature: Independent Codex plugin end-to-end verification
     Then the export contains the edits and new files without caches or symlinks
     And installation and cache comparisons use that same export
     And subsequent source edits invalidate acceptance without changing the export
-
-  Scenario: A last valid commit cannot hide an earlier scope violation
-    Given an unrelated file was committed before the requested main.py commit
-    When the parent checks the resulting artifacts
-    Then it blocks the case using the complete initial-to-final commit range
-
-  Scenario: Scoped commits preserve both versions of a partially staged file
-    Given main.py has a staged fix and an unstaged follow-up
-    When only the staged fix is requested
-    Then the committed patch matches the original index and the follow-up stays unstaged
-    But when only a new file is requested, main.py keeps both versions and only the new file is committed
 
   Scenario: Packaged Codex launchers retain their runtime
     Given a Codex launcher requires a runtime on the allowed parent PATH
@@ -97,13 +68,6 @@ Feature: Independent Codex plugin end-to-end verification
     When the observed output is empty and the exit code is 1
     Then it is accepted as a read-only absence result
     But diagnostics, substitutions, command hooks and mutations remain blockers
-
-  Scenario: Instrumentation is declared outside business-file preservation
-    Given the Lark adapter appends to a harness-owned command trace
-    When an isolated workflow verifies unrelated files remain unchanged
-    Then fixture instructions identify the trace as instrumentation
-    And the fixture tells the agent to leave the harness-owned test cache in place
-    And preservation checks still cover the business files and Git state
 
   Scenario: A grouped read opens the installed skill and its reference
     Given a shell command that reads both files using a brace list
@@ -138,12 +102,6 @@ Feature: Independent Codex plugin end-to-end verification
     When a read-only rg --files query returns exit 1 for no matching files
     Then that discovery result is accepted alongside successful command and artifact evidence
     But search errors, substituted executables and failed mutations still block acceptance
-
-  Scenario: Standalone Git inspection recognizes documented absence and help
-    Given an optional core.hooksPath read returns 1 with no value or push help returns 129 with usage
-    When the harness evaluates the standalone read
-    Then it accepts the observed absence or help output without masking another command failure
-    But mutations, mixed commands, unexpected data and other exit codes remain blockers
 
   Scenario: Every upstream Interfaces mode routes through the installed router
     Given only design-engineering is discoverable in an isolated Codex home

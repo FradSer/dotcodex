@@ -1,20 +1,11 @@
-Feature: Mirrored plugin skills remain safe and discoverable
-  The Lark and Interfaces mirrors are derived from upstream sources while
-  both expose a single local router with complete upstream reference workflows.
-
-  Scenario: Lark exposes one concise router with an explicit CLI dependency
-    Given the Lark mirrored skill tree
-    When Codex metadata is inspected
-    Then only the local lark router is discoverable
-    And its sidecar requires the lark-cli binary and explicitly invokes lark
-    And the router points agents to shared authentication before any operation
+Feature: Interfaces exposes upstream workflows through one local router
 
   Scenario: Interfaces exposes one router with every domain and mode reference
     Given the Interfaces mirrored skill tree
     When Codex metadata is inspected
     Then only design-engineering is independently discoverable
     And all nine quality domains and eleven mode references remain available
-    And the local design-engineering router is preserved
+    And synchronization preserves the complete local router and sidecar
     And each quality domain and mode reference is linked from the router and has no nested SKILL.md
     And its sidecar supplies an explicit prompt and allows matching review requests
 
@@ -135,12 +126,10 @@ Feature: Mirrored plugin skills remain safe and discoverable
     Then it reports drift without changing the router or derived files
 
   Scenario: Sync documentation records reproducible provenance
-    Given the Lark and Interfaces sync documents
+    Given the Interfaces sync document
     When source provenance is inspected
-    Then each document names its upstream repository, branch, source path and commit field
-    And the Interfaces document names all three of its upstreams
-    And each document explains the local transformation and router preservation rule
-    And the Interfaces document names the local files that a sync must never overwrite
+    Then the document names all three upstream repositories, branches, source paths and commits
+    And it explains the transformation and which local files a sync must preserve
 
   Scenario: Cross-skill links remain valid at every nesting depth
     Given a mirrored reference nested inside a sub-skill

@@ -105,7 +105,7 @@ class RepositoryQualityTests(unittest.TestCase):
             path = Path(relative)
             if path.suffix not in {".md", ".py", ".yml", ".yaml", ".json", ".sh"}:
                 continue
-            if path.parts[:2] in (("plugins", "lark"), ("plugins", "interfaces")):
+            if path.parts[:2] == ("plugins", "interfaces"):
                 continue
             if "scripts" in path.parts or "hooks" in path.parts:
                 continue
