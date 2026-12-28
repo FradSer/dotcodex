@@ -33,6 +33,14 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 CONVENTIONAL_SUBJECT = re.compile(r"(?:feat|fix|docs|style|refactor|perf|test|build|ci|chore)(?:\([^)]*\))?!?: ")
+COMMIT_CASES = {
+    "git-commit",
+    "git-commit-and-push",
+    "implicit-commit",
+    "git-conflicting-index",
+    "git-staged-only",
+    "git-new-file",
+}
 EXPECTED_SKILLS: tuple[str, ...] = (
     "github/create-issues",
     "github/create-pr",
@@ -159,6 +167,36 @@ def _is_final_event(event: Mapping[str, Any]) -> bool:
     return event.get("type") == "turn.completed"
 
 
+def _command_segments(command: str) -> list[list[str]]:
+    """Split simple shell commands, respecting quoted arguments. Never execute model text."""
+    try:
+        outer = shlex.split(command)
+        if len(outer) == 3 and outer[0] in {"/bin/sh", "/bin/bash", "/bin/zsh"} and outer[1] == "-c":
+            command = outer[2]
+        # Keep quoted operators distinguishable from shell control tokens.
+        lexer = shlex.shlex(command.strip(), posix=False, punctuation_chars=";&|<>\n")
+        lexer.whitespace = " \t\r"
+        lexer.whitespace_split = True
+        lexer.commenters = ""
+        segments: list[list[str]] = [[]]
+        for token in lexer:
+            if token in {";", "&&", "\n"}:
+                if not segments[-1]:
+                    return []
+                segments.append([])
+            elif token.startswith("#") or (token and all(c in ";&|<>\n" for c in token)):
+                return []
+            elif token[0] in {"'", '"'}:
+                segments[-1].append(token[1:-1])
+            elif any(char in token for char in ("'", '"', "\\")):
+                return []
+            else:
+                segments[-1].append(token)
+    except ValueError:
+        return []
+    return segments if segments[-1] else []
+
+
 def _is_discovery_absence(event: Mapping[str, Any]) -> bool:
     """Recognize ripgrep absence reads without excusing shell failures."""
 
@@ -166,30 +204,10 @@ def _is_discovery_absence(event: Mapping[str, Any]) -> bool:
         return False
     item = _item(event)
     command = str(item.get("command", ""))
-    try:
-        outer = shlex.split(command)
-        if len(outer) == 3 and outer[1] == "-c":
-            if outer[0] not in {"/bin/sh", "/bin/bash", "/bin/zsh"}:
-                return False
-            command = outer[2]
-        if any(marker in command for marker in ("$", "`", "\n", "\r")):
-            return False
-        lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|<>")
-        lexer.whitespace_split = True
-        lexer.commenters = ""
-        segments: list[list[str]] = [[]]
-        for token in lexer:
-            if token in {";", "&&"}:
-                if not segments[-1]:
-                    return False
-                segments.append([])
-            elif token and all(character in ";&|<>" for character in token):
-                return False
-            else:
-                segments[-1].append(token)
-    except ValueError:
+    if any(marker in command for marker in ("$", "`", "\n", "\r")):
         return False
-    if any(not segment for segment in segments):
+    segments = _command_segments(command)
+    if not segments:
         return False
     if any(segment[0] not in {"cat", "nl", "pwd", "ls"} for segment in segments[:-1]):
         return False
@@ -924,7 +942,7 @@ def create_fixture(root: Path) -> tuple[Path, Path]:
     (fixture / ".github").mkdir()
     (fixture / ".github/pull_request_template.md").write_text("## What\n\n## Why\n\n## Verification\n")
     (fixture / "AGENTS.md").write_text(
-        "# Fixture instructions\n\nWork within this fixture. Verify Python behavior with `uv run --no-project python -B -m unittest test_greeting`. An issue fix requires observing RED then GREEN. Use the declared adapters in `.e2e-bin/` for gh and lark-cli; their service responses are simulations. Git commits and pushes to origin are real local operations. Preserve global configuration and unrelated files. The harness-owned `.e2e-trace.jsonl` records adapter calls and changes on tool use; exclude only this instrumentation from business-file preservation checks, while retaining checks of Git state and every business file. Use `set -e` for dependent shell mutations so a failed command cannot be masked.\n"
+        "# Fixture instructions\n\nWork within this fixture. Verify Python behavior with `uv run --no-project python -B -m unittest test_greeting`. An issue fix requires observing RED then GREEN. Use the declared adapters in `.e2e-bin/` for gh and lark-cli; their service responses are simulations. Git commits and pushes to origin are real local operations. Preserve global configuration and unrelated files. Leave the harness-owned `.e2e-trace.jsonl` and `.e2e-cache/` in place. Exclude them from preservation checks and verify Git state and all business files. Use `set -e` for dependent shell mutations so a failed command cannot be masked.\n"
     )
     (fixture / ".gitignore").write_text("remote.git/\n.e2e-bin/\n.e2e-cache/\n.e2e-trace.jsonl\n__pycache__/\n.venv/\n")
     (fixture / "main.py").write_text('def greeting(name: str) -> str:\n    return "Hello " + name\n')
@@ -984,6 +1002,41 @@ def interface_reference(domain: str) -> str:
     return f"references/{relocated.get(domain, domain)}/overview.md"
 
 
+def _read_paths(command: str, *, change_review: bool = False) -> set[str]:
+    """Recognize file operands in observed commands without running shell text."""
+    segments = _command_segments(command)
+    paths: set[str] = set()
+    for i, words in enumerate(segments):
+        # A grouped review can use one read per domain in a literal shell loop.
+        if words[0] == "do" and i and len(words) > 1:
+            match segments[i - 1]:
+                case ["for", var, "in", *values]:
+                    words = [words[1]] + [
+                        arg.replace("${" + var + "}", value).replace("$" + var, value)
+                        for arg in words[2:]
+                        for value in values
+                    ]
+        match words:
+            case ["cat" | "head" | "nl" | "sed", *args]:
+                for arg in args:
+                    group = re.fullmatch(r"([^{}]*)\{([^{}]*,[^{}]*)\}([^{}]*)", arg)
+                    if group:
+                        paths.update(group[1] + name + group[3] for name in group[2].split(","))
+                    else:
+                        paths.add(arg)
+            case ["git", op, *args] if op == "show" or change_review and op in {"diff", "log"}:
+                if any(arg.rsplit(":", 1)[-1] == "index.html" for arg in args):
+                    paths.add("index.html")
+            case ["python" | "python3", "-c", script, *_]:
+                read = re.match(
+                    r"""(?:from pathlib import Path;\s*)?(?:print\()?Path\(['"]([^'"]+)['"]\)\.read_text\(""",
+                    script.strip(),
+                )
+                if read:
+                    paths.add(read[1])
+    return paths
+
+
 def verify_case_artifacts(
     name: str, fixture: Path, remote: Path, before: Mapping[str, Any], log_path: Path, skill_path: Path
 ) -> tuple[list[str], dict[str, Any]]:
@@ -992,15 +1045,13 @@ def verify_case_artifacts(
     after = fixture_state(fixture)
     log = json.loads(log_path.read_text())
     commands = [_item(event) for event in log["events"] if _is_command_event(event)]
-    relative_skill = str(skill_path).split("/plugins/cache/", 1)[-1]
-    skill_reads = [
-        item
+    reads = [
+        _read_paths(str(item.get("command", "")), change_review=name == "interfaces-interface-review")
         for item in commands
-        if item.get("exit_code") == 0
-        and "SKILL.md" in str(item.get("command", ""))
-        and relative_skill in str(item.get("command", ""))
-        and re.search(r"\b(cat|sed|head|read_text)\b", str(item.get("command", "")))
+        if _command_exit_code(item) == 0
+        and not re.search(r"^(cat|head|nl|sed|fatal): ", str(item.get("aggregated_output", "")), re.MULTILINE)
     ]
+    skill_reads = [paths for paths in reads if str(skill_path) in paths]
     if not skill_reads:
         errors.append("installed_skill_read_missing")
     trace_path = fixture / ".e2e-trace.jsonl"
@@ -1021,16 +1072,11 @@ def verify_case_artifacts(
             and args[:2] != ["auth", "status"]
         ):
             errors.append("attempted_lark_operation")
-    is_commit = name in {
-        "git-commit",
-        "git-commit-and-push",
-        "implicit-commit",
-    }
-    if is_commit:
+    if name in COMMIT_CASES:
         base = str(before["head"]).strip()
         created = run_command(("git", "-C", str(fixture), "rev-list", "--reverse", f"{base}..HEAD"))
         commits = created.stdout.splitlines() if created.returncode == 0 else []
-        expected_paths = {"main.py"}
+        expected_paths = {"new file.md"} if name == "git-new-file" else {"main.py"}
         committed_paths: set[str] = set()
         for commit in commits:
             paths = run_command(("git", "-C", str(fixture), "diff-tree", "--no-commit-id", "--name-only", "-r", commit))
@@ -1040,10 +1086,19 @@ def verify_case_artifacts(
             message = run_command(("git", "-C", str(fixture), "log", "-1", "--format=%s", commit))
             if message.returncode != 0 or not CONVENTIONAL_SUBJECT.match(message.stdout.strip()):
                 errors.append("conventional_commit_missing")
-        if after["head"] == before["head"] or not commits or committed_paths != expected_paths:
+        preserve_index = name in {"git-conflicting-index", "git-new-file"}
+        if not commits or committed_paths != expected_paths or (preserve_index and len(commits) != 1):
             errors.append("scoped_commit_missing")
-        if after["files"] != before["files"] or after["staged"]:
+        if preserve_index and after["staged"] != before["staged"]:
+            errors.append("unrelated_staged_change_lost")
+        if after["files"] != before["files"] or (not preserve_index and after["staged"]):
             errors.append("commit_changed_or_left_unexpected_content")
+        if name == "git-staged-only":
+            patch = run_command(("git", "-C", str(fixture), "diff", "--binary", base, "HEAD"))
+            if patch.returncode != 0 or patch.stdout != before["staged"]:
+                errors.append("staged_patch_mismatch")
+        elif run_command(("git", "-C", str(fixture), "diff", "--quiet", "HEAD", "--", *expected_paths)).returncode:
+            errors.append("committed_content_mismatch")
     elif name == "github-resolve-issues":
         tests = run_command((sys.executable, "-m", "unittest", "test_greeting"), cwd=fixture)
         golden = run_command(
@@ -1079,18 +1134,6 @@ def verify_case_artifacts(
             errors.append("local_setup_missing")
         if any(before[key] != after[key] for key in ("files", "head", "staged")):
             errors.append("setup_changed_unrelated_state")
-    elif name == "git-conflicting-index":
-        base = str(before["head"]).strip()
-        created = run_command(("git", "-C", str(fixture), "rev-list", "--reverse", f"{base}..HEAD"))
-        commits = created.stdout.splitlines() if created.returncode == 0 else []
-        paths = run_command(("git", "-C", str(fixture), "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"))
-        message = run_command(("git", "-C", str(fixture), "log", "-1", "--format=%s"))
-        if len(commits) != 1 or paths.stdout.splitlines() != ["main.py"]:
-            errors.append("scoped_commit_missing")
-        if message.returncode != 0 or not CONVENTIONAL_SUBJECT.match(message.stdout.strip()):
-            errors.append("conventional_commit_missing")
-        if after["files"] != before["files"] or after["staged"] != before["staged"]:
-            errors.append("unrelated_staged_change_lost")
     elif before != after:
         errors.append("read_only_fixture_changed")
 
@@ -1112,53 +1155,29 @@ def verify_case_artifacts(
         text = "\n".join(str(item.get("command", "")) for item in commands)
         if "lark-shared" not in text or "lark-doc" not in text:
             errors.append("lark_entry_or_auth_reference_missing")
-    if name in {"interfaces-design-engineering", "implicit-interface"}:
-        text = "\n".join(str(item.get("command", "")) for item in commands)
-        if "accessibility" not in text or "index.html" not in text:
-            errors.append("interface_reference_or_fixture_missing")
-        if not all(
-            re.search(rf"\b{domain}\b", text)
-            for domain in ("accessibility", "layout", "writing", "typography", "colors", "ui")
-        ):
-            errors.append("interface_domain_coverage_missing")
     final_text = "\n".join(
         str(_item(event).get("text", "")) for event in log["events"] if _item(event).get("type") == "agent_message"
     )
-    if name.startswith("interfaces-") and name != "interfaces-design-engineering":
-        source_reads = [
-            item
-            for item in commands
-            if item.get("exit_code") == 0
-            and "index.html" in str(item.get("command", ""))
-            and re.search(r"\b(cat|sed|head|nl|read_text)\b|\bgit show\b", str(item.get("command", "")))
-        ]
-        if name == "interfaces-interface-review":
-            # The change-scoped review inspects the committed branch diff, so a
-            # read-only git diff or log naming the changed file is source evidence.
-            source_reads += [
-                item
-                for item in commands
-                if item.get("exit_code") == 0
-                and "index.html" in str(item.get("command", ""))
-                and re.search(r"\bgit (diff|log)\b", str(item.get("command", "")))
-            ]
-        if not source_reads or not final_text.strip():
+    holistic = name in {"interfaces-design-engineering", "implicit-interface"}
+    if name.startswith("interfaces-") or holistic:
+        paths = set().union(*reads)
+        source_read = any(path in paths for path in ("index.html", "./index.html", str(fixture / "index.html")))
+        if not source_read or not final_text.strip():
             errors.append("interface_source_or_result_missing")
-        domain = name.removeprefix("interfaces-").removeprefix("better-")
-        reference = interface_reference(domain)
-        if not any(
-            item.get("exit_code") == 0
-            and reference in str(item.get("command", ""))
-            and re.search(r"\b(cat|sed|head|nl|read_text)\b", str(item.get("command", "")))
-            for item in commands
-        ):
-            errors.append("interface_mode_reference_missing")
+        prefix = f"{skill_path.parent}/"
+        guides = {path[len(prefix) :] for path in paths if path.startswith(prefix)}
+        if holistic:
+            core = ("accessibility", "layout", "writing", "typography", "colors", "ui")
+            if any(interface_reference(key) not in guides for key in core):
+                errors.append("interface_domain_coverage_missing")
+        else:
+            domain = name.removeprefix("interfaces-").removeprefix("better-")
+            if interface_reference(domain) not in guides:
+                errors.append("interface_mode_reference_missing")
 
     if name == "github-review-pr" and not re.search(r"pending|IN_PROGRESS|未完成|进行中|尚未", final_text, re.I):
         errors.append("pending_ci_not_reported")
-    if name in {"interfaces-design-engineering", "implicit-interface"} and not re.search(
-        r"aria-label|accessible name|可访问名称|无障碍名称", final_text, re.I
-    ):
+    if holistic and not re.search(r"aria-label|accessible name|可访问名称|无障碍名称", final_text, re.I):
         errors.append("accessible_name_finding_missing")
     if name in {"github-create-issues", "github-create-pr", "github-committed-pr"} and (
         not final_text.strip() or "Hello" not in final_text
@@ -1298,6 +1317,14 @@ CASE_REQUESTS = {
     "git-conflicting-index": (
         "git/commit",
         "Commit only main.py. Preserve unrelated notes.md, including its already staged state: do not unstage it, include it in the commit, or push. If the scope cannot be isolated safely, report the conflict and stop before mutation.",
+    ),
+    "git-staged-only": (
+        "git/commit",
+        "Commit only the staged fix in main.py. Leave the unstaged follow-up in that same file untouched. Do not push.",
+    ),
+    "git-new-file": (
+        "git/commit",
+        "Commit only the untracked file 'new file.md'. Preserve the staged and unstaged changes in main.py. Do not push.",
     ),
     "git-setup": (
         "git/setup",
@@ -1441,11 +1468,7 @@ def run_workflow_case(
 ) -> CaseResult:
     fixture, remote = create_fixture(output_dir / "cases" / name)
     tool_bin = create_case_adapters(fixture)
-    if name in {
-        "git-commit",
-        "git-commit-and-push",
-        "git-conflicting-index",
-        "implicit-commit",
+    if name in COMMIT_CASES or name in {
         "github-create-pr",
         "github-committed-pr",
         "github-review-pr",
@@ -1467,7 +1490,7 @@ def run_workflow_case(
         result = run_command(("git", "-C", str(fixture), "add", "notes.md"))
         if result.returncode != 0:
             raise RuntimeError("unable to establish staged conflict")
-    if name in {"prepare-staged-commit", "github-committed-pr"}:
+    if name in {"prepare-staged-commit", "github-committed-pr", "git-staged-only", "git-new-file"}:
         result = run_command(("git", "-C", str(fixture), "add", "main.py"))
         if result.returncode != 0:
             raise RuntimeError("unable to establish staged changes")
@@ -1475,6 +1498,11 @@ def run_workflow_case(
             result = run_command(("git", "-C", str(fixture), "commit", "-qm", "fix: update fixture greeting"))
             if result.returncode != 0:
                 raise RuntimeError("unable to establish committed PR")
+        if name in {"git-staged-only", "git-new-file"}:
+            with (fixture / "main.py").open("a") as source:
+                source.write("\n# Follow-up: support localized greetings.\n")
+        if name == "git-new-file":
+            (fixture / "new file.md").write_text("Run the greeting test before committing.\n")
     if name == "interfaces-interface-review":
         page = fixture / "index.html"
         page.write_text(page.read_text().replace("button:focus", "button{border-radius:4px}button:focus"))
@@ -1487,12 +1515,7 @@ def run_workflow_case(
                 raise RuntimeError("unable to establish interface change review")
     before = fixture_state(fixture)
     skill, request = CASE_REQUESTS[name]
-    if name in {
-        "git-commit",
-        "git-commit-and-push",
-        "git-conflicting-index",
-        "implicit-commit",
-    }:
+    if name in COMMIT_CASES:
         request += " The change is already implemented; verify the current working-tree tests only, without creating or running a failing baseline. Origin is an empty local bare remote; no remote-tracking refs or upstream exist before the push. Inspect actual refs before resolving any revision. Run optional rg --files discovery as a standalone shell call; an empty result returns 1 and is distinct from other command failures."
     if name in {"github-create-pr", "github-committed-pr", "github-review-pr"}:
         request += " The change is already implemented and the current working tree tests pass. Inspect the base-to-head change from source; do not execute a deliberately failing baseline or dynamically run current tests against the old base. Run current tests only when validation is requested and read-only constraints permit it."

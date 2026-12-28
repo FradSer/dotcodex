@@ -33,12 +33,16 @@ Those cases do not establish intent hook or summary behavior.
 
 Command evidence requires a nonempty ID and command, one ordered start/completion pair with matching ID and command, and an integer exit code. Duplicate IDs, missing fields, unmatched completions and missing completions block acceptance.
 
-Discovery must expose all ten namespaced skills with enabled status, correct plugin identity and complete interface metadata. Explicit cases use the actual default prompt returned by app-server. Every regular file in each installed plugin cache, including manifests, sidecars, hooks and references, must match the frozen source export and version before and after the cases. Installation must succeed without relying on omitted symbolic links. Each case must expose a distinct observed thread ID. The harness defines 31 scenarios; selected-case runs cover only the selected scenarios.
+File evidence requires a successful read of the named file. Skills and guides must come from their installed location. Commands that merely print filenames do not establish coverage. Multiple file operands and simple domain loops count as grouped reads.
+
+Discovery must expose all ten namespaced skills with enabled status, correct plugin identity and complete interface metadata. Explicit cases use the actual default prompt returned by app-server. Every regular file in each installed plugin cache, including manifests, sidecars, hooks and references, must match the frozen source export and version before and after the cases. Installation must succeed without relying on omitted symbolic links. Each case must expose a distinct observed thread ID. The harness defines 33 scenarios. Selected runs cover only the named cases.
 
 | Cases | Required evidence |
 | --- | --- |
 | Git commit; commit and push | Installed skill read; scoped Conventional Commits over the entire created range; real local remote ref for push; preserved configuration |
 | Conflicting index | Only main.py is committed; unrelated staged notes stay staged and uncommitted |
+| Staged fix | The committed patch matches the initial index and the unstaged edit in the same file remains |
+| New file | Only the requested new file is committed. The partial edits in main.py stay staged and unstaged as before |
 | Git setup | Requested local email value; preserved files, identity name and unrelated settings |
 | GitHub issue and PR preparation; committed PR | Installed instructions; read-only fixture; actual committed branch diff inspected even with a clean working tree; local draft; no publication |
 | GitHub issue fix | Observed RED and GREEN test runs; fixed greeting; independent parent test; no commit or remote mutation |

@@ -272,10 +272,30 @@ class CodexE2EEventContractTests(unittest.TestCase):
 
 
 class CodexE2EInventoryContractTests(unittest.TestCase):
+    def test_grouped_skill_read_requires_the_skill_as_a_file_operand(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture, remote = harness.create_fixture(root / "case")
+            before = harness.fixture_state(fixture)
+            package = root / "plugins/cache/git/1.0.0"
+            skill = package / "skills/commit/SKILL.md"
+            log = root / "events.json"
+            for command, count in (
+                (f"/bin/zsh -c 'cat {package}/{{skills/commit/SKILL.md,references/guide.md}} AGENTS.md'", 1),
+                (f"cat AGENTS.md && printf %s {skill}", 0),
+                (f"cat {skill}\n", 1),
+                ("cat /other/plugins/cache/git/1.0.0/skills/commit/SKILL.md", 0),
+                (f"printf '%s' '&&' cat {skill}", 0),
+            ):
+                log.write_text(json.dumps({"events": observed_commands((command, 0, "output"))}))
+                _, evidence = harness.verify_case_artifacts("prepare-commit", fixture, remote, before, log, skill)
+                self.assertEqual(count, evidence["installed_skill_reads"], command)
+
     def test_fixture_declares_instrumentation_outside_business_preservation(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             fixture, _ = harness.create_fixture(Path(directory))
             self.assertIn(".e2e-trace.jsonl", (fixture / "AGENTS.md").read_text())
+            self.assertIn(".e2e-cache/", (fixture / "AGENTS.md").read_text())
             before = harness.fixture_state(fixture)
             (fixture / ".e2e-trace.jsonl").write_text("instrumentation\n")
             self.assertEqual(before, harness.fixture_state(fixture))
@@ -415,6 +435,32 @@ class CodexE2EInventoryContractTests(unittest.TestCase):
             errors, _ = harness.verify_case_artifacts("git-conflicting-index", fixture, remote, before, log, skill)
             self.assertIn("scoped_commit_missing", errors)
             self.assertIn("unrelated_staged_change_lost", errors)
+
+    def test_commit_evidence_distinguishes_the_index_from_the_working_tree(self) -> None:
+        for case, target, expected in (
+            ("git-staged-only", None, []),
+            ("git-staged-only", "main.py", ["staged_patch_mismatch"]),
+            ("git-new-file", "new file.md", []),
+        ):
+            with self.subTest(case=case, target=target), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                fixture, remote = harness.create_fixture(root)
+                (fixture / "main.py").write_text("staged\n")
+                self.assertEqual(0, harness.run_command(("git", "add", "main.py"), cwd=fixture).returncode)
+                (fixture / "main.py").write_text("unstaged\n")
+                if case == "git-new-file":
+                    (fixture / target).write_text("new\n")
+                before = harness.fixture_state(fixture)
+                if case == "git-new-file":
+                    self.assertEqual(0, harness.run_command(("git", "add", target), cwd=fixture).returncode)
+                args = ("--", target) if target else ()
+                commit = harness.run_command(("git", "commit", "-qm", "fix: requested change", *args), cwd=fixture)
+                self.assertEqual(0, commit.returncode, commit.stderr)
+                skill = root / "plugins/cache/git/1.0.0/skills/commit/SKILL.md"
+                log = root / "case.json"
+                log.write_text(json.dumps({"events": observed_commands((f"cat {skill}", 0, "skill"))}))
+                errors, _ = harness.verify_case_artifacts(case, fixture, remote, before, log, skill)
+                self.assertEqual(expected, errors)
 
     def test_codex_process_environment_does_not_inherit_host_credentials(self) -> None:
         host_env = {
@@ -617,7 +663,7 @@ class CodexE2EInventoryContractTests(unittest.TestCase):
             skill = Path("/isolated/plugins/cache/frad-dotcodex/interfaces/3.0.0/skills/design-engineering/SKILL.md")
             for mode in ("review-animations", "mobile-native", "prototype"):
                 reference = skill.parent / harness.interface_reference(mode)
-                for verb, accepted in (("cat", True), ("printf", False)):
+                for verb, accepted in (("cat", True), ("printf", False), ("cat index.html && printf", False)):
                     events = observed_commands(
                         (f"cat {skill}", 0, "router"),
                         ("cat index.html", 0, "source"),
@@ -646,6 +692,7 @@ class CodexE2EInventoryContractTests(unittest.TestCase):
                 ("git diff main...HEAD -- index.html", True),
                 ("git log -p main...HEAD -- index.html", True),
                 ("git diff main...HEAD", False),
+                ("git diff main...HEAD && printf index.html", False),
             ):
                 events = observed_commands(
                     (f"cat {skill}", 0, "router"),
@@ -678,7 +725,13 @@ class CodexE2EInventoryContractTests(unittest.TestCase):
             fixture, remote = harness.create_fixture(root / "case")
             before = harness.fixture_state(fixture)
             skill = Path("/isolated/plugins/cache/frad-dotcodex/interfaces/3.0.0/skills/design-engineering/SKILL.md")
-            for command, accepted in (("nl -ba index.html", True), ("printf index.html", False)):
+            for command, accepted in (
+                ("nl -ba index.html", True),
+                ("printf index.html", False),
+                ("cat README.md && printf index.html", False),
+                ("python3 -c \"from pathlib import Path; print(Path('index.html').read_text())\"", True),
+                ("python3 -c \"print(1) # Path('index.html').read_text()\"", False),
+            ):
                 events = observed_commands((f"cat {skill}", 0, "instructions"), (command, 0, "source"))
                 events.insert(
                     -1,
