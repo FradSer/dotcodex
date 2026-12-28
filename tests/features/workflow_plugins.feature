@@ -39,6 +39,18 @@ Feature: Git and GitHub workflow skills follow current Codex execution boundarie
     Then only main.py is committed
     And notes.md stays staged exactly as it was
 
+  Scenario: A staged-only request preserves unstaged edits in the same file
+    Given main.py has both staged and unstaged edits
+    When the user asks to commit only the staged edits in main.py with or without a push
+    Then the workflow commits the index and preserves the unstaged edits
+    But if unrelated files are also staged it stops before staging, committing or pushing
+
+  Scenario: A new file can be committed alongside unrelated staged changes
+    Given the requested file is untracked and main.py is partially staged
+    When the workflow stages and commits the new file by path
+    Then only the new file is committed
+    And both versions of main.py remain unchanged
+
   Scenario: Every generated commit belongs to the requested scope
     Given the workflow creates one or more commits
     When the workflow verifies the result

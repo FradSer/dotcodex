@@ -13,6 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 GIT = ROOT / "plugins/git"
+SCOPED_COMMIT = GIT / "references/scoped-commit.md"
 GITHUB = ROOT / "plugins/github"
 REVIEW_LOOP = GITHUB / "skills/review-pr/scripts/review-loop.sh"
 
@@ -73,9 +74,52 @@ elif args[:1] == ["api"]:
         ):
             with self.subTest(path=path.relative_to(ROOT)):
                 content = read(path)
-                self.assertIn("unrelated paths are already staged", content)
+                self.assertIn("(../../references/scoped-commit.md)", content)
+                self.assertNotIn("git commit -m", content)
                 self.assertIn("git log --oneline <initial-head>..HEAD", content)
                 self.assertIn("git diff --name-status <initial-head> HEAD", content)
+
+    def test_scoped_commit_commands_protect_partial_edits_and_include_new_files(self) -> None:
+        guide = read(SCOPED_COMMIT)
+        add = "git add -- <path...>"
+        commit = 'git commit -m "<type>: <subject>"'
+        scoped = f"git diff --quiet -- <path...> && {commit} -- <path...>"
+        for command in (add, commit, scoped):
+            self.assertIn(command, guide.splitlines())
+
+        with tempfile.TemporaryDirectory() as directory:
+            env = {"HOME": directory, "PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1"}
+
+            def run(command: str, path: str = "", *, check: bool = True) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    ["bash", "-ec", command.replace("<path...>", '"$1"'), "fixture", path],
+                    cwd=directory,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=check,
+                )
+
+            run("git init -q && git config user.name Fixture && git config user.email fixture@example.invalid")
+            main = Path(directory) / "main.py"
+            main.write_text("base\n")
+            run("git add main.py && git commit -qm base")
+            main.write_text("staged\n")
+            run("git add main.py")
+            main.write_text("unstaged\n")
+            (main.parent / "new file.py").write_text("new\n")
+            run(add, "new file.py")
+
+            before = run("git rev-parse HEAD && git ls-files --stage").stdout
+            self.assertEqual(1, run(scoped, "main.py", check=False).returncode)
+            self.assertEqual(before, run("git rev-parse HEAD && git ls-files --stage").stdout)
+
+            run(scoped, "new file.py")
+            self.assertEqual("new file.py\n", run("git diff --name-only HEAD^ HEAD").stdout)
+            self.assertEqual("staged\n", run("git show :main.py").stdout)
+            run(commit)
+            self.assertEqual("staged\n", run("git show HEAD:main.py").stdout)
+            self.assertEqual("unstaged\n", read(main))
 
     def test_pr_contract_covers_committed_range_and_merge_head(self) -> None:
         create = read(GITHUB / "skills/create-pr/SKILL.md")
@@ -134,7 +178,6 @@ elif args[:1] == ["api"]:
                 self.assertIn("git diff --stat", content)
                 self.assertIn("Do not auto-stage", content)
                 self.assertIn("Do not infer", content)
-                self.assertIn("git commit -m", content)
                 self.assertNotIn("git-agent", content)
                 self.assertNotIn("Do NOT run `git status`", content)
 

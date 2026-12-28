@@ -25,7 +25,7 @@ Report the exact staged, unstaged, branch, and remote state. Do not auto-stage, 
 
 ## Explicit commit-and-push mode
 
-1. Read applicable repository instructions and resolve the exact requested file scope. If unrelated paths are already staged, resolve the index conflict before committing; do not silently unstage another task's work or include it in the commit. If the scope cannot be isolated safely, report the exact paths and decision needed. Capture the initial HEAD, or record an unborn branch. Resolve the branch and intended remote before creating commits; do not assume `origin` when the destination is ambiguous.
+1. Read applicable repository instructions and resolve the requested files and hunks. Capture the initial HEAD, or record an unborn branch. Resolve the branch and intended remote before creating commits. Do not assume `origin` when the destination is ambiguous.
 2. Check the real installed interfaces before relying on flags:
 
    ```bash
@@ -33,20 +33,7 @@ Report the exact staged, unstaged, branch, and remote state. Do not auto-stage, 
    git push --help
    ```
 
-3. Stage only the requested paths when they are not staged yet and nothing else is staged:
-
-   ```bash
-   git add -- <path...>
-   git commit -m "<type>: <subject>"
-   ```
-
-   When unrelated paths are already staged, commit only the requested scope with a pathspec, which records the listed paths and leaves every other staged path untouched:
-
-   ```bash
-   git commit -m "<type>: <subject>" -- <path...>
-   ```
-
-   Write one Conventional Commit message: a type (`feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, or `chore`), an optional scope, and a subject that states what changed. Never derive or invent an identity from an opaque runtime model name; add a `Co-Authored-By:` trailer only when an exact value came from the user or repository policy. Preserve configured hooks and inspect their effects; do not use `--no-verify`. If a hook or the commit fails, report it; do not amend or retry with different flags automatically.
+3. Read and follow the [scoped commit procedure](../../references/scoped-commit.md) before staging or committing. Preserve unrelated staged changes and unrequested edits within each file. If scope or verification fails, stop before pushing.
 4. Verify the complete created range and each commit's real paths, replacing placeholders with observed refs:
 
    ```bash
