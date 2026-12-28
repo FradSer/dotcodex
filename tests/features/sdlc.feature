@@ -109,6 +109,12 @@ Feature: Capture intent and task context in the global task record
     And deterministic metric breaches create a new intent through a gated diagnostic adapter
     And archived tasks remain separate from the next active task
 
+  Scenario: The scheduled monitor uploads the intents it generates
+    Given a managed monitor running on a GitHub Actions runner
+    When the monitor resolves SDLC_HOME in its execution step
+    Then the job environment does not require runner context
+    And the artifact includes the global project inbox from that same temporary home
+
   Scenario: Agent configuration changes are evaluated
     Given an independent evaluation suite and pinned task baselines
     When an evaluation runs in isolated Git worktrees

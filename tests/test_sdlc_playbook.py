@@ -13,6 +13,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "plugins/sdlc/skills/sdlc/scripts/sdlc.py"
 ASSETS = SCRIPT.parents[1] / "assets"
@@ -411,6 +413,15 @@ else:
         project = next((self.home / "projects").iterdir())
         self.assertEqual([], list(project.glob("tasks/*")))
         self.assertTrue((project / "inbox/stateless-incident.md").exists())
+
+    def test_monitor_workflow_uploads_the_step_inbox(self) -> None:
+        job = yaml.safe_load((ASSETS / "metric-monitor.yml").read_text())["jobs"]["monitor"]
+        self.assertNotIn("SDLC_HOME", job.get("env", {}))
+        monitor = next(step for step in job["steps"] if "run" in step)
+        upload = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/upload-artifact@"))
+        home = monitor["env"]["SDLC_HOME"]
+        self.assertEqual("${{ runner.temp }}/sdlc", home)
+        self.assertEqual(f"{home}/projects/*/inbox/", upload["with"]["path"])
 
     def test_metric_rejects_short_or_nonfinite_readings(self) -> None:
         self.prepare()
