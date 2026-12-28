@@ -35,7 +35,7 @@ Discovery must report `interfaces/design-engineering` and `sdlc/sdlc` as enabled
 
 Each case must have a distinct thread ID, a nonempty response and unchanged repository state. The 19 explicit cases use the default prompt from app-server. The implicit case requests a holistic review without naming the skill.
 
-The harness requires successful reads of the installed `design-engineering` router, the requested guides from that installation and the fixture's `index.html`. Printing filenames does not establish coverage. Multiple file operands and simple domain loops count as grouped reads.
+The harness requires successful reads of the installed `design-engineering` router, the requested guides from that installation and the fixture's `index.html`. Printing filenames does not establish coverage. Multiple file operands and simple domain loops count as grouped reads. For directory variables assigned in the same command, the harness resolves only the installed skill directory and its references directory, without executing the log.
 
 | Cases | Required evidence |
 | --- | --- |
@@ -47,6 +47,9 @@ The harness requires successful reads of the installed `design-engineering` rout
 
 Every process must exit successfully with valid JSONL and a completed turn. Each command needs a nonempty ID and command, one start followed by one matching completion, and an integer exit code. Duplicate IDs, unmatched events, timeouts, model errors, malformed streams and unverified artifacts block acceptance.
 
-Nonzero command exits block a case except for read-only searches with no matches. `rg --files` may exit 1. A numbered query (`rg -n` or `rg --line-number`) may exit 1 only when run alone with empty output. The exception requires standard command names under the fixed PATH and known system shell paths. It excludes mutations, substituted executables, shell substitutions, redirections, diagnostics and execution hooks.
+Nonzero exits block a case except for these read-only absence checks. They cannot replace successful reads.
+
+- A standalone `test -e "$(git rev-parse --git-path MARKER)"` or `test -e .git/MARKER` in the fixture may exit 1 with empty output for `rebase-merge`, `rebase-apply`, `MERGE_HEAD` or `CHERRY_PICK_HEAD`.
+- `rg --files` may exit 1. A standalone file search with `rg -n`, `rg --line-number` or `grep` (only `-E`, `-F`, `-n` and `-i` flags) may exit 1 only with empty output. Searches require standard command names under the fixed PATH and known system shell paths. They exclude mutations, substituted executables, shell substitutions, redirections, diagnostics and execution hooks.
 
 Source inspection does not verify browser rendering, device interaction, executed stress tests or implemented variant selection.

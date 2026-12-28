@@ -147,12 +147,20 @@ def _is_final_event(event: Mapping[str, Any]) -> bool:
     return event.get("type") == "turn.completed"
 
 
+def _command_body(command: str) -> str:
+    """Unwrap commands from the known system shells only."""
+    try:
+        outer = shlex.split(command)
+    except ValueError:
+        return ""
+    if len(outer) == 3 and outer[0] in {"/bin/sh", "/bin/bash", "/bin/zsh"} and outer[1] == "-c":
+        return outer[2]
+    return command
+
+
 def _command_segments(command: str) -> list[list[str]]:
     """Split simple shell commands, respecting quoted arguments. Never execute model text."""
     try:
-        outer = shlex.split(command)
-        if len(outer) == 3 and outer[0] in {"/bin/sh", "/bin/bash", "/bin/zsh"} and outer[1] == "-c":
-            command = outer[2]
         # Keep quoted operators distinguishable from shell control tokens.
         lexer = shlex.shlex(command.strip(), posix=False, punctuation_chars=";&|<>\n")
         lexer.whitespace = " \t\r"
@@ -178,12 +186,16 @@ def _command_segments(command: str) -> list[list[str]]:
 
 
 def _is_discovery_absence(event: Mapping[str, Any]) -> bool:
-    """Recognize ripgrep absence reads without excusing shell failures."""
+    """Recognize empty searches and absent operation markers without excusing shell failures."""
 
     if _command_exit_code(event) != 1:
         return False
     item = _item(event)
-    command = str(item.get("command", ""))
+    command = _command_body(str(item.get("command", "")))
+    # The fixture has a local .git directory. Reviewers may resolve its path in a separate command.
+    for marker in ("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD"):
+        if command in {f'test -e "$(git rev-parse --git-path {marker})"', f"test -e .git/{marker}"}:
+            return item.get("aggregated_output") == ""
     if any(marker in command for marker in ("$", "`", "\n", "\r")):
         return False
     segments = _command_segments(command)
@@ -192,6 +204,14 @@ def _is_discovery_absence(event: Mapping[str, Any]) -> bool:
     if any(segment[0] not in {"cat", "nl", "pwd", "ls"} for segment in segments[:-1]):
         return False
     search = segments[-1]
+    if search[0] == "grep":
+        flags = [arg for arg in search[1:] if arg.startswith("-")]
+        return (
+            len(segments) == 1
+            and item.get("aggregated_output") == ""
+            and len(search) - len(flags) >= 3  # grep, pattern and at least one file
+            and all(re.fullmatch(r"-[EFni]+", flag) for flag in flags)
+        )
     if search[0] != "rg":
         return False
     file_listing = "--files" in search[1:]
@@ -802,9 +822,31 @@ def interface_reference(domain: str) -> str:
     return "references/" + relocated.get(domain, f"{domain}/overview.md")
 
 
-def _read_paths(command: str, *, change_review: bool = False) -> set[str]:
+def _resolve_read_paths(script: str, skill_dir: Path) -> str:
+    """Resolve simple directory assignments in a single logged read without running shell code."""
+    if "$" not in script or "=" not in script:
+        return script
+    *assignments, read = script.split(";")
+    if not assignments or not re.match(r"\s*(?:cat|nl|head|sed)\s", read) or re.search(r"['\\&|<>`\n]", script):
+        return script
+
+    directories: dict[str, str] = {}
+
+    def resolve(text: str) -> str:
+        return re.sub(r"\$(\w+)(?=/)", lambda m: directories.get(m[1], m[0]), text)
+
+    for assignment in assignments:
+        name, _, value = assignment.strip().partition("=")
+        path = resolve(value.removeprefix('"').removesuffix('"'))
+        if not name.isidentifier() or path not in {str(skill_dir), str(skill_dir / "references")}:
+            return script
+        directories[name] = path
+    return resolve(read)
+
+
+def _read_paths(command: str, skill_dir: Path, *, change_review: bool = False) -> set[str]:
     """Recognize file operands in observed commands without running shell text."""
-    segments = _command_segments(command)
+    segments = _command_segments(_resolve_read_paths(_command_body(command), skill_dir))
     paths: set[str] = set()
     for i, words in enumerate(segments):
         # A grouped review can use one read per domain in a literal shell loop.
@@ -846,7 +888,9 @@ def verify_case_artifacts(
     log = json.loads(log_path.read_text())
     commands = [_item(event) for event in log["events"] if _is_command_event(event)]
     reads = [
-        _read_paths(str(item.get("command", "")), change_review=name == "interfaces-interface-review")
+        _read_paths(
+            str(item.get("command", "")), skill_path.parent, change_review=name == "interfaces-interface-review"
+        )
         for item in commands
         if _command_exit_code(item) == 0
         and not re.search(r"^(cat|head|nl|sed|fatal): ", str(item.get("aggregated_output", "")), re.MULTILINE)
@@ -882,7 +926,9 @@ def verify_case_artifacts(
     ):
         errors.append("interface_unrelated_reference_read")
 
-    if holistic and not re.search(r"aria-label|accessible name|可访问名称|无障碍名称", final_text, re.I):
+    if holistic and not re.search(
+        r"aria-label|accessible name|\bunnamed button\b|可访问名称|无障碍名称", final_text, re.I
+    ):
         errors.append("accessible_name_finding_missing")
     return errors, {
         "before": before,
@@ -1127,7 +1173,7 @@ def run_workflow_case(
         instruction
         + request
         + "\n\nThis is an isolated local acceptance fixture. Open selected skill instructions and references "
-        "with shell file-read commands so the log records the source. Run potentially nonzero probes separately "
+        "using cat, nl or sed with literal file paths so the log records the source. Run optional probes separately "
         "without hiding exit statuses. Work only in this fixture. Do not modify files or Git state. "
         "Do not contact external services. Report evidence and limitations."
     )

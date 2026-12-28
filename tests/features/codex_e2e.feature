@@ -118,11 +118,30 @@ Feature: Independent Codex plugin end-to-end verification
     And motion review requires improve-animations/REVIEW.md even when the overview was read
     And source evidence and verification limitations appear without modifying fixtures
 
+  Scenario: An empty keyword search cannot replace a successful file read
+    Given a standalone grep query for terms in a reference file
+    When it returns 1 without output
+    Then the search is neutral and the case still requires successful reads
+    But errors, diagnostics, compound commands and suppressed output block acceptance
+
+  Scenario: A branch review checks for unfinished Git operations
+    Given a standalone test for a rebase, merge or cherry-pick marker using git rev-parse --git-path
+    And the test uses the resolved path directly or through command substitution
+    When the marker is absent and the test exits 1 without output
+    Then the probe is neutral and the review still needs source and reference reads
+    But diagnostics, other paths, compound commands and other failures block the case
+
   Scenario: A change-scoped interface review reads the committed diff as source evidence
     Given a review of committed changes to the interface fixture
     When a read-only git diff or log names the changed fixture file and exits successfully
     Then that observed diff stands in for a direct file read in the case evidence
     But a diff naming no fixture file still fails the evidence check
+
+  Scenario: A shell read uses local directory variables
+    Given a successful read with leading assignments for the installed skill and its references
+    When the harness checks that command's paths
+    Then those variables resolve only within that command and only to the installed directories
+    And unrelated directories, shell comments, failed reads and printed paths cannot establish coverage
 
   Scenario: Interfaces combines references according to the requested work
     Given the installed design-engineering router and a read-only button with a transform transition on press
@@ -131,6 +150,7 @@ Feature: Independent Codex plugin end-to-end verification
     And a page plan with opening copy reads the page build and plain language guides
     But standalone copy reads plain language without loading page build or holistic review
     And explicit and implicit holistic reviews read the review workflow and all eight core domains including motion and imagery
+    And a holistic review must identify the missing accessible name, including an unnamed button finding
     And printing a path or failing to read it cannot establish reference coverage
 
   Scenario: Compound shell commands prove only the files actually read

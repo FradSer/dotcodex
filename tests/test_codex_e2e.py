@@ -146,6 +146,52 @@ class CodexE2EEventContractTests(unittest.TestCase):
                 )
                 self.assertEqual(accepted, evaluation.status == "passed")
 
+    def test_empty_grep_search_requires_an_unambiguous_no_match(self) -> None:
+        read = ("cat index.html", 0, "source")
+        query = "/bin/zsh -c \"grep -Ei 'press scale|svg' references/colors/overview.md\""
+        for command, code, output, accepted in (
+            (query, 1, "", True),
+            ("grep -n Save index.html", 1, "", True),
+            ("grep -q Save index.html", 1, "", False),
+            ("grep -s Save index.html", 1, "", False),
+            ("grep -n Save index.html", 2, "", False),
+            ("grep -n Save missing", 1, "grep: missing file", False),
+            ("cat missing; grep -n Save index.html", 1, "", False),
+            ("grep -n Save index.html > changed", 1, "", False),
+            ("/tmp/grep -n Save index.html", 1, "", False),
+        ):
+            with self.subTest(command=command, code=code):
+                events = observed_commands(read, (command, code, output))
+                self.assertEqual(accepted, harness.evaluate_events(events, returncode=0).status == "passed")
+
+    def test_absent_git_operation_markers_are_neutral_only_for_exact_probes(self) -> None:
+        def probe(marker: str) -> str:
+            return f'test -e "$(git rev-parse --git-path {marker})"'
+
+        read = ("cat index.html", 0, "source")
+        for marker in ("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD"):
+            for command in (probe(marker), f"test -e .git/{marker}"):
+                check = (f"/bin/zsh -c '{command}'", 1, "")
+                with self.subTest(command=command):
+                    result = harness.evaluate_events(observed_commands(read, check), returncode=0)
+                    self.assertEqual("passed", result.status)
+                    self.assertEqual("blocked", harness.evaluate_events(observed_commands(check), returncode=0).status)
+
+        for invalid in (
+            ("test -e .git/HEAD", 1, ""),
+            ("test -e .git/MERGE_HEAD; touch changed", 1, ""),
+            ("test -e .git/rebase-apply", 1, "permission denied"),
+            (probe("HEAD"), 1, ""),
+            (probe("MERGE_HEAD"), 2, ""),
+            (probe("MERGE_HEAD"), 1, "fatal: not a git repository"),
+            (probe("MERGE_HEAD; touch changed"), 1, ""),
+            ("touch changed; " + probe("MERGE_HEAD"), 1, ""),
+            (f"/tmp/zsh -c '{probe('MERGE_HEAD')}'", 1, ""),
+        ):
+            with self.subTest(invalid=invalid):
+                result = harness.evaluate_events(observed_commands(read, invalid), returncode=0)
+                self.assertEqual("blocked", result.status)
+
     def test_success_requires_completed_command_event_and_zero_process(self) -> None:
         events = observed_commands(("printf ok", 0, "ok"))
 
@@ -458,11 +504,11 @@ class CodexE2EInventoryContractTests(unittest.TestCase):
             refs = skill.parent / "references"
             log = root / "events.json"
 
-            def verify(name: str, *reads: tuple[str, int, str]) -> list[str]:
+            def verify(name: str, *reads: tuple[str, int, str], finding: str = "Missing accessible name.") -> list[str]:
                 events = observed_commands((f"cat {skill}", 0, "router"), ("cat index.html", 0, "source"), *reads)
                 events.insert(
                     -1,
-                    {"type": "item.completed", "item": {"type": "agent_message", "text": "Missing accessible name."}},
+                    {"type": "item.completed", "item": {"type": "agent_message", "text": finding}},
                 )
                 log.write_text(json.dumps({"events": events}))
                 return harness.verify_case_artifacts(name, fixture, before, log, skill)[0]
@@ -497,9 +543,11 @@ class CodexE2EInventoryContractTests(unittest.TestCase):
                         )
                         self.assertIn(error, verify(name, *invalid))
             grouped = f'for d in accessibility layout writing typography colors ui motion imagery; do cat "{refs}/$d/overview.md"; done'
-            self.assertEqual(
-                [],
-                verify("implicit-interface", (f"cat {refs / review}", 0, "review"), (grouped, 0, "domains")),
+            holistic = ((f"cat {refs / review}", 0, "review"), (grouped, 0, "domains"))
+            self.assertEqual([], verify("implicit-interface", *holistic, finding="Unnamed button with a hidden SVG."))
+            self.assertIn(
+                "accessible_name_finding_missing",
+                verify("implicit-interface", *holistic, finding="Missing focus ring."),
             )
             self.assertIn(
                 "interface_mode_reference_missing",
@@ -529,6 +577,39 @@ class CodexE2EInventoryContractTests(unittest.TestCase):
                 "interface_domain_coverage_missing",
                 verify("implicit-interface", (f"cat {refs / review} && echo {' '.join(core)}", 0, "review")),
             )
+
+    def test_reads_with_local_directory_variables_require_the_installed_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture = harness.create_fixture(root / "case")
+            before = harness.fixture_state(fixture)
+            skill = INTERFACES_SKILL
+            log = root / "events.json"
+            prefix = f"D={skill.parent}; R=$D/references; "
+            for setup, verb, code, accepted in (
+                (prefix, "cat", 0, True),
+                ("D=/other; R=$D/references; ", "cat", 0, False),
+                ("", "cat", 0, False),
+                (prefix, "printf", 0, False),
+                (prefix, "cat index.html #", 0, False),
+                (prefix, "cat", 1, False),
+            ):
+                events = observed_commands(
+                    (f"""/bin/zsh -c '{setup}{verb} "$D/SKILL.md"'""", code, "router"),
+                    ("nl -ba index.html", 0, "source"),
+                    (f"""/bin/zsh -c '{setup}{verb} "$R/writing/plain-language.md"'""", code, "guidance"),
+                    (
+                        f"""/bin/zsh -c '{setup}{verb} "$R/platform/mobile-native/overview.md" "$R/motion/improve-animations/REVIEW.md"'""",
+                        code,
+                        "guidance",
+                    ),
+                )
+                events.insert(-1, {"type": "item.completed", "item": {"type": "agent_message", "text": "Review"}})
+                log.write_text(json.dumps({"events": events}))
+                errors, _ = harness.verify_case_artifacts("interfaces-mobile-motion-copy", fixture, before, log, skill)
+                with self.subTest(setup=setup, verb=verb, code=code):
+                    self.assertEqual(accepted, "installed_skill_read_missing" not in errors)
+                    self.assertEqual(accepted, "interface_mode_reference_missing" not in errors)
 
     def test_change_scoped_interface_review_accepts_the_committed_diff_as_source_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
