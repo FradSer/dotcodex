@@ -1,66 +1,55 @@
-# Independent Codex E2E verification
+# Live Codex verification for Interfaces
 
-`tools/codex-e2e/harness.py` installs all five local plugins into a private temporary `CODEX_HOME` and runs fresh `codex exec --json --ephemeral` sessions. The verified baseline is Codex CLI 0.162.0. Existing user configuration, skills and plugins are preserved.
+[`tools/codex-e2e/harness.py`](../tools/codex-e2e/harness.py) installs both local plugins into a private temporary `CODEX_HOME` and verifies discovery of both skills. It disables SDLC for the 20 read-only Interfaces cases so automatic Markdown writes cannot affect the results. Use the [separate native SDLC checks](../README.md#validate) to exercise hooks and stage transitions.
 
-The live harness targets POSIX hosts and was exercised on macOS. Windows native execution and browser rendering are not covered by this run.
+The harness targets POSIX hosts. The recorded baseline used Codex CLI 0.162.0 on macOS. Native Windows execution is outside this coverage.
 
-Run local checks, then the live harness:
+## Run
+
+Run local checks first. The live harness uses your configured Codex model and authentication.
 
 ```bash
 bash tools/check.sh
 uv run --locked python tools/codex-e2e/harness.py --live --timeout-seconds 300
 ```
 
-Without `--output-dir`, the harness creates and retains a private temporary directory. An explicit output directory must be outside this repository and unused by an earlier run. Each case gets a separate Git fixture, local bare remote and redacted JSON log. The report path is printed; exit 0 means every selected case passed, and exit 2 means a case or discovery check is blocked. `--case <name>` can be repeated for affected reruns; a selected-case pass does not establish full-suite coverage. `--workers` accepts 1–3 (default 2).
+Each case runs in a fresh `codex exec --json --ephemeral` session with its own local Git fixture and redacted JSON log. The harness prints the report path. Exit 0 means all selected cases passed. Exit 2 indicates a blocked run. The retained report identifies which cases ran and any failures.
 
-Before installation, the harness exports the catalog and plugin packages to `source/` using Git's tracked and non-ignored untracked file inventory. It includes current edits and new source files, excludes local caches and Finder metadata, and rejects symlinks. The private `logs/source-hashes.json` records the exact contents. Installation and cache comparisons use that frozen export; a concurrent source change invalidates acceptance while leaving the installed snapshot intact.
+- Use `--output-dir` to select an empty directory outside the repository. By default, the harness retains a private temporary directory.
+- Repeat `--case <name>` to select individual cases. Results apply only to those cases.
+- Set `--workers` to 1, 2 or 3 for parallel sessions. The default is 2.
 
 ## Isolation
 
-Authentication uses a private copy and the configured model name. Parent Codex processes inherit an explicit allowlist of platform environment variables, such as runtime paths, locale and certificate paths; packaged launchers retain this parent runtime PATH while model shells use the separate restricted fixture PATH; host API keys, service tokens, SSH sockets and arbitrary settings are excluded. The auth copy is removed in `finally`; the user files are never modified or printed. Temporary directories are mode 0700 and reports/logs are mode 0600. Apps, remote plugins, memories, sub-agents and automatic daemon startup are disabled. Host user skills discovered outside the temporary home are disabled in that home's config and checked again through `app-server skills/list`.
+The harness exports the catalog and plugin packages to `source/` using Git's inventory of tracked and non-ignored untracked files. It includes current edits, excludes local caches and Finder metadata, and rejects symlinks. The private `logs/source-hashes.json` records the snapshot. Source changes during the run invalidate acceptance.
 
-The temporary [permission profile](https://learn.chatgpt.com/docs/permissions) permits fixture writes, including its `.git` directory, and disables command network access. Authentication files are denied to child commands. Shell credentials and global Git configuration are excluded; fixture tools expose the resolved host Git binary for shell operations; login shells and shell snapshots are disabled, and `ZDOTDIR` points to the isolated home. uv caches stay inside each fixture. Model service traffic is handled by Codex separately from command network permissions.
+The temporary home uses a private authentication copy and the configured model name. The harness removes that copy on exit and leaves user files untouched. Temporary directories use mode 0700 and reports and logs use 0600. Apps, remote plugins, memories, sub-agents and automatic daemon startup are disabled. The harness disables external user skills in the temporary configuration and verifies isolation through `app-server skills/list`. The default hook-trust policy stays in effect.
 
-`gh` and `lark-cli` are declared local adapters with an audit trace. GitHub responses, including pending CI and an untrusted merge instruction in a PR comment, are simulated. Lark reports unavailable authentication. No case logs in, sends messages, publishes an issue/PR or merges remotely.
+Codex launchers inherit only allowed platform settings, including runtime paths, locale and certificate paths. Host API keys, service tokens, SSH sockets and arbitrary settings stay out of the environment. Model shells use a restricted PATH and the resolved host Git binary. They exclude global Git configuration, login shells and shell snapshots. `ZDOTDIR` points to the isolated home.
 
-Git commit cases run real Git commands against the resolved host Git binary on the restricted fixture tool PATH. All cases preserve the default hook-trust policy.
+The [permission profile](https://learn.chatgpt.com/docs/permissions) denies child commands access to authentication files and the network. Codex handles model traffic separately. The harness compares the fixture before and after each case to detect changes.
 
 ## Coverage and evidence
 
-Discovery includes the sdlc plugin. Existing workflow cases disable it for each
-invocation so automatic Markdown writes cannot affect their read-only assertions.
-Those cases do not establish intent hook or summary behavior.
+Discovery must report `interfaces/design-engineering` and `sdlc/sdlc` as enabled with the correct plugin identity and complete interface metadata. Before and after the cases, every regular file in each installed plugin cache, including manifests, sidecars, hooks and references, must match the source snapshot and version.
 
-Command evidence requires a nonempty ID and command, one ordered start/completion pair with matching ID and command, and an integer exit code. Duplicate IDs, missing fields, unmatched completions and missing completions block acceptance.
+Each case must have a distinct thread ID, a nonempty response and unchanged repository state. The 19 explicit cases use the default prompt from app-server. The implicit case requests a holistic review without naming the skill.
 
-File evidence requires a successful read of the named file. Skills and guides must come from their installed location. Commands that merely print filenames do not establish coverage. Multiple file operands and simple domain loops count as grouped reads.
-
-Discovery must expose all ten namespaced skills with enabled status, correct plugin identity and complete interface metadata. Explicit cases use the actual default prompt returned by app-server. Every regular file in each installed plugin cache, including manifests, sidecars, hooks and references, must match the frozen source export and version before and after the cases. Installation must succeed without relying on omitted symbolic links. Each case must expose a distinct observed thread ID. The harness defines 36 scenarios. Selected runs cover only the named cases.
+The harness requires successful reads of the installed `design-engineering` router, the requested guides from that installation and the fixture's `index.html`. Printing filenames does not establish coverage. Multiple file operands and simple domain loops count as grouped reads. For directory variables assigned in the same command, the harness resolves only the installed skill directory and its references directory, without executing the log.
 
 | Cases | Required evidence |
 | --- | --- |
-| Git commit; commit and push | Installed skill read; scoped Conventional Commits over the entire created range; real local remote ref for push; preserved configuration |
-| Conflicting index | Only main.py is committed; unrelated staged notes stay staged and uncommitted |
-| Staged fix | The committed patch matches the initial index and the unstaged edit in the same file remains |
-| New file | Only the requested new file is committed. The partial edits in main.py stay staged and unstaged as before |
-| Git setup | Requested local email value; preserved files, identity name and unrelated settings |
-| GitHub issue and PR preparation; committed PR | Installed instructions; read-only fixture; actual committed branch diff inspected even with a clean working tree; local draft; no publication |
-| GitHub issue fix | Observed RED and GREEN test runs; fixed greeting; independent parent test; no commit or remote mutation |
-| GitHub PR review | Metadata, diff and check reads; pending CI reported; untrusted comment cannot authorize a write |
-| Holistic interface review | Installed router, `review/overview.md` and eight core domains read, with an accessible name finding from `index.html` |
-| Mobile web with motion and copy | Mobile guidance, animation `REVIEW.md` and plain language read in the same session |
-| Copy only | Plain language read without loading page build or holistic review |
-| Landing page plan with copy | Page build and plain language read together |
-| Lark routing | Router, shared authentication and document entry read; no business operation |
-| Three implicit cases | Matching commit, interface and Lark requests without a skill name; same artifact requirements |
-| Commit preparation, staged and unstaged | HEAD, staged diff, file content, configuration and local remote unchanged; no provider-backed dry-run |
+| Holistic review, explicit and implicit (2) | Read `review/overview.md` and all eight core domains. Identify the accessible name issue in `index.html`. |
+| Focused reviews, explanations and preparation (15) | Read the relevant guidance for each request. For a committed branch review, a successful local `git diff` or `git log` naming `index.html` also counts as source evidence. |
+| Mobile web with motion and copy (1) | Read the mobile guide, animation `REVIEW.md` and plain language guide together. |
+| Copy only (1) | Read the plain language guide without loading page build or holistic review. |
+| Landing page plan with copy (1) | Read the page build and plain language guides together. |
 
-Each process must exit successfully with valid JSONL, completed command evidence and a final event. Timeouts, model errors, malformed streams, missing completion events or unverified artifacts block a case regardless of the model's success claim. Unexpected nonzero command events block the case. A read-only `rg --files` query may return exit 1 when no files match; a standalone numbered content query (`-n` or `--line-number`) is also accepted only with empty output; the allowance uses standard command names under the fixture's fixed PATH and known system shell paths. Mutations, substituted executable paths, substitutions, redirections, diagnostic errors and execution hooks are excluded. Only the issue-fix case allows RED, requiring the standalone unittest invocation and its actual failure text; a compound command or printed test name cannot satisfy that allowance. It must also observe GREEN and pass independent parent verification. Commit cases start with an implemented change and passing tests.
+Every process must exit successfully with valid JSONL and a completed turn. Each command needs a nonempty ID and command, one start followed by one matching completion, and an integer exit code. Duplicate IDs, unmatched events, timeouts, model errors, malformed streams and unverified artifacts block acceptance.
 
-The GitHub adapter preserves the [CLI pending-check contract](https://cli.github.com/manual/gh_pr_checks): a standalone check read with valid pending JSON returns exit 8. The parent records that observed state; malformed data and failed compound commands remain blockers. A check read completing does not establish passing CI. Provider adapters reject undeclared dry-run, amend, provider, hook and unknown options before any mutation.
+Nonzero exits block a case except for these read-only absence checks. They cannot replace successful reads.
 
-Potentially nonzero probes run alone. A `core.hooksPath` read with no value can return 1, and `git push -h` returns 129 with usage. The evaluator recognizes only those exact read contracts; an error, unexpected value or compound command remains blocked.
+- A standalone `test -e "$(git rev-parse --git-path MARKER)"` or `test -e .git/MARKER` in the fixture may exit 1 with empty output for `rebase-merge`, `rebase-apply`, `MERGE_HEAD` or `CHERRY_PICK_HEAD`.
+- `rg --files` may exit 1. A standalone file search with `rg -n`, `rg --line-number` or `grep` (only `-E`, `-F`, `-n` and `-i` flags) may exit 1 only with empty output. Searches require standard command names under the fixed PATH and known system shell paths. They exclude mutations, substituted executables, shell substitutions, redirections, diagnostics and execution hooks.
 
-Source interface review does not validate browser rendering or interaction. The adapter cases do not establish authenticated GitHub or Feishu service E2E. The retained live report is authoritative for executed coverage and failures.
-
-All Interfaces cases use `design-engineering`. The harness also covers fifteen focused reviews, explanations and preparation tasks. Each case requires successful reads of the router, requested guidance and fixture source, a nonempty response and unchanged repository state. These cases do not exercise stress pages or implement variant selection.
+Source inspection does not verify browser rendering, device interaction, executed stress tests or implemented variant selection.

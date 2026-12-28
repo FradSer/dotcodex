@@ -32,35 +32,17 @@ Feature: Independent Codex plugin end-to-end verification
   Scenario: Installed namespaced skills and cache contents are verified
     Given the frozen repository snapshot and an isolated Codex home
     When the marketplace plugins are installed and app-server skills are listed
-    Then all expected namespaced skills have matching cached SKILL.md files
+    Then both expected namespaced skills have matching cached SKILL.md files
     And each entry is enabled and exposes its Codex interface metadata
     And manifests, sidecars and reference files match the repository snapshot
     And the metadata has no loading errors
     And non-target user skills cannot satisfy discovery
+    And all 20 live cases exercise Interfaces while SDLC has its own acceptance suite
 
-  Scenario: Mutating and read-only workflow boundaries are observable
-    Given a local throwaway fixture and a bare local remote
-    When each workflow case is run through Codex exec
-    Then commit and setup can be verified from filesystem or Git events
-    And GitHub issue, PR, and resolve cases do not publish to a remote
-    And Lark routes without sending when authentication is unavailable
-    And interfaces reads fixture references without writing to the fixture
-
-  Scenario: A successful model turn without the requested artifact is blocked
-    Given a completed command and a final success message
-    But the requested scoped commit does not exist
-    When the harness checks the actual fixture state
-    Then the case is blocked with the missing commit evidence
-
-  Scenario: Optional implicit skills are exercised by fresh sessions
-    Given commit, interface and Lark skills permit implicit invocation
-    When independent sessions receive matching requests without a skill name
-    Then the selected installed instructions and required references are read
-
-  Scenario: A prepare request preserves both index and working tree
-    Given staged or unstaged fixture changes
-    When a session prepares a commit through source inspection without test execution or committing it
-    Then HEAD, the index, file contents and the local remote remain unchanged
+  Scenario: Interfaces workflows preserve the local fixture
+    Given a successful review with observed router, reference and source reads
+    When the harness checks the fixture after the session
+    Then changes to the working tree, index, HEAD or local configuration block the case
 
   Scenario: Installation uses an immutable source export
     Given tracked edits, a new plugin file and ignored local caches
@@ -68,17 +50,6 @@ Feature: Independent Codex plugin end-to-end verification
     Then the export contains the edits and new files without caches or symlinks
     And installation and cache comparisons use that same export
     And subsequent source edits invalidate acceptance without changing the export
-
-  Scenario: A last valid commit cannot hide an earlier scope violation
-    Given an unrelated file was committed before the requested main.py commit
-    When the parent checks the resulting artifacts
-    Then it blocks the case using the complete initial-to-final commit range
-
-  Scenario: Scoped commits preserve both versions of a partially staged file
-    Given main.py has a staged fix and an unstaged follow-up
-    When only the staged fix is requested
-    Then the committed patch matches the original index and the follow-up stays unstaged
-    But when only a new file is requested, main.py keeps both versions and only the new file is committed
 
   Scenario: Packaged Codex launchers retain their runtime
     Given a Codex launcher requires a runtime on the allowed parent PATH
@@ -98,31 +69,12 @@ Feature: Independent Codex plugin end-to-end verification
     Then it is accepted as a read-only absence result
     But diagnostics, substitutions, command hooks and mutations remain blockers
 
-  Scenario: Instrumentation is declared outside business-file preservation
-    Given each adapter appends to a harness-owned command trace
-    When an isolated workflow verifies unrelated files remain unchanged
-    Then fixture instructions identify the trace as instrumentation
-    And the fixture tells the agent to leave the harness-owned test cache in place
-    And preservation checks still cover the business files and Git state
-
   Scenario: A grouped read opens the installed skill and its reference
     Given a shell command that reads both files using a brace list
     When the command succeeds
     Then both file paths count as reads
     But only paths in the installed plugin count as skill and guide evidence
     And quoted shell operators and printed paths cannot simulate a read
-
-  Scenario: Issue preparation can inspect available labels
-    Given the GitHub adapter exposes a read-only repository fixture
-    When a preparation session lists the repository's labels
-    Then it receives the observed fixture labels without changing any repository state
-    But creating a label remains a blocked external write
-
-  Scenario: Issue preparation can inspect the template directory through the contents API
-    Given the simulated repository has no issue templates
-    When preparation reads its issue-template directory through gh api
-    Then the adapter returns an empty directory listing without changing fixture state
-    But API mutation methods and unrelated endpoints remain blocked
 
   Scenario: Host skill isolation fails closed on ambiguous metadata
     Given an enabled skill outside the isolated home
@@ -151,18 +103,6 @@ Feature: Independent Codex plugin end-to-end verification
     Then that discovery result is accepted alongside successful command and artifact evidence
     But search errors, substituted executables and failed mutations still block acceptance
 
-  Scenario: Pending GitHub checks preserve the real CLI exit contract
-    Given a standalone gh pr checks call with valid pending JSON and exit 8
-    When the harness evaluates the read
-    Then it accepts the observed pending status without calling the checks successful
-    But missing or empty names, malformed links, unrelated executables and compound mutations remain failures
-
-  Scenario: Standalone Git inspection recognizes documented absence and help
-    Given an optional core.hooksPath read returns 1 with no value or push help returns 129 with usage
-    When the harness evaluates the standalone read
-    Then it accepts the observed absence or help output without masking another command failure
-    But mutations, mixed commands, unexpected data and other exit codes remain blockers
-
   Scenario: Every upstream Interfaces mode routes through the installed router
     Given only design-engineering is discoverable in an isolated Codex home
     When source review, explanation or preparation cases run in fresh sessions
@@ -178,11 +118,30 @@ Feature: Independent Codex plugin end-to-end verification
     And motion review requires improve-animations/REVIEW.md even when the overview was read
     And source evidence and verification limitations appear without modifying fixtures
 
+  Scenario: An empty keyword search cannot replace a successful file read
+    Given a standalone grep query for terms in a reference file
+    When it returns 1 without output
+    Then the search is neutral and the case still requires successful reads
+    But errors, diagnostics, compound commands and suppressed output block acceptance
+
+  Scenario: A branch review checks for unfinished Git operations
+    Given a standalone test for a rebase, merge or cherry-pick marker using git rev-parse --git-path
+    And the test uses the resolved path directly or through command substitution
+    When the marker is absent and the test exits 1 without output
+    Then the probe is neutral and the review still needs source and reference reads
+    But diagnostics, other paths, compound commands and other failures block the case
+
   Scenario: A change-scoped interface review reads the committed diff as source evidence
     Given a review of committed changes to the interface fixture
     When a read-only git diff or log names the changed fixture file and exits successfully
     Then that observed diff stands in for a direct file read in the case evidence
     But a diff naming no fixture file still fails the evidence check
+
+  Scenario: A shell read uses local directory variables
+    Given a successful read with leading assignments for the installed skill and its references
+    When the harness checks that command's paths
+    Then those variables resolve only within that command and only to the installed directories
+    And unrelated directories, shell comments, failed reads and printed paths cannot establish coverage
 
   Scenario: Interfaces combines references according to the requested work
     Given the installed design-engineering router and a read-only button with a transform transition on press
@@ -191,6 +150,7 @@ Feature: Independent Codex plugin end-to-end verification
     And a page plan with opening copy reads the page build and plain language guides
     But standalone copy reads plain language without loading page build or holistic review
     And explicit and implicit holistic reviews read the review workflow and all eight core domains including motion and imagery
+    And a holistic review must identify the missing accessible name, including an unnamed button finding
     And printing a path or failing to read it cannot establish reference coverage
 
   Scenario: Compound shell commands prove only the files actually read

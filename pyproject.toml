@@ -13,8 +13,8 @@ dev = [
 
 [tool.ruff]
 line-length = 120
-# Mirrored upstream trees are derived content; their sync scripts own their format.
-extend-exclude = ["plugins/lark", "plugins/interfaces"]
+# The Interfaces sync script owns the format of mirrored content.
+extend-exclude = ["plugins/interfaces"]
 
 [tool.ruff.lint]
 # Defect and hygiene rules only: pyflakes, bugbear, import order, pyupgrade and

@@ -1,37 +1,29 @@
 # Frad's Codex plugins
 
-A local Codex marketplace containing focused Git, GitHub, SDLC, interface-design, and Lark/Feishu workflow skills.
+A local Codex marketplace with two plugins for software delivery and interface design.
 
 ## Plugins
 
-| Plugin | Purpose | Skills |
+| Plugin | Purpose | Skill |
 | --- | --- | --- |
-| `git` | Conventional commits, push workflows, and repository setup | `commit`, `commit-and-push`, `setup` |
-| `github` | Issue and pull-request workflows with validation gates | `create-issues`, `resolve-issues`, `create-pr`, `review-pr` |
-| `sdlc` | Intent-to-maintain SDLC with artifact and approval gates | `sdlc` |
-| `interfaces` | Interface quality, motion, imagery and design engineering taste | `design-engineering` (Jakub, Emil and design taste reference workflows) |
-| `lark` | Router for Lark/Feishu CLI workflows | `lark` |
+| `sdlc` | Track intent, approvals and evidence from planning through release and maintenance | `sdlc` |
+| `interfaces` | Design, build and review interfaces for accessibility, layout, writing, imagery and motion | `design-engineering` |
 
 The marketplace definition is [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json). Each plugin owns its manifest under `plugins/<name>/.codex-plugin/plugin.json`.
 
-The validated compatibility baseline is **Codex CLI 0.162.0** (released 2026-10-08, validated 2026-10-09), checked against the [official changelog](https://learn.chatgpt.com/docs/changelog), [plugin documentation](https://developers.openai.com/plugins/build/plugins) and [skill metadata reference](https://learn.chatgpt.com/docs/build-skills). The SDLC intent checks below ran on the newer Codex CLI 0.163.0 (2026-10-15). Each of the ten skills includes `agents/openai.yaml` with its display metadata, prompt and invocation policy. Commit, SDLC, Lark routing and interface guidance may match requests implicitly; specialized interface modes run only when requested; other repository workflows require explicit invocation. Preparing or reviewing a workflow preserves its state until the user requests execution.
+The validated compatibility baseline is **Codex CLI 0.162.0** (released 2026-10-08, validated 2026-10-09), checked against the [official changelog](https://learn.chatgpt.com/docs/changelog), [plugin documentation](https://developers.openai.com/plugins/build/plugins) and [skill metadata reference](https://learn.chatgpt.com/docs/build-skills). The SDLC intent checks below ran on the newer Codex CLI 0.163.0 (2026-10-15).
+
+Both skills support implicit invocation. Each skill's `agents/openai.yaml` defines its display metadata, default prompt and invocation policy. Request specialized interface modes explicitly. Interface reviews and preparation leave source files unchanged.
 
 ## Install locally
 
-From a clone of this repository:
+Run these commands from a clone of this repository.
 
 ```bash
 codex plugin marketplace add "$PWD"
-codex plugin add git@frad-dotcodex
-codex plugin add github@frad-dotcodex
 codex plugin add sdlc@frad-dotcodex
 codex plugin add interfaces@frad-dotcodex
-codex plugin add lark@frad-dotcodex
 ```
-
-The Lark plugin requires an authenticated `lark-cli` for operations against Lark or Feishu. GitHub workflows require GitHub CLI authentication when they interact with GitHub.
-
-Installation uses `ON_USE` authentication policy: CLI authentication is checked when a service operation is requested. PR polling additionally requires `jq` and `uv`.
 
 Start a new Codex task after installing or updating a plugin so the task loads the current skills.
 
@@ -88,8 +80,7 @@ blocks after the five sections. Older bullet summaries are converted in place.
 The draft remains subject to the user's corrections. Follow-ups retain prior sources.
 Isolated task checks on Codex CLI 0.163.0 verified both a new draft with an unknown
 author and an older bullet summary with a supplied author. Both retained the source
-requests and used the five required headings. The E2E scenarios disable this plugin,
-so they do not establish intent hook or summary behavior.
+requests and used the five required headings. The live Interfaces cases disable SDLC. See [Validate](#validate) for the separate native SDLC checks.
 
 The handoff contract is mandatory: the model must read `HANDOFF.md` and `INTENT.md`
 before task work, refresh the current state at task start, and update it before the
@@ -132,17 +123,19 @@ bash tools/check.sh
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and Python 3.11 or later first. The check command uses the committed `uv.lock` to install its validation dependencies. It validates marketplace consistency, installable resource paths, plugin manifests, skill metadata, Python lint and format (ruff), shell syntax, mirrored-tree transformations, and generated-file hygiene. The same command runs in CI. Shared files use direct package-relative references because Codex 0.160.0 omits symbolic links from plugin caches.
 
-Run independent real Codex sessions after local checks:
+After local checks, run the live Interfaces cases with your configured Codex model.
 
 ```bash
 uv run --locked python tools/codex-e2e/harness.py --live --timeout-seconds 300
 ```
 
-The harness freezes current plugin sources without local caches, installs all five plugins into a private temporary Codex home, verifies cached resources and app-server discovery, and runs the selected workflows in fresh sessions. It retains the report and logs outside the repository. Git commits and local pushes are real; GitHub responses and Lark authentication are local adapters. The [E2E guide](docs/codex-e2e.md) defines the exact coverage and evidence rules.
+The harness installs both plugins from a snapshot of the current sources into a private temporary Codex home. It verifies cached resources and skill discovery, then runs 20 read-only Interfaces cases in fresh sessions. It keeps the report and logs outside the repository. The [E2E guide](docs/codex-e2e.md) describes coverage and evidence requirements.
 
 The [single-router and rendered-test record](docs/interfaces-router-validation-2026-10-04.md) records the single-router architecture before the design engineering merge.
 The [combined design engineering record](docs/interfaces-design-engineering-validation-2026-10-04.md) covers the design engineering merge.
+
 The SDLC plugin has CLI stage-engine and hook-protocol regression coverage.
+See [the hook scenarios](tests/features/sdlc.feature) and [their tests](tests/test_sdlc_plugin.py).
 `tests/test_sdlc_properties.py` adds randomized invariants for the metric
 classifier, the lifecycle checkpoint and the stage machine.
 Run its isolated native acceptance with `uv run --locked python tools/sdlc-e2e.py
@@ -169,11 +162,15 @@ read-only root filesystem, and uses an executable temporary work area for native
 CLI and adapter scripts. It does not copy host credentials or dependency trees.
 The report includes source hashes, image identity, runtime versions and each
 check's exit code. Scripted providers prove execution paths, not model judgment.
- Its hook behavior is covered by [tests/features/sdlc.feature](tests/features/sdlc.feature) and [tests/test_sdlc_plugin.py](tests/test_sdlc_plugin.py).
 
-## Upstream mirrors
+## Interfaces mirror
 
-The Lark and Interfaces plugins contain transformed mirrors of upstream skill repositories. Their source revisions and update procedures are documented in [`plugins/lark/SYNC.md`](plugins/lark/SYNC.md) and [`plugins/interfaces/SYNC.md`](plugins/interfaces/SYNC.md). Do not edit derived reference trees without updating the corresponding synchronization workflow.
+Interfaces combines [Jakub Krehel’s interface quality workflows](https://github.com/jakubkrehel/skills),
+[Emil Kowalski’s design engineering](https://github.com/emilkowalski/skills)
+and [Leonxlnx’s page design and copywriting](https://github.com/Leonxlnx/taste-skill)
+through one `design-engineering` skill. The [sync guide](plugins/interfaces/SYNC.md)
+lists source revisions, workflow boundaries and bundled asset credits. Use its sync
+script to update the generated references.
 
 ## Development
 
@@ -181,12 +178,6 @@ The Lark and Interfaces plugins contain transformed mirrors of upstream skill re
 - Add behavior specifications under `tests/features/` before changing behavior.
 - Add regression checks to `tests/test_repository_quality.py` for repository-wide invariants.
 - Run `bash tools/check.sh` and inspect `git diff --check` before delivery.
-- Format Python with `uv run --locked ruff format .`; mirrored Lark and Interfaces trees are excluded because their sync scripts own their format.
+- Format Python with `uv run --locked ruff format .`. The Interfaces sync script handles formatting for its excluded tree.
 
 This repository is licensed under the [MIT License](LICENSE). Mirrored upstream material remains subject to its upstream license and attribution.
-
-Interfaces combines [Jakub Krehel’s interface quality workflows](https://github.com/jakubkrehel/skills),
-[Emil Kowalski’s design engineering](https://github.com/emilkowalski/skills)
-and [Leonxlnx’s page design and copywriting](https://github.com/Leonxlnx/taste-skill)
-through one `design-engineering` skill. The [sync guide](plugins/interfaces/SYNC.md)
-describes the subject references, workflow boundaries and bundled asset credits.

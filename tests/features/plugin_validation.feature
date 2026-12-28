@@ -1,12 +1,16 @@
 Feature: Current Codex plugin compatibility
   Plugins must load predictably and retain their contracts when installed from a clone.
 
+  Scenario: Only supported plugins ship
+    Given the local marketplace and plugin directory
+    When their contents are compared
+    Then both contain only sdlc and interfaces
+
   Scenario: Skill invocation is deliberate
     Given every discoverable skill in the marketplace
     When its Codex metadata is validated
     Then its display name, description and invocation prompt are present
-    And commit, Lark, sdlc and interface guidance support implicit invocation
-    And publishing and repository setup workflows require explicit invocation
+    And both sdlc and design-engineering support implicit invocation
 
   Scenario: Independently packaged plugins contain their resources
     Given a registered plugin and its manifest
@@ -25,4 +29,4 @@ Feature: Current Codex plugin compatibility
     Given plugins that contain skills and no registered service connections
     When the marketplace is installed
     Then authentication is deferred until the relevant CLI is used
-    And local Git and interface guidance can load without a service account
+    And local guidance can load without a service account

@@ -67,15 +67,15 @@ class MirrorPluginTests(unittest.TestCase):
     def test_denest_resolves_cross_skill_links_from_nested_references(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             tree = Path(directory)
-            source = tree / "lark-doc/references/nested/topic.md"
+            source = tree / "sample-doc/references/nested/topic.md"
             source.parent.mkdir(parents=True)
-            target = tree / "lark-shared/lark-shared.md"
+            target = tree / "shared-guide/shared-guide.md"
             target.parent.mkdir()
             target.write_text("shared")
-            source.write_text("[auth](../lark-shared/SKILL.md#identity)\n[auth](../../lark-shared/lark-shared.md)\n")
+            source.write_text("[auth](../shared-guide/SKILL.md#identity)\n[auth](../../shared-guide/shared-guide.md)\n")
             transformer = denest.Denester(tree)
             transformer.rewrite_links()
-            expected = "../../../lark-shared/lark-shared.md"
+            expected = "../../../shared-guide/shared-guide.md"
             self.assertIn(f"({expected}#identity)", source.read_text())
             self.assertIn(f"({expected})", source.read_text())
             first = source.read_bytes()
@@ -186,19 +186,6 @@ class MirrorPluginTests(unittest.TestCase):
         sidecar = yaml.safe_load((entries[0].parent / "agents/openai.yaml").read_text())
         self.assertEqual("Design Engineering", sidecar["interface"]["display_name"])
         self.assertTrue(sidecar["interface"]["default_prompt"].startswith("$interfaces:design-engineering "))
-
-    def test_lark_has_single_discoverable_router_and_safe_sidecar(self) -> None:
-        tree = ROOT / "plugins/lark/skills/lark"
-        discoverable = sorted(tree.rglob("SKILL.md"))
-        self.assertEqual([tree / "SKILL.md"], discoverable)
-        metadata = yaml.safe_load((tree / "agents/openai.yaml").read_text(encoding="utf-8"))
-        self.assertTrue(metadata["interface"]["default_prompt"].startswith("$lark:lark "))
-        self.assertTrue(metadata["policy"]["allow_implicit_invocation"])
-
-        frontmatter = _frontmatter(tree / "SKILL.md")
-        self.assertLessEqual(len(frontmatter["description"]), 1024)
-        self.assertEqual(["lark-cli"], frontmatter["metadata"]["requires"]["bins"])
-        self.assertIn("lark-shared/lark-shared.md", (tree / "SKILL.md").read_text(encoding="utf-8"))
 
     def test_interfaces_has_one_router_and_every_domain_and_mode_reference(self) -> None:
         tree = ROOT / "plugins/interfaces/skills"
@@ -838,300 +825,192 @@ class MirrorPluginTests(unittest.TestCase):
             self.assertTrue(nested.exists())
 
     def test_sync_docs_describe_provenance_and_transform(self) -> None:
-        for name, repository in (
-            ("lark", "larksuite/cli"),
-            ("interfaces", "jakubkrehel/skills"),
-        ):
-            document = (ROOT / "plugins" / name / "SYNC.md").read_text(encoding="utf-8")
-            with self.subTest(plugin=name):
-                self.assertIn(repository, document)
-                self.assertRegex(document, r"(?im)\*\*upstream branch\*\*:.*main")
-                self.assertRegex(document, r"(?im)\*\*synced commit\*\*:")
-                self.assertRegex(document, r"(?is)(router|local).*(preserv|保留|自有)")
-        interfaces = (ROOT / "plugins/interfaces/SYNC.md").read_text(encoding="utf-8")
-        for repository in ("emilkowalski/skills", "Leonxlnx/taste-skill"):
-            self.assertIn(repository, interfaces)
-        self.assertIn("interfaces-sync.json", interfaces)
+        document = (ROOT / "plugins/interfaces/SYNC.md").read_text(encoding="utf-8")
+        for repository in ("jakubkrehel/skills", "emilkowalski/skills", "Leonxlnx/taste-skill"):
+            self.assertIn(repository, document)
+        self.assertRegex(document, r"(?im)\*\*upstream branch\*\*:.*main")
+        for label in ("Synced commit", "Emil synced commit", "Taste synced commit"):
+            self.assertRegex(document, rf"\*\*{label}\*\*: [0-9a-f]+")
+        self.assertRegex(document, r"(?is)(router|local).*preserv")
+        self.assertIn("interfaces-sync.json", document)
 
     def test_sync_preserves_owned_router_and_sidecar(self) -> None:
-        for plugin, router, upstream_skill in (
-            ("interfaces", "design-engineering", "better-accessibility"),
-            ("lark", "lark", "lark-shared"),
-        ):
-            with self.subTest(plugin=plugin), tempfile.TemporaryDirectory() as directory:
-                fixture = Path(directory)
-                target = fixture / "plugins" / plugin
-                target.mkdir(parents=True)
-                shutil.copytree(ROOT / "plugins" / plugin / "scripts", target / "scripts")
-                shutil.copyfile(ROOT / "plugins" / plugin / "SYNC.md", target / "SYNC.md")
-                tree = target / "skills" / router
-                tree.mkdir(parents=True)
-                shutil.copyfile(ROOT / "plugins" / plugin / "skills" / router / "SKILL.md", tree / "SKILL.md")
-                shutil.copytree(ROOT / "plugins" / plugin / "skills" / router / "agents", tree / "agents")
-                shutil.copytree(ROOT / "tools/skill-sync", fixture / "tools/skill-sync")
-                for filename in ("pyproject.toml", "uv.lock"):
-                    shutil.copyfile(ROOT / filename, fixture / filename)
-                sidecar = tree / "agents/openai.yaml"
-                original_sidecar = sidecar.read_bytes()
-                original_router_header = (tree / "SKILL.md").read_text().split("## Sub-skill Index")[0]
-                upstream = fixture / "upstream/skills"
-                (upstream / upstream_skill).mkdir(parents=True)
-                (upstream / upstream_skill / "SKILL.md").write_text(
-                    f"---\nname: {upstream_skill}\ndescription: Fixture workflow\n---\n\n# Fixture\n"
-                )
-                emil_root = fixture / "emil"
-                taste_root = fixture / "taste"
-                if plugin == "interfaces":
-                    upstream_router = upstream / "better-interface"
-                    upstream_router.mkdir()
-                    (upstream_router / "SKILL.md").write_text(
-                        "---\nname: better-interface\ndescription: upstream router\n---\n\n[format](review-format.md)\n"
-                    )
-                    (upstream_router / "review-format.md").write_text("Upstream format")
-                    colors = upstream / "better-colors"
-                    (colors / "agents").mkdir(parents=True)
-                    (colors / "SKILL.md").write_text(
-                        "---\nname: better-colors\ndescription: colors\n---\n\nColor domain\n"
-                    )
-                    (colors / "color-usage.md").write_text("UPSTREAM DERIVED COLOR USAGE\n")
-                    manual = upstream / "variant"
-                    (manual / "agents").mkdir(parents=True)
-                    (manual / "SKILL.md").write_text(
-                        "---\nname: variant\ndescription: variants\ndisable-model-invocation: true\n---\n\n## Review Output Format\nKeep this standalone output\n"
-                    )
-                    (manual / "agents/openai.yaml").write_text(
-                        'interface:\n  display_name: "Variants"\n  short_description: "Build interface variants"\npolicy:\n  allow_implicit_invocation: false\n'
-                    )
-                    (emil_root / "skills/prototype").mkdir(parents=True)
-                    (emil_root / "skills/prototype/SKILL.md").write_text(
-                        "---\nname: prototype\ndescription: prototypes\n---\n\nPrototype contract\n"
-                    )
-                    (emil_root / "performance-cheatsheet.md").write_text("Frame cost  \ntable\n")
-                    (taste_root / "skills/taste-skill/references").mkdir(parents=True)
-                    (taste_root / "skills/taste-skill/SKILL.md").write_text(
-                        "---\nname: design-taste-frontend\ndescription: fixture taste\n---\n\n# Fixture taste\n"
-                    )
-                    (taste_root / "skills/taste-skill/references/photos.md").write_text(
-                        "# Photographs\n\nFixture photographs\n"
-                    )
-                    (taste_root / "skills/taste-copywriting").mkdir()
-                    (taste_root / "skills/taste-copywriting/SKILL.md").write_text(
-                        "---\nname: taste-copywriting\n---\n# Writing\n"
-                    )
-                    (taste_root / "skills/taste-skill/references/writing.md").write_text("# Writing\n")
-                    (taste_root / "LICENSE").write_text("MIT License\n\nCopyright (c) 2026 Fixture\n")
-                    # A removed skill with a nested directory must leave no empty directory behind.
-                    (upstream / upstream_skill / "nested").mkdir()
-                    (upstream / upstream_skill / "nested/topic.md").write_text("Nested topic\n")
-                # An upstream entrypoint must never replace the owned router.
-                (upstream / "SKILL.md").write_text("UPSTREAM ENTRYPOINT\n")
-                tools = fixture / "bin"
-                tools.mkdir()
-                if plugin == "lark":
-                    (tools / "uv").write_text(
-                        f"#!{shutil.which('python3')}\n" + "import os, subprocess, sys\n"
-                        "if any(arg.endswith('gen-index.py') for arg in sys.argv) and '--locked' not in sys.argv:\n"
-                        "    print('unlocked index runtime rejected by fixture', file=sys.stderr)\n"
-                        "    sys.exit(77)\n"
-                        + f"sys.exit(subprocess.call([{shutil.which('uv')!r}, *sys.argv[1:]], env={{k:v for k,v in os.environ.items() if k != 'VIRTUAL_ENV'}}))\n"
-                    )
-                    (tools / "uv").chmod(0o755)
-                (tools / "lark-cli").write_text("#!/bin/sh\nprintf '%s\\n' 'lark-cli 1.0.0 (offline fixture)'\n")
-                (tools / "lark-cli").chmod(0o755)
-                git = tools / "git"
-                git.write_text(
-                    "#!/usr/bin/env bash\n"
-                    'if [ "$1" = clone ]; then\n'
-                    '  dest="${!#}"; url=""\n'
-                    '  for arg in "$@"; do case "$arg" in http*) url="$arg" ;; esac; done\n'
-                    '  mkdir -p "$dest"\n'
-                    '  case "$url" in\n'
-                    '    *taste-skill*) cp -R "$FIXTURE_TASTE/." "$dest/" ;;\n'
-                    '    *emilkowalski*) cp -R "$FIXTURE_EMIL/." "$dest/" ;;\n'
-                    '    *) cp -R "$FIXTURE_UPSTREAM/skills" "$dest/skills" ;;\n'
-                    "  esac\n"
-                    "elif [ \"$1\" = -C ]; then printf '%s\\n' fixture123; fi\n"
-                )
-                git.chmod(0o755)
-                sync_env = {
-                    **os.environ,
-                    "PATH": f"{tools}:{os.environ['PATH']}",
-                    "FIXTURE_UPSTREAM": str(fixture / "upstream"),
-                    "FIXTURE_EMIL": str(emil_root),
-                    "FIXTURE_TASTE": str(taste_root),
-                }
-                if plugin == "interfaces":
-                    sync_json = fixture / "tools/skill-sync/interfaces-sync.json"
-                    contract = json.loads(sync_json.read_text(encoding="utf-8"))
-                    digest = hashlib.sha256((taste_root / "skills/taste-skill/SKILL.md").read_bytes()).hexdigest()
-                    contract["curated"] = {
-                        "design-engineering/references/page-build/overview.md": [
-                            {"repo": "Leonxlnx/taste-skill", "path": "SKILL.md", "sha256": digest}
-                        ]
-                    }
-                    sync_json.write_text(json.dumps(contract, indent=2) + "\n", encoding="utf-8")
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory)
+            source = ROOT / "plugins/interfaces"
+            target = fixture / "plugins/interfaces"
+            tree = target / "skills/design-engineering"
+            tree.mkdir(parents=True)
+            shutil.copytree(source / "scripts", target / "scripts")
+            shutil.copyfile(source / "SYNC.md", target / "SYNC.md")
+            shutil.copyfile(source / "skills/design-engineering/SKILL.md", tree / "SKILL.md")
+            shutil.copytree(source / "skills/design-engineering/agents", tree / "agents")
+            shutil.copytree(ROOT / "tools/skill-sync", fixture / "tools/skill-sync")
+            for filename in ("pyproject.toml", "uv.lock"):
+                shutil.copyfile(ROOT / filename, fixture / filename)
+            sidecar = tree / "agents/openai.yaml"
+            original_sidecar = sidecar.read_bytes()
+            original_router = (tree / "SKILL.md").read_bytes()
+
+            upstream_skill = "better-accessibility"
+            upstream = fixture / "upstream/skills"
+            (upstream / upstream_skill).mkdir(parents=True)
+            (upstream / upstream_skill / "SKILL.md").write_text(
+                f"---\nname: {upstream_skill}\ndescription: Fixture workflow\n---\n\n# Fixture\n"
+            )
+            emil_root = fixture / "emil"
+            taste_root = fixture / "taste"
+            upstream_router = upstream / "better-interface"
+            upstream_router.mkdir()
+            (upstream_router / "SKILL.md").write_text(
+                "---\nname: better-interface\ndescription: upstream router\n---\n\n[format](review-format.md)\n"
+            )
+            (upstream_router / "review-format.md").write_text("Upstream format")
+            colors = upstream / "better-colors"
+            (colors / "agents").mkdir(parents=True)
+            (colors / "SKILL.md").write_text("---\nname: better-colors\ndescription: colors\n---\n\nColor domain\n")
+            (colors / "color-usage.md").write_text("UPSTREAM DERIVED COLOR USAGE\n")
+            manual = upstream / "variant"
+            (manual / "agents").mkdir(parents=True)
+            (manual / "SKILL.md").write_text(
+                "---\nname: variant\ndescription: variants\ndisable-model-invocation: true\n---\n\n## Review Output Format\nKeep this standalone output\n"
+            )
+            (manual / "agents/openai.yaml").write_text(
+                'interface:\n  display_name: "Variants"\n  short_description: "Build interface variants"\npolicy:\n  allow_implicit_invocation: false\n'
+            )
+            (emil_root / "skills/prototype").mkdir(parents=True)
+            (emil_root / "skills/prototype/SKILL.md").write_text(
+                "---\nname: prototype\ndescription: prototypes\n---\n\nPrototype contract\n"
+            )
+            (emil_root / "performance-cheatsheet.md").write_text("Frame cost  \ntable\n")
+            (taste_root / "skills/taste-skill/references").mkdir(parents=True)
+            (taste_root / "skills/taste-skill/SKILL.md").write_text(
+                "---\nname: design-taste-frontend\ndescription: fixture taste\n---\n\n# Fixture taste\n"
+            )
+            (taste_root / "skills/taste-skill/references/photos.md").write_text(
+                "# Photographs\n\nFixture photographs\n"
+            )
+            (taste_root / "skills/taste-copywriting").mkdir()
+            (taste_root / "skills/taste-copywriting/SKILL.md").write_text(
+                "---\nname: taste-copywriting\n---\n# Writing\n"
+            )
+            (taste_root / "skills/taste-skill/references/writing.md").write_text("# Writing\n")
+            (taste_root / "LICENSE").write_text("MIT License\n\nCopyright (c) 2026 Fixture\n")
+            # A removed skill with a nested directory must leave no empty directory behind.
+            (upstream / upstream_skill / "nested").mkdir()
+            (upstream / upstream_skill / "nested/topic.md").write_text("Nested topic\n")
+            # An upstream entrypoint must never replace the owned router.
+            (upstream / "SKILL.md").write_text("UPSTREAM ENTRYPOINT\n")
+            tools = fixture / "bin"
+            tools.mkdir()
+            git = tools / "git"
+            git.write_text(
+                "#!/usr/bin/env bash\n"
+                'if [ "$1" = clone ]; then\n'
+                '  dest="${!#}"; url=""\n'
+                '  for arg in "$@"; do case "$arg" in http*) url="$arg" ;; esac; done\n'
+                '  mkdir -p "$dest"\n'
+                '  case "$url" in\n'
+                '    *taste-skill*) cp -R "$FIXTURE_TASTE/." "$dest/" ;;\n'
+                '    *emilkowalski*) cp -R "$FIXTURE_EMIL/." "$dest/" ;;\n'
+                '    *) cp -R "$FIXTURE_UPSTREAM/skills" "$dest/skills" ;;\n'
+                "  esac\n"
+                "elif [ \"$1\" = -C ]; then printf '%s\\n' fixture123; fi\n"
+            )
+            git.chmod(0o755)
+            sync_env = {
+                **os.environ,
+                "PATH": f"{tools}:{os.environ['PATH']}",
+                "FIXTURE_UPSTREAM": str(fixture / "upstream"),
+                "FIXTURE_EMIL": str(emil_root),
+                "FIXTURE_TASTE": str(taste_root),
+            }
+            sync_json = fixture / "tools/skill-sync/interfaces-sync.json"
+            contract = json.loads(sync_json.read_text(encoding="utf-8"))
+            digest = hashlib.sha256((taste_root / "skills/taste-skill/SKILL.md").read_bytes()).hexdigest()
+            contract["curated"] = {
+                "design-engineering/references/page-build/overview.md": [
+                    {"repo": "Leonxlnx/taste-skill", "path": "SKILL.md", "sha256": digest}
+                ]
+            }
+            sync_json.write_text(json.dumps(contract, indent=2) + "\n", encoding="utf-8")
+
+            def run_sync(*flags: str, expected: int = 0) -> str:
                 result = subprocess.run(
-                    ["bash", str(target / "scripts" / f"sync-{plugin}.sh"), "--force", "--no-backup"],
+                    ["bash", str(target / "scripts/sync-interfaces.sh"), *flags],
                     cwd=fixture,
                     capture_output=True,
                     text=True,
                     timeout=30,
                     env=sync_env,
                 )
-                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-                self.assertTrue(sidecar.exists(), result.stdout)
+                output = result.stdout + result.stderr
+                self.assertEqual(expected, result.returncode, output)
                 self.assertEqual(original_sidecar, sidecar.read_bytes())
-                header = (tree / "SKILL.md").read_text().split("## Sub-skill Index")[0]
-                self.assertEqual(original_router_header, header)
-                if plugin == "lark":
-                    self.assertIn("Fixture workflow", (tree / "SKILL.md").read_text(), result.stdout + result.stderr)
-                expected = {tree / "SKILL.md"}
-                if plugin == "interfaces":
-                    self.assertIn("Keep this standalone output", (tree / "references/variant/overview.md").read_text())
-                    self.assertFalse(list((tree / "references").rglob("agents")))
-                    self.assertIn("[format](review-format.md)", (tree / "upstream.md").read_text())
-                    self.assertEqual("Upstream format", (tree / "review-format.md").read_text().strip())
-                    # A locally owned file survives every sync, and a generated file is rebuilt.
-                    review = tree / "references/review/overview.md"
-                    review.parent.mkdir(parents=True, exist_ok=True)
-                    review.write_text("LOCAL REVIEW")
-                    merged = tree / "references/page-build/overview.md"
-                    merged.parent.mkdir(parents=True, exist_ok=True)
-                    merged.write_text("HAND MERGED PAGE BUILD\n", encoding="utf-8")
-                    generated = tree / "references/colors/color-usage.md"
-                    generated.write_text("HAND EDIT OF GENERATED CONTENT\n", encoding="utf-8")
-                    repeated = subprocess.run(
-                        ["bash", str(target / "scripts/sync-interfaces.sh"), "--force", "--no-backup"],
-                        cwd=fixture,
-                        capture_output=True,
-                        text=True,
-                        timeout=30,
-                        env=sync_env,
-                    )
-                    self.assertEqual(0, repeated.returncode, repeated.stdout + repeated.stderr)
-                    self.assertEqual("LOCAL REVIEW", review.read_text())
-                    self.assertEqual("HAND MERGED PAGE BUILD\n", merged.read_text(encoding="utf-8"))
-                    self.assertEqual("UPSTREAM DERIVED COLOR USAGE\n", generated.read_text(encoding="utf-8"))
-                    self.assertIn(
-                        "Fixture photographs", (tree / "references/imagery/photos.md").read_text(encoding="utf-8")
-                    )
-                self.assertEqual(expected, set((target / "skills").rglob("SKILL.md")))
-                derived = tree / (
-                    "references/accessibility/overview.md" if plugin == "interfaces" else "lark-shared/lark-shared.md"
-                )
-                previous = derived.read_bytes()
-                backups = fixture / ".backup" / plugin
-                for index in range(3):
-                    old = backups / f"2000010{index}"
-                    old.mkdir(parents=True)
-                    (old / "preserve.txt").write_text("existing snapshot")
-                upstream_entry = upstream / upstream_skill / "SKILL.md"
-                upstream_entry.write_text(upstream_entry.read_text() + "\nChanged upstream content\n")
-                updated = subprocess.run(
-                    ["bash", str(target / "scripts" / f"sync-{plugin}.sh"), "--force"],
-                    cwd=fixture,
-                    capture_output=True,
-                    text=True,
-                    timeout=30,
-                    env=sync_env,
-                )
-                self.assertEqual(0, updated.returncode, updated.stdout + updated.stderr)
-                self.assertEqual(3, len(list(backups.glob("*/preserve.txt"))))
-                snapshots = [path for path in backups.rglob("*.md") if path.read_bytes() == previous]
-                self.assertTrue(snapshots, "sync must back up derived content outside the installed plugin")
-                if plugin == "interfaces":
-                    environment = sync_env
-                    check = subprocess.run(
-                        ["bash", str(target / "scripts/sync-interfaces.sh"), "--check"],
-                        cwd=fixture,
-                        env=environment,
-                        capture_output=True,
-                        text=True,
-                        timeout=30,
-                    )
-                    self.assertEqual(0, check.returncode, check.stdout + check.stderr)
-                    # A hand-merged file watches its upstream input: a changed input stops the sync.
-                    taste_entry = taste_root / "skills/taste-skill/SKILL.md"
-                    taste_entry.write_text(taste_entry.read_text() + "\nChanged upstream rule\n", encoding="utf-8")
-                    blocked = subprocess.run(
-                        ["bash", str(target / "scripts/sync-interfaces.sh"), "--force"],
-                        cwd=fixture,
-                        env=environment,
-                        capture_output=True,
-                        text=True,
-                        timeout=30,
-                    )
-                    self.assertEqual(3, blocked.returncode, blocked.stdout + blocked.stderr)
-                    self.assertIn("需人工再并入", blocked.stdout + blocked.stderr)
-                    self.assertTrue((tree / "references/variant/overview.md").exists())
-                    taste_entry.write_text(
-                        "---\nname: design-taste-frontend\ndescription: fixture taste\n---\n\n# Fixture taste\n",
-                        encoding="utf-8",
-                    )
-                    shutil.rmtree(upstream / "variant")
-                    check = subprocess.run(
-                        ["bash", str(target / "scripts/sync-interfaces.sh"), "--check"],
-                        cwd=fixture,
-                        env=environment,
-                        capture_output=True,
-                        text=True,
-                        timeout=30,
-                    )
-                    self.assertNotEqual(0, check.returncode)
-                    self.assertTrue((tree / "references/variant/overview.md").exists())
-                    sync = subprocess.run(
-                        ["bash", str(target / "scripts/sync-interfaces.sh"), "--force", "--no-backup"],
-                        cwd=fixture,
-                        env=environment,
-                        capture_output=True,
-                        text=True,
-                        timeout=30,
-                    )
-                    self.assertEqual(0, sync.returncode, sync.stdout + sync.stderr)
-                    self.assertFalse((target / "skills/variant").exists())
-                    self.assertFalse((tree / "references/variant/overview.md").exists())
-                    self.assertTrue((tree / "references/variant/prototype/overview.md").exists())
-                    shutil.rmtree(upstream / upstream_skill)
-                    sync = subprocess.run(
-                        ["bash", str(target / "scripts/sync-interfaces.sh"), "--force", "--no-backup"],
-                        cwd=fixture,
-                        env=environment,
-                        capture_output=True,
-                        text=True,
-                        timeout=30,
-                    )
-                    self.assertEqual(0, sync.returncode, sync.stdout + sync.stderr)
-                    self.assertFalse(
-                        (tree / "references/accessibility").exists(), "a removed skill leaves no empty directory"
-                    )
-                    installed = {
-                        str(path.relative_to(target / "skills")): path.read_bytes()
-                        for path in (target / "skills").rglob("*")
-                        if path.is_file()
-                    }
-                    (upstream / "better-colors/SKILL.md").write_text("Malformed upstream without frontmatter")
-                    failed = subprocess.run(
-                        ["bash", str(target / "scripts/sync-interfaces.sh"), "--force", "--no-backup"],
-                        cwd=fixture,
-                        env=environment,
-                        capture_output=True,
-                        text=True,
-                        timeout=30,
-                    )
-                    self.assertEqual(2, failed.returncode)
-                    after_failure = {
-                        str(path.relative_to(target / "skills")): path.read_bytes()
-                        for path in (target / "skills").rglob("*")
-                        if path.is_file()
-                    }
-                    self.assertEqual(installed, after_failure)
+                self.assertEqual(original_router, (tree / "SKILL.md").read_bytes())
+                return output
 
+            run_sync("--force", "--no-backup")
+            self.assertIn("Keep this standalone output", (tree / "references/variant/overview.md").read_text())
+            self.assertFalse(list((tree / "references").rglob("agents")))
+            self.assertIn("[format](review-format.md)", (tree / "upstream.md").read_text())
+            self.assertEqual("Upstream format", (tree / "review-format.md").read_text().strip())
+            # A locally owned file survives every sync, and a generated file is rebuilt.
+            review = tree / "references/review/overview.md"
+            review.parent.mkdir(parents=True, exist_ok=True)
+            review.write_text("LOCAL REVIEW")
+            merged = tree / "references/page-build/overview.md"
+            merged.parent.mkdir(parents=True, exist_ok=True)
+            merged.write_text("HAND MERGED PAGE BUILD\n", encoding="utf-8")
+            generated = tree / "references/colors/color-usage.md"
+            generated.write_text("HAND EDIT OF GENERATED CONTENT\n", encoding="utf-8")
+            run_sync("--force", "--no-backup")
+            self.assertEqual("LOCAL REVIEW", review.read_text())
+            self.assertEqual("HAND MERGED PAGE BUILD\n", merged.read_text(encoding="utf-8"))
+            self.assertEqual("UPSTREAM DERIVED COLOR USAGE\n", generated.read_text(encoding="utf-8"))
+            self.assertIn("Fixture photographs", (tree / "references/imagery/photos.md").read_text(encoding="utf-8"))
+            self.assertEqual({tree / "SKILL.md"}, set((target / "skills").rglob("SKILL.md")))
 
-def _frontmatter(path: Path) -> dict[str, object]:
-    text = path.read_text(encoding="utf-8")
-    match = re.match(r"\A---\n(.*?)\n---(?:\n|$)", text, re.S)
-    assert match
-    return yaml.safe_load(match.group(1))
+            previous = (tree / "references/accessibility/overview.md").read_bytes()
+            backups = fixture / ".backup/interfaces"
+            for index in range(3):
+                old = backups / f"2000010{index}"
+                old.mkdir(parents=True)
+                (old / "preserve.txt").write_text("existing snapshot")
+            upstream_entry = upstream / upstream_skill / "SKILL.md"
+            upstream_entry.write_text(upstream_entry.read_text() + "\nChanged upstream content\n")
+            run_sync("--force")
+            self.assertEqual(3, len(list(backups.glob("*/preserve.txt"))))
+            snapshots = [path for path in backups.rglob("*.md") if path.read_bytes() == previous]
+            self.assertTrue(snapshots, "sync must back up derived content outside the installed plugin")
+            run_sync("--check")
+
+            # A hand-merged file watches its upstream input: a changed input stops the sync.
+            taste_entry = taste_root / "skills/taste-skill/SKILL.md"
+            original_taste = taste_entry.read_text(encoding="utf-8")
+            taste_entry.write_text(original_taste + "\nChanged upstream rule\n", encoding="utf-8")
+            self.assertIn("需人工再并入", run_sync("--force", expected=3))
+            self.assertTrue((tree / "references/variant/overview.md").exists())
+            taste_entry.write_text(original_taste, encoding="utf-8")
+
+            shutil.rmtree(upstream / "variant")
+            run_sync("--check", expected=1)
+            self.assertTrue((tree / "references/variant/overview.md").exists())
+            run_sync("--force", "--no-backup")
+            self.assertFalse((target / "skills/variant").exists())
+            self.assertFalse((tree / "references/variant/overview.md").exists())
+            self.assertTrue((tree / "references/variant/prototype/overview.md").exists())
+            shutil.rmtree(upstream / upstream_skill)
+            run_sync("--force", "--no-backup")
+            self.assertFalse((tree / "references/accessibility").exists(), "a removed skill leaves no empty directory")
+
+            def installed_files() -> dict[Path, bytes]:
+                return {path: path.read_bytes() for path in (target / "skills").rglob("*") if path.is_file()}
+
+            installed = installed_files()
+            (upstream / "better-colors/SKILL.md").write_text("Malformed upstream without frontmatter")
+            run_sync("--force", "--no-backup", expected=2)
+            self.assertEqual(installed, installed_files())
 
 
 if __name__ == "__main__":

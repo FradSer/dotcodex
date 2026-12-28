@@ -14,11 +14,10 @@ Feature: Distributable Codex plugin marketplace
     And every plugin is listed exactly once
     And marketplace categories match manifest categories
 
-  Scenario: Mirrored skills retain their local discovery shape
-    Given the Lark and Interfaces mirrored skill trees
+  Scenario: Interfaces retains its local discovery shape
+    Given the Interfaces mirrored skill tree
     When the repository quality checks run
-    Then Lark contains no nested discoverable sub-skills
-    And Interfaces remains in reference-pack form
+    Then only design-engineering is discoverable and the mirror remains in reference-pack form
 
   Scenario: Generated and temporary files stay out of version control
     Given the tracked repository files
