@@ -18,6 +18,7 @@ Feature: Capture intent and task context in the global task record
     When the user submits a correction in another turn
     Then the correction is added without removing previous text
     And the model updates the current interpretation without inventing requirements
+    And saving a summary from an older read preserves subsequent prompt quotations
 
   Scenario: An older intent document uses a bullet summary
     Given an existing Intent title, bullet summary and quoted source requests
@@ -34,12 +35,21 @@ Feature: Capture intent and task context in the global task record
     And ending the turn does not establish task completion or successful checks
     And an unrecorded task outcome remains unknown
 
+  Scenario: Prompt capture is durable and scoped to a session
+    Given an active task
+    When a session submits several prompts
+    Then its first prompt carries the full workflow and intent template
+    And subsequent prompts carry the task path and a short per-turn contract
+    And an unrecorded prompt reports the failure to both the user and the model
+    And turn events do not snapshot documents or rewrite state and registry files
+
   Scenario: Events are retried or overlap
     Given several sessions in the same directory
     When identical or distinct lifecycle events arrive concurrently
     Then each distinct event payload is recorded once without losing other records
     And changed prompts in the same turn remain in the intent record
     And HANDOFF.md has only one latest lifecycle checkpoint
+    And retrying a prompt after Stop does not restart the turn
     And Stop never requests an automatic continuation
 
   Scenario: A document is unsafe or unavailable
@@ -98,7 +108,51 @@ Feature: Capture intent and task context in the global task record
     Then the checkpoint evidence remains and the latest lifecycle status becomes interrupted
     And no continuation is requested
 
-  Scenario: A change follows all six SDLC stages
+  Scenario: A worktree has one active task even across concurrent requests
+    When two initializations compete in the same worktree
+    Then only one creates a task and owns the registry entry
+    And a turn queued during archive or abort cannot reactivate the finished task
+    And a stale request or inherited record selector cannot change the next task
+    And Codex ignores a late Stop or Interrupt without a matching prompt in this task
+
+  Scenario: Archiving stops before the registry is updated
+    Given a complete snapshot published for the active record
+    When archive runs again after interruption
+    Then it finishes the original archive once without overwriting a different task
+
+  Scenario: Both hosts respect each other's task lock
+    Given a Pi recorder and a Python engine sharing one task
+    When the engine runs between two Pi prompts
+    Then Pi records both prompts and neither writer overwrites an active lock
+    And Pi can resolve the shared record even for an 80-character task name
+    And a killed engine releases its lock for the next engine run
+    And a live writer makes a hook wait for a bounded time and report contention
+
+  Scenario: A task is aborted before it can advance
+    Given an active task with missing or invalid project configuration
+    When the user aborts with a one-line reason
+    Then documents, state and the abort event are preserved under the aborted record
+    And hooks allow edits and advise against automatic reinitialization
+    And a new task can start in the same worktree
+    And a task at maintain must be archived instead
+
+  Scenario: A failed abort leaves the active task protected
+    Given two worktrees with separate active records
+    When the caller names another worktree's record or the abort cannot be saved
+    Then both records keep their original worktree bindings
+    And planning edits remain guarded and the abort can be retried
+    And concurrent commands can recover an interrupted move without losing a prompt
+    And interruption after the registry commits leaves the aborted task intact
+
+  Scenario: The edit guard distinguishes inactive worktrees from engine failures
+    Given a worktree with no active task
+    Then the guard allows native edits and release tools
+    When an active task has unreadable state or the engine fails
+    Then the guard denies native edits and releases and reports the error
+    And an active task rejects native edits without a recognizable file path
+    And an invalid SDLC home blocks edits until the registry can be read
+
+  Scenario: A change follows all eight SDLC stages
     Given an initialized global task record and a Git worktree
     When approved artifacts progress through intent, design, plan, build, test, review, deploy and maintain
     Then each transition checks its artifacts and current evidence
@@ -114,6 +168,18 @@ Feature: Capture intent and task context in the global task record
     When the monitor resolves SDLC_HOME in its execution step
     Then the job environment does not require runner context
     And the artifact includes the global project inbox from that same temporary home
+
+  Scenario: Review evidence discloses what was not checked
+    When a reviewer omits the notChecked list
+    Then review fails and no passing evidence is recorded
+    And existing receipts without a disclosure cannot advance or deploy
+    And a passing receipt retains the disclosed paths, checks and assumptions
+
+  Scenario: Continuous evaluation uses independent project configuration
+    Given a managed runner with an external SDLC_CONFIG_FILE
+    When the evaluator runs without a task
+    Then it evaluates the suite without creating or approving a task
+    And relative paths and configuration inside the workspace are rejected
 
   Scenario: Agent configuration changes are evaluated
     Given an independent evaluation suite and pinned task baselines
@@ -184,6 +250,7 @@ Feature: Capture intent and task context in the global task record
     Given the native acceptance harness and a prepared fixture task
     When the harness starts the native host and the engine commands it runs
     Then they inherit the fixture's SDLC home and policy
+    And the native host does not inherit unrelated secrets or task selectors
     And the harness reads the archived task and metric intents from the global project record
     And the same pipeline fails when the engine cannot resolve the fixture task
 
@@ -200,3 +267,4 @@ Feature: Capture intent and task context in the global task record
     When they are transformed for the Pi package
     Then no file still names the assets folder
     And the engine and references point at the Pi templates folder
+    And synchronization stops before writing if the engine template path cannot be translated

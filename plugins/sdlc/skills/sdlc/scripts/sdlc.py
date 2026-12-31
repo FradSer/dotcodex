@@ -10,10 +10,13 @@ import json
 import math
 import os
 import re
+import signal
+import stat
 import statistics
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -21,6 +24,12 @@ from pathlib import Path
 from typing import Any
 
 STAGES = ["intent", "design", "plan", "build", "test", "review", "deploy", "maintain"]
+EVIDENCE = ("check", "eval", "review", "deploy")
+BOUND = {
+    "intent": ("INTENT.md",),
+    "design": ("INTENT.md", "SPEC.md"),
+    "plan": ("INTENT.md", "SPEC.md", "PLAN.md", "config", "evalSuite"),
+}
 DOCS = ["INTENT.md", "SPEC.md", "PLAN.md", "HANDOFF.md", "REVIEW.md"]
 TASK_DOCS = ["INTENT.md", "SPEC.md", "PLAN.md", "HANDOFF.md"]
 SECTIONS = {
@@ -39,6 +48,8 @@ SECTIONS = {
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
 _PROJECT: Path | None = None
 _RECORD: Path | None = None
+_ABORTED: dict[str, Any] | None = None
+INTENT_SOURCE = "<!-- intent:event:"
 
 
 def require(condition: Any, message: str) -> None:
@@ -54,17 +65,20 @@ def digest(value: Any) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
-def read(path: Path) -> str:
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+def open_regular(path: Path, flags: int) -> int:
+    fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     try:
-        stat = os.fstat(fd)
-        import stat as mode
-
-        require(mode.S_ISREG(stat.st_mode) and stat.st_nlink == 1, f"Unsafe document: {path}")
-        with os.fdopen(fd, "r", encoding="utf-8", closefd=False) as stream:
-            return stream.read()
-    finally:
+        info = os.fstat(fd)
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, f"Unsafe document: {path}")
+        return fd
+    except BaseException:
         os.close(fd)
+        raise
+
+
+def read(path: Path) -> str:
+    with os.fdopen(open_regular(path, os.O_RDONLY), "r", encoding="utf-8") as stream:
+        return stream.read()
 
 
 def write(path: Path, value: Any) -> None:
@@ -93,8 +107,6 @@ def run(argv: list[str], cwd: Path, data: Any = None, timeout: int = 120) -> dic
         try:
             process.communicate(json.dumps(data).encode() if data is not None else b"", timeout=timeout)
         except BaseException:
-            import signal
-
             try:
                 os.killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError:
@@ -144,14 +156,6 @@ def confined(base: Path, name: str) -> Path:
     return current
 
 
-def local(cwd: Path) -> Path:
-    # All mutable task state lives under the global control plane. The legacy
-    # path is kept only as a lock fallback before a record is resolved.
-    root = _RECORD if _RECORD is not None else cwd / ".sdlc"
-    require(not root.is_symlink(), ".sdlc must not be a symbolic link")
-    return root
-
-
 def project_dir(cwd: Path, *, create: bool = True) -> Path:
     root = confined(global_home(create=create), "projects/" + project_id(cwd))
     if create:
@@ -159,52 +163,114 @@ def project_dir(cwd: Path, *, create: bool = True) -> Path:
     return root
 
 
-def resolve_context(cwd: Path, args: dict[str, Any], *, create: bool = False) -> None:
-    global _PROJECT, _RECORD
-    if os.environ.get("SDLC_HOME", "").strip() and not create:
-        declared = global_home(create=False)
-        require(declared.is_dir(), "SDLC_HOME does not exist: " + str(declared))
-    _PROJECT = project_dir(cwd, create=create)
-    record_id = bounded_token(args.get("recordId")) or bounded_token(os.environ.get("SDLC_RECORD_ID"))
-    registry = _PROJECT / "registry.json"
-    if not record_id and registry.exists():
+def registry_data() -> dict[str, Any]:
+    registry = confined(_PROJECT, "registry.json")
+    try:
         data = json.loads(read(registry))
-        worktrees = data.get("worktrees") if isinstance(data, dict) else None
-        if isinstance(worktrees, dict):
-            record_id = bounded_token(worktrees.get(str(cwd)))
+    except FileNotFoundError:
+        return {"version": 1, "worktrees": {}, "aborted": {}}
+    require(
+        isinstance(data, dict)
+        and data.get("version") == 1
+        and isinstance(data.get("worktrees"), dict)
+        and isinstance(data.setdefault("aborted", {}), dict),
+        "Invalid SDLC registry",
+    )
+    return data
+
+
+def select_record(cwd: Path, args: dict[str, Any]) -> None:
+    global _RECORD, _ABORTED
+    data = registry_data()
+    key = str(cwd)
+    record_id = data["worktrees"].get(key)
+    if key in data["worktrees"]:
+        require(
+            isinstance(record_id, str) and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,239}", record_id),
+            "Invalid record id in SDLC registry",
+        )
+    # A selector can confirm the binding, never redirect an operation to another worktree.
+    if "recordId" in args:
+        require(args["recordId"] == record_id, "Record does not match the active task in this worktree")
     _RECORD = confined(_PROJECT, "tasks/" + record_id) if record_id else None
+    _ABORTED = data["aborted"].get(key)
 
 
-def ensure_record(cwd: Path, args: dict[str, Any], task: str) -> Path:
+def resolve_context(cwd: Path, args: dict[str, Any], *, create: bool = False) -> None:
+    global _PROJECT
+    _PROJECT = project_dir(cwd, create=create)
+    select_record(cwd, args)
+
+
+def set_active(cwd: Path, record: Path, *, finish: bool = False, aborted: dict[str, Any] | None = None) -> None:
+    """Publish only completed lifecycle transitions. Ordinary events never register a task."""
+    with locked_global(_PROJECT):
+        data = registry_data()
+        key = str(cwd)
+        worktrees = data["worktrees"]
+        if finish:
+            require(worktrees.get(key) == record.name, "Active task changed in this worktree")
+            del worktrees[key]
+            if aborted is not None:
+                data["aborted"][key] = {"recordId": record.name, **aborted}
+        else:
+            require(key not in worktrees, "An active task exists in this worktree")
+            worktrees[key] = record.name
+            data["aborted"].pop(key, None)
+        write(_PROJECT / "registry.json", {**data, "project": _PROJECT.name, "updated": stamp()})
+
+
+def ensure_record(cwd: Path, task: str) -> Path:
     global _RECORD
-    if _RECORD is None:
-        created = stamp()
-        suffix = digest({"workspace": str(cwd), "created": created})[:8]
-        _RECORD = confined(_PROJECT, "tasks/" + f"{task}-{re.sub(r'[^0-9]', '', created)[:14]}-{suffix}")
-    _RECORD.mkdir(parents=True, exist_ok=True, mode=0o700)
+    require(_RECORD is None, "An active task exists; archive or abort it before starting another")
+    created = stamp()
+    suffix = digest({"workspace": str(cwd), "created": created})[:8]
+    # Pi accepts record IDs up to 80 characters. Keep the complete task in state.
+    tail = f"-{re.sub(r'[^0-9]', '', created)[:14]}-{suffix}"
+    _RECORD = confined(_PROJECT, "tasks/" + task[: 80 - len(tail)] + tail)
+    _RECORD.mkdir(parents=True, exist_ok=False, mode=0o700)
     return _RECORD
 
 
+def load_state(root: Path) -> dict[str, Any]:
+    state = json.loads(read(root / "state.json"))
+    require(
+        isinstance(state, dict)
+        and state.get("version") == 1
+        and state.get("stage") in STAGES
+        and state.get("recordId") == root.name,
+        "Invalid workflow state in state.json",
+    )
+    return state
+
+
+def regular(path: Path) -> bool:
+    return path.is_file() and not path.is_symlink()
+
+
+def document_path(cwd: Path, name: str) -> Path:
+    if name == "REVIEW.md":
+        return _PROJECT / name
+    return _RECORD / name if _RECORD is not None else cwd / name
+
+
+def seed(target: Path, legacy: Path, template: Path) -> None:
+    if not target.exists():
+        write(target, read(legacy) if regular(legacy) else read(template))
+
+
 def doc(cwd: Path, name: str) -> str:
-    # Existing worktree documents are accepted only as a migration bridge.
-    source = (_RECORD / name) if _RECORD is not None and name in TASK_DOCS else None
-    if source is None:
-        source = (_PROJECT / name) if _PROJECT is not None and name == "REVIEW.md" else cwd / name
-    if source.is_file() and not source.is_symlink():
-        text = read(source)
-    elif source == (_PROJECT / "REVIEW.md") and (ASSETS / "REVIEW.md").is_file():
-        text = read(ASSETS / "REVIEW.md")
-    else:
-        raise FileNotFoundError(source)
-    return text.split("<!-- intent:event:", 1)[0].rstrip() if name == "INTENT.md" else text
+    source = document_path(cwd, name)
+    if name == "REVIEW.md" and not regular(source):
+        source = ASSETS / "REVIEW.md"
+    text = read(source)
+    # Hook quotations are preserved on disk but excluded from the approved summary.
+    return text.split(INTENT_SOURCE, 1)[0].rstrip() if name == "INTENT.md" else text
 
 
-def write_doc(cwd: Path, name: str, text: str) -> Path:
-    require(_RECORD is not None, "No active SDLC record")
-    require(name in TASK_DOCS, "Unsupported SDLC document")
-    target = confined(_RECORD, name)
-    write(target, text)
-    return target
+def write_doc(name: str, text: str) -> None:
+    require(_RECORD is not None and name in TASK_DOCS, "Unsupported SDLC document")
+    write(confined(_RECORD, name), text)
 
 
 def checkpoint_text(text: str, lifecycle: str, reference: str, at: str) -> str:
@@ -300,12 +366,8 @@ def review_policy_ref(cwd: Path, *, default_template: bool = False) -> dict[str,
 def artifact_digests(cwd: Path) -> dict[str, str]:
     result = {}
     for name in DOCS:
-        path = (
-            (_PROJECT / name if _PROJECT is not None else cwd / name)
-            if name == "REVIEW.md"
-            else (_RECORD / name if _RECORD is not None else cwd / name)
-        )
-        if path.is_file() and not path.is_symlink():
+        path = document_path(cwd, name)
+        if regular(path):
             result[name] = digest(doc(cwd, name))
         elif name in TASK_DOCS:
             result[name] = "missing"
@@ -348,28 +410,15 @@ def actor_metadata(args: dict[str, Any]) -> dict[str, str]:
 
 
 def append_jsonl(path: Path, item: dict[str, Any]) -> None:
-    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
-    try:
-        stat = os.fstat(fd)
-        import stat as mode
-
-        require(mode.S_ISREG(stat.st_mode) and stat.st_nlink == 1, f"Unsafe document: {path}")
-        with os.fdopen(fd, "a", encoding="utf-8", closefd=False) as stream:
-            stream.write(json.dumps(item, ensure_ascii=False) + "\n")
-            stream.flush()
-    finally:
-        os.close(fd)
+    fd = open_regular(path, os.O_CREAT | os.O_WRONLY | os.O_APPEND)
+    with os.fdopen(fd, "a", encoding="utf-8") as stream:
+        stream.write(json.dumps(item, ensure_ascii=False) + "\n")
 
 
 @contextmanager
 def locked_global(path: Path) -> Iterator[None]:
-    path.mkdir(parents=True, exist_ok=True, mode=0o700)
-    fd = os.open(path / "lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    fd = open_regular(path / "lock", os.O_CREAT | os.O_RDWR)
     try:
-        stat = os.fstat(fd)
-        import stat as mode
-
-        require(mode.S_ISREG(stat.st_mode) and stat.st_nlink == 1, "Unsafe SDLC global lock")
         fcntl.flock(fd, fcntl.LOCK_EX)
         yield
     finally:
@@ -408,7 +457,8 @@ def record_global_task(
     cwd: Path,
     state: dict[str, Any],
     *,
-    action: str | None = None,
+    action: str,
+    event_at: str | None = None,
     previous_stage: str | None = None,
     actor: dict[str, str] | None = None,
     passed: bool | None = None,
@@ -418,101 +468,161 @@ def record_global_task(
         state["method"] = method_provenance()
     require(_PROJECT is not None and _RECORD is not None, "No active SDLC record")
     project, target = _PROJECT, _RECORD
-    with locked_global(project):
-        record_id = str(state.get("recordId") or target.name)
-        state["recordId"] = record_id
-        policy_ref = review_policy_ref(cwd, default_template=True)
-        if policy_ref is not None:
-            state["reviewPolicy"] = policy_ref
-        references = external_references(state)
-        reviewed_policy = (
-            references.get("review", {}).get("policy") if isinstance(references.get("review"), dict) else None
-        )
-        artifacts = artifact_digests(cwd)
-        registry = project / "registry.json"
-        data = json.loads(read(registry)) if registry.exists() else {"version": 1, "worktrees": {}}
-        worktrees = data.get("worktrees") if isinstance(data.get("worktrees"), dict) else {}
-        if action == "archive":
-            worktrees.pop(str(cwd), None)
-        else:
-            worktrees[str(cwd)] = record_id
-        write(registry, {"version": 1, "project": project.name, "worktrees": worktrees, "updated": stamp()})
+    record_id = str(state.get("recordId") or target.name)
+    state["recordId"] = record_id
+    policy_ref = review_policy_ref(cwd, default_template=True)
+    if policy_ref is not None:
+        state["reviewPolicy"] = policy_ref
+    references = external_references(state)
+    reviewed_policy = references.get("review", {}).get("policy") if isinstance(references.get("review"), dict) else None
+    artifacts = artifact_digests(cwd)
+    if action == "init" and not (project / "project.json").exists():
         write(
             project / "project.json", {"version": 1, "project": project.name, "workspace": str(cwd), "updated": stamp()}
         )
-        write(
-            target / "task.json",
-            {
-                "version": 1,
-                "project": project.name,
-                "task": state["task"],
-                "recordId": record_id,
-                "workspace": str(cwd),
-                "stage": state["stage"],
-                "created": state["created"],
-                "updated": state.get("updated", state["created"]),
-                "method": state["method"],
-                "reviewPolicy": state.get("reviewPolicy"),
-                "reviewedPolicy": reviewed_policy,
-                "artifacts": artifacts,
-                "references": references,
-            },
-        )
-        if action:
-            normalized_actor = actor_metadata({"actor": actor}) if isinstance(actor, dict) else {"agent": "cli"}
-            event: dict[str, Any] = {
-                "version": 1,
-                "at": state.get("updated", state["created"]),
-                "project": project.name,
-                "task": state["task"],
-                "recordId": record_id,
-                "action": action,
-                "stage": state["stage"],
-                "method": {
-                    "name": state["method"]["name"],
-                    "version": state["method"]["version"],
-                    "digest": state["method"]["digest"],
-                },
-                "actor": normalized_actor,
-                "artifacts": artifacts,
-                "references": references,
-            }
-            if previous_stage and previous_stage != state["stage"]:
-                event["fromStage"] = previous_stage
-            if state.get("reviewPolicy") is not None:
-                event["reviewPolicy"] = state["reviewPolicy"]
-            if reviewed_policy is not None:
-                event["reviewedPolicy"] = reviewed_policy
-            if passed is not None:
-                event["passed"] = passed
-            if extra:
-                event.update(extra)
-            append_jsonl(target / "events.jsonl", event)
-            snapshot = confined(target, "snapshots/" + str(len((target / "events.jsonl").read_text().splitlines())))
-            snapshot.mkdir(parents=True, exist_ok=True, mode=0o700)
-            for name in TASK_DOCS:
-                source = target / name
-                if source.is_file() and not source.is_symlink():
-                    write(snapshot / name, read(source))
+    write(
+        target / "task.json",
+        {
+            "version": 1,
+            "project": project.name,
+            "task": state["task"],
+            "recordId": record_id,
+            "workspace": str(cwd),
+            "stage": state["stage"],
+            "created": state["created"],
+            "updated": state.get("updated", state["created"]),
+            "method": state["method"],
+            "reviewPolicy": state.get("reviewPolicy"),
+            "reviewedPolicy": reviewed_policy,
+            "artifacts": artifacts,
+            "references": references,
+            **({"aborted": state["aborted"]} if action == "abort" else {}),
+        },
+    )
+    normalized_actor = actor_metadata({"actor": actor}) if isinstance(actor, dict) else {"agent": "cli"}
+    event: dict[str, Any] = {
+        "version": 1,
+        "at": event_at or state.get("updated", state["created"]),
+        "project": project.name,
+        "task": state["task"],
+        "recordId": record_id,
+        "action": action,
+        "stage": state["stage"],
+        "method": {
+            "name": state["method"]["name"],
+            "version": state["method"]["version"],
+            "digest": state["method"]["digest"],
+        },
+        "actor": normalized_actor,
+        "artifacts": artifacts,
+        "references": references,
+    }
+    if previous_stage and previous_stage != state["stage"]:
+        event["fromStage"] = previous_stage
+    if state.get("reviewPolicy") is not None:
+        event["reviewPolicy"] = state["reviewPolicy"]
+    if reviewed_policy is not None:
+        event["reviewedPolicy"] = reviewed_policy
+    if passed is not None:
+        event["passed"] = passed
+    if extra:
+        event.update(extra)
+    append_jsonl(target / "events.jsonl", event)
+    if action not in ("turn", "abort"):
+        snapshot = confined(target, "snapshots/" + str(len((target / "events.jsonl").read_text().splitlines())))
+        snapshot.mkdir(parents=True, exist_ok=True, mode=0o700)
+        for name in TASK_DOCS:
+            source = target / name
+            if regular(source):
+                write(snapshot / name, read(source))
     return target
 
 
-@contextmanager
-def locked(cwd: Path) -> Iterator[None]:
-    root = _RECORD if _RECORD is not None else (_PROJECT if _PROJECT is not None else local(cwd))
-    require(root.is_dir(), "SDLC task or project directory does not exist")
-    fd = os.open(root / "engine.lock", os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+def lock_directory(root: Path) -> int:
+    """Open the same record inode across an abort move or a competing recovery."""
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     try:
-        require(os.fstat(fd).st_nlink == 1, "Unsafe SDLC lock")
-        yield
+        return os.open(root, flags)
+    except FileNotFoundError:
+        if root.parent.name != "tasks":
+            raise
+    try:
+        return os.open(confined(root.parent.parent, "aborted/" + root.name), flags)
+    except FileNotFoundError:
+        # Another writer restored the record between our two open calls.
+        return os.open(root, flags)
+
+
+@contextmanager
+def locked(root: Path, wait: float | None = None) -> Iterator[None]:
+    """Serialize Python writers while keeping Pi's exclusive-create protocol."""
+    deadline = None if wait is None else time.monotonic() + wait
+    busy = "Another SDLC writer holds the task lock"
+    directory = lock_directory(root)
+    try:
+        fd = os.open("engine.flock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=directory)
+        try:
+            require(stat.S_ISREG(os.fstat(fd).st_mode), "Unsafe SDLC lock")
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    require(deadline is None or time.monotonic() < deadline, busy)
+                    time.sleep(0.05)
+
+            # A temporary second name for the locked inode excludes Pi's wx
+            # writers. Only this inode can prove a marker is ours after SIGKILL.
+            while True:
+                try:
+                    os.link(
+                        "engine.flock", "engine.lock", src_dir_fd=directory, dst_dir_fd=directory, follow_symlinks=False
+                    )
+                    break
+                except FileExistsError:
+                    try:
+                        marker = os.stat("engine.lock", dir_fd=directory, follow_symlinks=False)
+                    except FileNotFoundError:
+                        continue
+                    if os.path.samestat(marker, os.fstat(fd)):
+                        break
+                    require(deadline is not None and time.monotonic() < deadline, busy)
+                    time.sleep(0.05)
+            try:
+                require(os.fstat(fd).st_nlink == 2, "Unsafe SDLC lock")
+                yield
+            finally:
+                # The containing task may now be under aborted/.
+                os.unlink("engine.lock", dir_fd=directory)
+        finally:
+            os.close(fd)
     finally:
-        os.close(fd)
-        os.unlink(root / "engine.lock")
+        os.close(directory)
 
 
-def config(cwd: Path) -> dict[str, Any]:
-    global_config = (_PROJECT / "config.json") if _PROJECT is not None else None
-    path = global_config if global_config is not None and global_config.is_file() else cwd / ".sdlc/config.json"
+def outside_workspace(cwd: Path, path: Path, message: str) -> Path:
+    resolved = path.resolve()
+    require(not resolved.is_relative_to(cwd), message)
+    return resolved
+
+
+def config(cwd: Path, *, allow_legacy: bool = True) -> dict[str, Any]:
+    external = os.environ.get("SDLC_CONFIG_FILE", "").strip()
+    if external:
+        declared = Path(external)
+        message = "SDLC_CONFIG_FILE must be an absolute path outside the agent workspace"
+        require(declared.is_absolute() and not declared.is_relative_to(cwd), message)
+        path = outside_workspace(cwd, declared, message)
+    else:
+        global_config = _PROJECT / "config.json" if _PROJECT is not None else None
+        if global_config is not None and global_config.is_file():
+            path = global_config
+            if not allow_legacy:
+                path = outside_workspace(cwd, path, "Managed SDLC configuration must be outside the agent workspace")
+        else:
+            require(allow_legacy, "No managed SDLC configuration: set SDLC_CONFIG_FILE")
+            path = cwd / ".sdlc/config.json"
+    require(path.is_file(), "No SDLC configuration: run init or set SDLC_CONFIG_FILE")
     value = json.loads(read(path))
     require(isinstance(value, dict) and value.get("version") == 1, "Unsupported SDLC configuration")
     return value
@@ -524,8 +634,7 @@ def policy(cwd: Path) -> dict[str, Any]:
         bool(name) and Path(name).is_absolute(),
         "Configure an external SDLC_POLICY_FILE for approvals and service adapters",
     )
-    path = Path(name).resolve()
-    require(not path.is_relative_to(cwd), "Approval policy must be outside the agent workspace")
+    path = outside_workspace(cwd, Path(name), "Approval policy must be outside the agent workspace")
     value = json.loads(read(path))
     require(value.get("version") == 1, "Unsupported managed policy")
     return value
@@ -556,22 +665,25 @@ def valid_doc(cwd: Path, name: str) -> None:
         )
 
 
-def snapshot(cwd: Path) -> dict[str, str]:
+def path_digest(path: Path, fallback: str) -> str:
+    # Hash link targets as text, never follow them into private files.
+    if path.is_symlink():
+        return digest({"link": os.readlink(path)})
+    if path.is_file():
+        with path.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+    return fallback
+
+
+def snapshot(cwd: Path, *, cfg: dict[str, Any] | None = None) -> dict[str, str]:
     files = git(cwd, "ls-files", "-co", "--exclude-standard", "-z").split("\0")
     tree = {}
     for name in sorted(set(files)):
         if not name or name.split("/")[0] in (".sdlc", ".git") or name in DOCS:
             continue
-        path = cwd / name
-        # Hash link targets as text, never follow them into private files.
-        if path.is_symlink():
-            tree[name] = digest({"link": os.readlink(path)})
-        elif path.is_file():
-            with path.open("rb") as stream:
-                tree[name] = hashlib.file_digest(stream, "sha256").hexdigest()
-        else:
-            tree[name] = "deleted"
-    cfg = config(cwd)
+        tree[name] = path_digest(cwd / name, "deleted")
+    if cfg is None:
+        cfg = config(cwd)
     result = {"code": digest(tree), "config": digest(cfg)}
     suite = cfg.get("evalSuite")
     result["evalSuite"] = digest(read(Path(suite))) if isinstance(suite, str) and Path(suite).is_file() else "missing"
@@ -580,23 +692,18 @@ def snapshot(cwd: Path) -> dict[str, str]:
     head = run(["git", "rev-parse", "HEAD"], cwd)
     result["head"] = head["stdout"].strip() if head["code"] == 0 else "unborn"
     for name in ("INTENT.md", "SPEC.md", "PLAN.md", "REVIEW.md"):
-        path = (
-            (_PROJECT / name if _PROJECT is not None else cwd / name)
-            if name == "REVIEW.md"
-            else (_RECORD / name if _RECORD is not None else cwd / name)
-        )
-        result[name] = digest(doc(cwd, name)) if path.is_file() and not path.is_symlink() else "missing"
+        path = document_path(cwd, name)
+        result[name] = digest(doc(cwd, name)) if regular(path) else "missing"
     return result
 
 
-def binding(cwd: Path, stage: str) -> str:
-    current = snapshot(cwd)
-    keys = {
-        "intent": ["INTENT.md"],
-        "design": ["INTENT.md", "SPEC.md"],
-        "plan": ["INTENT.md", "SPEC.md", "PLAN.md", "config", "evalSuite"],
-    }.get(stage)
+def stage_digest(current: dict[str, str], stage: str) -> str:
+    keys = BOUND.get(stage)
     return digest({k: current.get(k) for k in keys}) if keys else digest(current)
+
+
+def binding(cwd: Path, stage: str) -> str:
+    return stage_digest(snapshot(cwd), stage)
 
 
 def approve(cwd: Path, state: dict[str, Any], stage: str, role: str) -> dict[str, Any]:
@@ -618,20 +725,42 @@ def approve(cwd: Path, state: dict[str, Any], stage: str, role: str) -> dict[str
     return {**answer, "at": stamp()}
 
 
-def current_receipt(cwd: Path, state: dict[str, Any], name: str) -> None:
-    receipt = state.get("receipts", {}).get(name, {})
-    require(
-        receipt.get("passed") is True and receipt.get("digest") == binding(cwd, "test"),
-        f"{name}: missing, failed or stale evidence; run it again",
-    )
+def disclosed_unchecked_work(results: Any) -> bool:
+    unchecked = results.get("notChecked") if isinstance(results, dict) else None
+    return isinstance(unchecked, list) and all(isinstance(item, str) and item.strip() for item in unchecked)
+
+
+def current_receipts(cwd: Path, state: dict[str, Any], names: tuple[str, ...]) -> str:
+    current = binding(cwd, "test")
+    for name in names:
+        receipt = state.get("receipts", {}).get(name, {})
+        require(
+            receipt.get("passed") is True and receipt.get("digest") == current,
+            f"{name}: missing, failed or stale evidence; run it again",
+        )
+        if name == "review":
+            recovery = (
+                "rewind to review and rerun check, eval and review" if state["stage"] == "deploy" else "rerun review"
+            )
+            require(
+                disclosed_unchecked_work(receipt.get("results")),
+                f"review: missing unchecked work disclosure; {recovery}",
+            )
+    return current
+
+
+def release_evidence(cwd: Path, state: dict[str, Any], names: tuple[str, ...]) -> None:
+    current = current_receipts(cwd, state, names)
+    require(state.get("approvals", {}).get("review", {}).get("digest") == current, "Code owner approval is stale")
 
 
 def check_approvals(cwd: Path, state: dict[str, Any]) -> None:
-    required = {"intent": 1, "design": 2, "plan": 3}
-    for stage, index in required.items():
-        if STAGES.index(state["stage"]) >= index:
+    current = snapshot(cwd)
+    index = STAGES.index(state["stage"])
+    for stage in BOUND:
+        if index > STAGES.index(stage):
             require(
-                state.get("approvals", {}).get(stage, {}).get("digest") == binding(cwd, stage),
+                state.get("approvals", {}).get(stage, {}).get("digest") == stage_digest(current, stage),
                 f"{stage}: approval is stale; rewind and review the changed artifact",
             )
 
@@ -646,23 +775,17 @@ def file_tree(root: Path) -> dict[str, str]:
             if path.name == ".git":
                 continue
             relative = str(path.relative_to(root))
-            if path.is_symlink():
-                entries[relative] = digest({"link": os.readlink(path)})
-            elif path.is_file():
-                with path.open("rb") as stream:
-                    entries[relative] = hashlib.file_digest(stream, "sha256").hexdigest()
-            else:
-                entries[relative] = "special-file"
+            entries[relative] = path_digest(path, "special-file")
     return entries
 
 
 def evaluate(cwd: Path, cfg: dict[str, Any]) -> list[dict[str, Any]]:
     """Each case runs from its historical ref; the grader stays outside the checkout."""
-    suite_path = Path(cfg.get("evalSuite", "")).resolve()
-    require(
-        suite_path.is_file() and not suite_path.is_relative_to(cwd),
-        "evalSuite must be an independent file outside the workspace",
-    )
+    suite_message = "evalSuite must be an independent file outside the workspace"
+    suite = cfg.get("evalSuite")
+    require(isinstance(suite, str) and bool(suite), suite_message)
+    suite_path = outside_workspace(cwd, Path(suite), suite_message)
+    require(suite_path.is_file(), suite_message)
     suite = json.loads(read(suite_path))
     require(isinstance(suite, list) and bool(suite), "Evaluation suite is empty")
     results = []
@@ -785,7 +908,7 @@ def metric_tier(values: list[float]) -> dict[str, Any]:
 
 
 def detect_metric(cwd: Path, args: dict[str, Any]) -> dict[str, Any]:
-    root = _PROJECT if _PROJECT is not None else local(cwd)
+    root = _PROJECT
     detection = metric_tier(args.get("readings"))
     if detection["tier"] >= 2:
         # The diagnostic adapter is read-only by deployment policy. It returns a proto-spec.
@@ -824,14 +947,155 @@ def detect_metric(cwd: Path, args: dict[str, Any]) -> dict[str, Any]:
     return {**detection, "actionsExecuted": False}
 
 
+def guard(cwd: Path, tool_cwd: Path | None, args: dict[str, Any]) -> dict[str, Any]:
+    if _RECORD is None:
+        return {"passed": True, "active": False}
+    stage = load_state(_RECORD)["stage"]
+    tool = args.get("tool", "")
+    data = args.get("input", {})
+    require(isinstance(data, dict), "Invalid tool input")
+    if re.search(r"(?:^|__)release$", tool):
+        raise ValueError("Use the gated deploy action for release tools")
+    paths = []
+    if tool in ("write", "edit", "Write", "Edit"):
+        paths = [data.get("path", data.get("file_path"))]
+    elif tool == "apply_patch":
+        patch = data.get("command", data.get("patch"))
+        require(isinstance(patch, str), "apply_patch requires a patch string")
+        headers = re.findall(
+            r"^\*\*\* ((?:Add|Update|Delete) File|Move to):(?: ([^\r\n]*))?\r?$",
+            patch,
+            re.M,
+        )
+        require(any(kind != "Move to" for kind, _ in headers), "apply_patch requires a file header")
+        paths = [name for _, name in headers]
+    for name in paths:
+        require(isinstance(name, str) and name.strip(), "Native edits require a nonempty file path")
+        target = ((tool_cwd or cwd) / name).resolve()
+        require(target.is_relative_to(cwd), "Write outside the active worktree is not allowed by the SDLC guard")
+        parent = target.parent
+        while not parent.exists():
+            parent = parent.parent
+        require(workspace_root(parent) == cwd, "Write into another Git worktree is not allowed by the SDLC guard")
+        if stage in ("intent", "design", "plan"):
+            raise ValueError(
+                "Approve the implementation plan before editing worktree files; use the sdlc document action for SDLC documents, or abort the task"
+            )
+    return {"passed": True, "active": True}
+
+
+def record_turn(cwd: Path, state: dict[str, Any], args: dict[str, Any], actor: dict[str, str]) -> dict[str, Any]:
+    at = stamp()
+    reference = bounded_token(args.get("reference"), limit=80) or digest({"actor": actor, "at": at})[:16]
+    lifecycle = args.get("lifecycle")
+    require(lifecycle in ("started", "ended", "interrupted", "error"), "Invalid lifecycle")
+    prompt = args.get("prompt")
+    session = actor.get("session")
+    key = digest([actor["agent"], session, reference, lifecycle, prompt])
+    first = lifecycle == "started"
+    matching_start = False
+    for line in read(_RECORD / "events.jsonl").split("\n"):
+        if not line:
+            continue
+        event = json.loads(line)
+        if event.get("eventId") == key:
+            return {**state, "recorded": True, "active": True, "sessionFirstTurn": False}
+        if event["action"] == "turn" and event.get("lifecycle") == "started" and session:
+            previous = event.get("actor", {})
+            if previous.get("session") == session and previous.get("agent") == actor["agent"]:
+                first = False
+                matching_start = matching_start or event.get("turn") == reference
+
+    # A Codex terminal hook can arrive after its task has been replaced.
+    if actor["agent"] == "codex" and lifecycle != "started" and not matching_start:
+        return {"recorded": False, "active": True, "sessionFirstTurn": False}
+
+    # Validate the checkpoint before appending a request. Only approval digests use
+    # the shortened intent summary; new requests must retain every source block.
+    handoff = checkpoint_text(doc(cwd, "HANDOFF.md"), lifecycle, reference, at)
+    if isinstance(prompt, str) and prompt.strip():
+        current = read(_RECORD / "INTENT.md")
+        marker = INTENT_SOURCE + digest({"identity": reference, "prompt": prompt}) + " -->"
+        write_doc("INTENT.md", append_intent_source(current, prompt, marker, reference, at))
+    write_doc("HANDOFF.md", handoff)
+    record_global_task(
+        cwd,
+        state,
+        action="turn",
+        actor=actor,
+        passed=lifecycle == "ended",
+        event_at=at,
+        extra={"lifecycle": lifecycle, "turn": reference, "eventId": key},
+    )
+    return {**state, "recorded": True, "active": True, "sessionFirstTurn": first}
+
+
+def restore_abort(root: Path, destination: Path) -> None:
+    """Roll back a move whose worktree registration was never released."""
+    journal = destination / ".abort-pending.json"
+    before = json.loads(read(journal))
+    require(before["recordId"] == root.name, "Mismatched abort journal")
+    for name in ("state.json", "task.json"):
+        if read(destination / name) != before[name]:
+            write(destination / name, before[name])
+    with os.fdopen(open_regular(destination / "events.jsonl", os.O_RDWR), "r+b") as stream:
+        require(0 <= before["offset"] <= os.fstat(stream.fileno()).st_size, "Invalid abort log offset")
+        stream.truncate(before["offset"])
+    os.rename(destination, root)
+    (root / journal.name).unlink()
+
+
+def abort_task(cwd: Path, state: dict[str, Any], args: dict[str, Any], actor: dict[str, str]) -> dict[str, Any]:
+    global _RECORD
+    require(state["stage"] != "maintain", "Archive a task that reached maintain instead of aborting it")
+    reason = bounded_token(args.get("reason"))
+    require(bool(reason), "Abort requires a one-line reason of at most 240 characters")
+    root = _RECORD
+    destination = confined(_PROJECT, "aborted/" + root.name)
+    require(not destination.exists(), "This task record already has an aborted copy")
+    destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    # Publish the registry last. A journal travels with the directory so the next
+    # locked command can also roll back a process killed between rename and commit.
+    journal = root / ".abort-pending.json"
+    before = {name: read(root / name) for name in ("state.json", "task.json")}
+    with os.fdopen(open_regular(root / "events.jsonl", os.O_RDWR), "r+b") as stream:
+        write(journal, {**before, "recordId": root.name, "offset": os.fstat(stream.fileno()).st_size})
+    state["updated"] = stamp()
+    state["aborted"] = {"reason": reason, "at": state["updated"]}
+    state["globalRecord"] = str(destination)
+    try:
+        os.rename(root, destination)
+        _RECORD = destination
+        record_global_task(cwd, state, action="abort", actor=actor, passed=True, extra={"reason": reason})
+        write(destination / "state.json", state)
+        set_active(cwd, root, finish=True, aborted=state["aborted"])
+    except BaseException:
+        # A signal can interrupt set_active after its atomic registry replacement.
+        # Only the persisted binding can tell us whether the move is committed.
+        if root.exists():
+            journal.unlink()
+        elif registry_data()["worktrees"].get(str(cwd)) == root.name:
+            restore_abort(root, destination)
+            _RECORD = root
+        else:
+            (destination / journal.name).unlink()
+        raise
+    (destination / journal.name).unlink()
+    return {
+        "aborted": str(destination),
+        "recordId": root.name,
+        "reason": reason,
+        "next": "Run init only when the user requests a new task.",
+    }
+
+
 def execute(cwd: Path, action: str, args: dict[str, Any], *, tool_cwd: Path | None = None) -> dict[str, Any]:
     if action == "init":
         git(cwd, "rev-parse", "--show-toplevel")
         task = args.get("task", datetime.now(UTC).strftime("%Y%m%dT%H%M%S"))
         require(isinstance(task, str) and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}", task), "Invalid task id")
-        root = ensure_record(cwd, args, task)
+        root = ensure_record(cwd, task)
         state_path = root / "state.json"
-        require(not state_path.exists(), "An active task exists; archive it before starting another")
         state = {
             "version": 1,
             "task": task,
@@ -841,23 +1105,10 @@ def execute(cwd: Path, action: str, args: dict[str, Any], *, tool_cwd: Path | No
             "approvals": {},
             "receipts": {},
         }
-        preserved = [name for name in TASK_DOCS if (cwd / name).is_file()]
+        preserved = [name for name in TASK_DOCS if regular(cwd / name)]
         for name in TASK_DOCS:
-            target = confined(root, name)
-            if not target.exists():
-                if (cwd / name).is_file() and not (cwd / name).is_symlink():
-                    write(target, read(cwd / name))
-                else:
-                    write(target, read(ASSETS / name))
-        review_policy = confined(_PROJECT, "REVIEW.md")
-        if not review_policy.exists():
-            legacy_policy = cwd / "REVIEW.md"
-            write(
-                review_policy,
-                read(legacy_policy)
-                if legacy_policy.is_file() and not legacy_policy.is_symlink()
-                else read(ASSETS / "REVIEW.md"),
-            )
+            seed(confined(root, name), cwd / name, ASSETS / name)
+        seed(confined(_PROJECT, "REVIEW.md"), cwd / "REVIEW.md", ASSETS / "REVIEW.md")
         config_path = confined(_PROJECT, "config.json")
         if not config_path.exists():
             legacy_config = cwd / ".sdlc/config.json"
@@ -871,6 +1122,7 @@ def execute(cwd: Path, action: str, args: dict[str, Any], *, tool_cwd: Path | No
         state["globalRecord"] = str(record)
         state["project"] = _PROJECT.name
         write(state_path, state)
+        set_active(cwd, root)
         return {
             **state,
             "workspace": str(cwd),
@@ -881,21 +1133,35 @@ def execute(cwd: Path, action: str, args: dict[str, Any], *, tool_cwd: Path | No
         }
     if action == "metric":
         return detect_metric(cwd, args)
-    require(_RECORD is not None, "No active SDLC task in this worktree; pass recordId or run init")
-    root = local(cwd)
+    if action == "guard":
+        return guard(cwd, tool_cwd, args)
+    if action == "turn" and _RECORD is None:
+        return {"recorded": False, "active": False, "aborted": _ABORTED}
+    require(_RECORD is not None, "No active SDLC task in this worktree; run init")
+    root = _RECORD
     state_path = root / "state.json"
-    state = json.loads(read(state_path))
-    require(state.get("version") == 1 and state.get("stage") in STAGES, "Invalid workflow state")
-    if not isinstance(state.get("method"), dict):
-        state["method"] = method_provenance()
+    state = load_state(root)
+    state["globalRecord"] = str(root)
     previous_stage = state["stage"]
     actor = actor_metadata(args)
-    cfg = config(cwd)
+    if action == "abort":
+        return abort_task(cwd, state, args, actor)
+    if action == "turn":
+        return record_turn(cwd, state, args, actor)
     if action == "document":
         name = args.get("name")
         text = args.get("text")
         require(name in TASK_DOCS and isinstance(text, str), "document requires a name and text")
-        write_doc(cwd, name, text)
+        if name == "INTENT.md" and regular(root / name):
+            # A hook may have appended prompts after the caller read the summary.
+            _, marker, sources = read(root / name).partition(INTENT_SOURCE)
+            if marker:
+                summary, _, supplied = text.partition(INTENT_SOURCE)
+                if sources.startswith(supplied.rstrip()):
+                    text = summary.rstrip() + "\n\n" + marker + sources
+                else:
+                    require(supplied.startswith(sources.rstrip()), "Reload INTENT.md and preserve its source records")
+        write_doc(name, text)
         state["updated"] = stamp()
         state["globalRecord"] = str(
             record_global_task(
@@ -910,31 +1176,6 @@ def execute(cwd: Path, action: str, args: dict[str, Any], *, tool_cwd: Path | No
         )
         write(state_path, state)
         return state
-    if action == "turn":
-        reference = bounded_token(args.get("reference"), limit=80) or digest({"actor": actor, "at": stamp()})[:16]
-        lifecycle = args.get("lifecycle")
-        require(lifecycle in ("started", "ended", "interrupted", "error"), "Invalid lifecycle")
-        prompt = args.get("prompt")
-        if isinstance(prompt, str) and prompt.strip():
-            current = doc(cwd, "INTENT.md")
-            marker = "<!-- intent:event:" + digest({"identity": reference, "prompt": prompt}) + " -->"
-            write_doc(cwd, "INTENT.md", append_intent_source(current, prompt, marker, reference, stamp()))
-        handoff = doc(cwd, "HANDOFF.md")
-        write_doc(cwd, "HANDOFF.md", checkpoint_text(handoff, lifecycle, reference, stamp()))
-        state["updated"] = stamp()
-        state["globalRecord"] = str(
-            record_global_task(
-                cwd,
-                state,
-                action="turn",
-                previous_stage=previous_stage,
-                actor=actor,
-                passed=lifecycle == "ended",
-                extra={"lifecycle": lifecycle, "turn": reference},
-            )
-        )
-        write(state_path, state)
-        return state
     if action == "handoff":
         valid_doc(cwd, "HANDOFF.md")
         packet = (
@@ -942,41 +1183,7 @@ def execute(cwd: Path, action: str, args: dict[str, Any], *, tool_cwd: Path | No
             + doc(cwd, "HANDOFF.md")
         )
         return {"passed": True, "digest": digest(doc(cwd, "HANDOFF.md")), "packet": packet}
-    if action == "guard":
-        tool = args.get("tool", "")
-        data = args.get("input", {})
-        require(isinstance(data, dict), "Invalid tool input")
-        if re.search(r"(?:^|__)release$", tool):
-            raise ValueError("Use the gated deploy action for release tools")
-        paths = []
-        if tool in ("write", "edit", "Write", "Edit"):
-            paths = [data.get("path", data.get("file_path", ""))]
-        elif tool == "apply_patch":
-            paths = re.findall(
-                r"^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$",
-                data.get("command", data.get("patch", "")),
-                re.M,
-            )
-        if paths:
-            for name in paths:
-                target = ((tool_cwd or cwd) / name).resolve()
-                require(
-                    target.is_relative_to(cwd), "Write outside the active worktree is not allowed by the SDLC guard"
-                )
-                parent = target.parent
-                while not parent.exists():
-                    parent = parent.parent
-                require(
-                    workspace_root(parent) == cwd, "Write into another Git worktree is not allowed by the SDLC guard"
-                )
-                if state["stage"] in ("intent", "design", "plan"):
-                    raise ValueError(
-                        "Approve the implementation plan before editing worktree files; use the sdlc document action for SDLC documents"
-                    )
-        return {"passed": True}
     if action == "status":
-        if os.environ.get("SDLC_HOME", "").strip():
-            global_home(create=False)
         return {**state, "workspace": str(cwd), "currentDigest": binding(cwd, state["stage"])}
     if action == "rewind":
         stage = args.get("stage")
@@ -994,31 +1201,39 @@ def execute(cwd: Path, action: str, args: dict[str, Any], *, tool_cwd: Path | No
             "Invalid saved task id",
         )
         target = confined(_PROJECT, "archive/" + state["task"])
-        require(not target.exists(), "This task id already has an archive")
-        state["updated"] = stamp()
-        state["globalRecord"] = str(
-            record_global_task(
-                cwd,
-                state,
-                action="archive",
-                previous_stage=previous_stage,
-                actor=actor,
-                passed=True,
-                extra={"archived": str(target)},
-            )
-        )
-        target.mkdir(parents=True, exist_ok=False)
-        for name in TASK_DOCS:
-            if (root / name).exists():
-                write(target / name, read(root / name))
-        write(target / "state.json", state)
+        if target.exists():
+            # A completed snapshot is published atomically before unbinding.
+            # A retry can finish the same record, never replace another one.
+            saved = json.loads(read(target / "state.json"))
+            require(saved.get("recordId") == root.name, "This task id already has an archive")
+            state = saved
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            with tempfile.TemporaryDirectory(dir=target.parent) as temporary:
+                pending = Path(temporary)
+                for name in TASK_DOCS:
+                    if (root / name).exists():
+                        write(pending / name, read(root / name))
+                state["updated"] = stamp()
+                record_global_task(
+                    cwd,
+                    state,
+                    action="archive",
+                    previous_stage=previous_stage,
+                    actor=actor,
+                    passed=True,
+                    extra={"archived": str(target)},
+                )
+                write(pending / "state.json", state)
+                os.rename(pending, target)
+        set_active(cwd, root, finish=True)
         return {
             "archived": str(target),
             "globalRecord": state["globalRecord"],
             "reviewPolicy": state.get("reviewPolicy"),
             "next": "Use a new worktree or explicitly replace the active artifact summaries before init.",
         }
-    elif action in ("check", "eval", "review"):
+    elif action in EVIDENCE[:3]:
         require(
             state["stage"] in ("build", "test", "review", "deploy"), "Evidence requires an approved implementation plan"
         )
@@ -1036,7 +1251,7 @@ def execute(cwd: Path, action: str, args: dict[str, Any], *, tool_cwd: Path | No
         }
         write(state_path, state)
         if action == "check":
-            commands = cfg.get("checks")
+            commands = config(cwd).get("checks")
             require(
                 isinstance(commands, list) and bool(commands),
                 "Configure at least one verification command before plan approval",
@@ -1054,11 +1269,10 @@ def execute(cwd: Path, action: str, args: dict[str, Any], *, tool_cwd: Path | No
                 )
             passed = all(r["exit"] == 0 for r in results)
         elif action == "eval":
-            results = evaluate(cwd, cfg)
+            results = evaluate(cwd, config(cwd))
             passed = all(r["passed"] for r in results)
         else:
-            current_receipt(cwd, state, "check")
-            current_receipt(cwd, state, "eval")
+            current_receipts(cwd, state, EVIDENCE[:2])
             policy_ref = review_policy_ref(cwd, default_template=True)
             require(policy_ref is not None, "Review policy is unavailable")
             state["reviewPolicy"] = policy_ref
@@ -1073,11 +1287,13 @@ def execute(cwd: Path, action: str, args: dict[str, Any], *, tool_cwd: Path | No
             results = json.loads(answer["stdout"]) if answer["code"] == 0 else {}
             passed = (
                 answer["code"] == 0
+                and isinstance(results, dict)
                 and results.get("digest") == before
                 and results.get("passes") == request["passes"]
                 and type(results.get("important")) is int
                 and results.get("important") == 0
                 and isinstance(results.get("findings"), list)
+                and disclosed_unchecked_work(results)
             )
         receipt = {
             "digest": before,
@@ -1087,6 +1303,8 @@ def execute(cwd: Path, action: str, args: dict[str, Any], *, tool_cwd: Path | No
         }
         if action == "review":
             receipt["policy"] = state.get("reviewPolicy")
+            if answer["code"] == 0 and not disclosed_unchecked_work(results):
+                receipt["reason"] = "Reviewer must disclose unchecked work in notChecked"
             reference = bounded_token(results.get("reference") if isinstance(results, dict) else None) or bounded_token(
                 args.get("reference")
             )
@@ -1108,26 +1326,19 @@ def execute(cwd: Path, action: str, args: dict[str, Any], *, tool_cwd: Path | No
             name = {"intent": "INTENT.md", "design": "SPEC.md", "plan": "PLAN.md"}[stage]
             valid_doc(cwd, name)
             if stage == "plan":
+                cfg = config(cwd)
                 require(
                     bool(cfg.get("checks")) and bool(cfg.get("evalSuite")),
                     "Configure checks and independent evalSuite before approving the plan",
                 )
             state["approvals"][stage] = approve(cwd, state, stage, "engineer" if stage == "plan" else "product-owner")
         elif stage == "test":
-            current_receipt(cwd, state, "check")
-            current_receipt(cwd, state, "eval")
+            current_receipts(cwd, state, EVIDENCE[:2])
         elif stage == "review":
-            current_receipt(cwd, state, "check")
-            current_receipt(cwd, state, "eval")
-            current_receipt(cwd, state, "review")
+            current_receipts(cwd, state, EVIDENCE[:3])
             state["approvals"]["review"] = approve(cwd, state, stage, "code-owner")
         elif stage == "deploy":
-            for name in ("check", "eval", "review", "deploy"):
-                current_receipt(cwd, state, name)
-            require(
-                state["approvals"].get("review", {}).get("digest") == binding(cwd, "review"),
-                "Code owner approval is stale",
-            )
+            release_evidence(cwd, state, EVIDENCE)
         require(stage != "maintain", "Maintain waits for metrics or archive, not another stage")
         state["stage"] = STAGES[STAGES.index(stage) + 1]
     elif action == "deploy":
@@ -1135,11 +1346,7 @@ def execute(cwd: Path, action: str, args: dict[str, Any], *, tool_cwd: Path | No
         state["receipts"]["deploy"] = {"passed": False, "at": stamp(), "reason": "Deployment requested; result pending"}
         write(state_path, state)
         check_approvals(cwd, state)
-        for name in ("check", "eval", "review"):
-            current_receipt(cwd, state, name)
-        require(
-            state["approvals"].get("review", {}).get("digest") == binding(cwd, "review"), "Code owner approval is stale"
-        )
+        release_evidence(cwd, state, EVIDENCE[:3])
         state["approvals"]["review"] = approve(cwd, state, "review", "code-owner")
         environment = args.get("environment", "dev")
         require(environment in ("dev", "staging", "production"), "Invalid deployment environment")
@@ -1153,7 +1360,7 @@ def execute(cwd: Path, action: str, args: dict[str, Any], *, tool_cwd: Path | No
             state["approvals"]["deploy"] = approval
         pinned = snapshot(cwd)
         before = digest(pinned)
-        for name in ("check", "eval", "review"):
+        for name in EVIDENCE[:3]:
             require(state["receipts"][name]["digest"] == before, "Evidence changed during release approval")
         require(state["approvals"]["review"]["digest"] == before, "Code owner approval changed during release approval")
         if environment != "dev":
@@ -1163,7 +1370,7 @@ def execute(cwd: Path, action: str, args: dict[str, Any], *, tool_cwd: Path | No
         request = {"task": state["task"], "environment": environment, "digest": before, "version": pinned["head"]}
         require(
             request["version"] != "unborn" and not git(cwd, "status", "--porcelain", "--untracked-files=normal"),
-            "Deploy only a clean committed revision; commit artifacts and source first",
+            "Deploy only a clean committed revision; commit the source first",
         )
         require(binding(cwd, "test") == before, "Workspace changed before release; rerun verification")
         release, status, rollback = {"code": -1}, {"code": -1}, None
@@ -1197,11 +1404,7 @@ def execute(cwd: Path, action: str, args: dict[str, Any], *, tool_cwd: Path | No
     else:
         raise ValueError("Unknown action: " + action)
     state["updated"] = stamp()
-    passed = (
-        state.get("receipts", {}).get(action, {}).get("passed")
-        if action in ("check", "eval", "review", "deploy")
-        else True
-    )
+    passed = state.get("receipts", {}).get(action, {}).get("passed") if action in EVIDENCE else True
     state["globalRecord"] = str(
         record_global_task(cwd, state, action=action, previous_stage=previous_stage, actor=actor, passed=passed)
     )
@@ -1223,6 +1426,7 @@ def main() -> int:
             "advance",
             "rewind",
             "archive",
+            "abort",
             "check",
             "eval",
             "review",
@@ -1232,8 +1436,8 @@ def main() -> int:
     )
     parser.add_argument("--cwd", type=Path, default=Path.cwd())
     parser.add_argument("--args", default="{}", help="JSON action arguments; adapter input is sent through stdin")
+    parser.add_argument("--lock-wait", type=float, help="Maximum seconds to wait for the task lock")
     options = parser.parse_args()
-    import signal
 
     def interrupted(_signal: int, _frame: Any) -> None:
         raise KeyboardInterrupt("SDLC command interrupted")
@@ -1244,16 +1448,30 @@ def main() -> int:
         cwd = workspace_root(tool_cwd)
         args = json.loads(options.args)
         require(isinstance(args, dict), "Action arguments must be an object")
-        resolve_context(
-            cwd, args, create=options.action in ("init", "metric") or not os.environ.get("SDLC_HOME", "").strip()
-        )
-        with locked(cwd):
-            result = execute(cwd, options.action, args, tool_cwd=tool_cwd)
+        wait = options.lock_wait
+        require(wait is None or math.isfinite(wait) and wait >= 0, "Lock wait must be finite and nonnegative")
+        action = options.action
+        project_action = action in ("init", "metric")
+        resolve_context(cwd, args, create=project_action)
+        # The guard always follows the worktree. A stale inherited selector may
+        # neither keep a task alive nor redirect a command to its successor.
+        inherited = os.environ.get("SDLC_RECORD_ID", "").strip()
+        if inherited and "recordId" not in args and _RECORD is not None and action != "guard":
+            require(inherited == _RECORD.name, "Record does not match the active task in this worktree")
+        if action == "guard" or (_RECORD is None and not project_action):
+            result = execute(cwd, action, args, tool_cwd=tool_cwd)
+        else:
+            selected = _RECORD
+            with locked(_PROJECT if project_action else selected, wait):
+                # A queued command may have been overtaken by init, archive or abort.
+                select_record(cwd, args)
+                if not project_action and _RECORD != selected:
+                    require(action == "turn" and _RECORD is None, "Active task changed while waiting for the lock")
+                elif not project_action and not selected.exists():
+                    restore_abort(selected, confined(_PROJECT, "aborted/" + selected.name))
+                result = execute(cwd, action, args, tool_cwd=tool_cwd)
         print(json.dumps(result, ensure_ascii=False))
-        if (
-            options.action in ("check", "eval", "review", "deploy")
-            and result.get("receipts", {}).get(options.action, {}).get("passed") is not True
-        ):
+        if options.action in EVIDENCE and result.get("receipts", {}).get(options.action, {}).get("passed") is not True:
             return 1
         return 0
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:

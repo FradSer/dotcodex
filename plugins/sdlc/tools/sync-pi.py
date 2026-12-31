@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 from pathlib import Path
 
 
@@ -26,6 +27,8 @@ def main() -> int:
         for path in (source / folder).iterdir():
             if path.is_file():
                 text = transform(path.read_text())
+                if path.name == "sdlc.py" and not re.search(r"""^ASSETS\s*=.+/ ["']templates["']""", text, re.M):
+                    raise SystemExit(f"Cannot resolve the Pi template directory in {path}")
                 mapping[target / destination / path.name] = text
     for path, text in mapping.items():
         if args.check:
