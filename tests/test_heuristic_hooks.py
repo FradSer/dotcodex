@@ -117,6 +117,51 @@ class HeuristicHooks(unittest.TestCase):
         self.send("UserPromptSubmit", prompt="自动优化排序函数")
         self.assertEqual({}, self.send("Stop", last_assistant_message="Heuristic paused — missing fixture"))
 
+    def test_automated_budget_includes_correctness_probes_before_setup(self):
+        context = self.send("UserPromptSubmit", prompt="请自动优化这个程序，最多三轮。")["hookSpecificOutput"][
+            "additionalContext"
+        ]
+        self.assertIn("repeated events", context)
+        self.assertIn("correctness", context)
+
+    def test_prevent_unmeasured_candidate_execution_during_search(self):
+        def check(command):
+            return self.send("PreToolUse", tool_name="Bash", tool_input={"command": command})
+
+        probe = (
+            "cd /tmp && python3 - << 'PY'\n"
+            "for option in proposals:\n    exec(compile(option['source'], 'candidate', 'exec'), {})\nPY"
+        )
+        self.assertEqual(check(probe), {})
+        self.send("UserPromptSubmit", prompt="请自动优化这个程序")
+        self.assertIn("deny", str(check(probe)))
+        self.begin()
+        for cmd in (
+            probe,
+            "python3 -B -c \"exec(proposal['source'], namespace)\"",
+            "python3 judge.py trial-2.py train",
+            "python3 -B judge.py baseline.py holdout",
+        ):
+            with self.subTest(cmd=cmd):
+                blocked = check(cmd)["hookSpecificOutput"]
+                self.assertEqual(blocked["permissionDecision"], "deny")
+                self.assertIn("auto", blocked["permissionDecisionReason"])
+        for cmd in (
+            "python3 judge.py baseline.py train",
+            "python3 evolve.py --lab run auto spec.json baseline.py judge.py propose.py",
+            "python3 - <<'PY'\ncompile(proposal['source'], 'candidate', 'exec')\nPY",
+            "cat > judge.py <<'PY'\nexec(option['source'], {})\nPY",
+            "cat > script.sh <<'SH'\npython3 judge.py baseline.py holdout\nSH",
+            "python3 -c 'import json; print(json.load(open(\"spec.json\")))'",
+        ):
+            self.assertEqual({}, check(cmd), cmd)
+        self.advance(1, "promoted")
+        self.assertEqual({}, check("python3 verify.py winner.py"))
+        self.assertEqual({}, check("python3 -c \"exec(export['source'], {})\""))
+        self.assertIn("deny", str(check("python3 judge.py winner.py holdout")))
+        self.send("Stop")
+        self.assertEqual({}, check(probe))
+
     def test_reuse_hints_are_scoped_to_successful_local_goals(self):
         self.begin()
         self.advance(2, "promoted")
@@ -369,6 +414,53 @@ class HeuristicHooks(unittest.TestCase):
         self.send("Stop")
         self.event.update(turn_id="third")
         self.assertNotIn("verified", str(self.observe()))
+
+    def test_observe_ignores_test_entrypoints_written_in_a_here_document(self):
+        self.observe()
+        self.change()
+        command = (
+            "cat >> test_items.py <<'PY'\nif __name__ == '__main__':\n    unittest.main()\nPY\n"
+            "cat > checks.sh <<EOF\npython3 -m unittest test_items\nEOF"
+        )
+        args = dict(tool_name="Bash", tool_input={"command": command}, tool_use_id="write")
+        self.send("PreToolUse", **args)
+        result = subprocess.run(["/bin/sh", "-c", command], cwd=self.root, capture_output=True, text=True, check=True)
+        self.send("PostToolUse", **args, tool_response=result.stdout + result.stderr)
+        self.run_suite(True, "cat <<'EOF'\ncd /tmp\nEOF\npython3 -m unittest discover -v 2>&1 | tail -4")
+        self.send("Stop")
+        self.event.update(session_id="new")
+        hint = str(self.observe())
+        self.assertIn('"outcome": "verified"', hint)
+        self.assertNotIn("unknown", hint)
+
+    def test_observe_test_transcripts_are_not_test_commands(self):
+        self.observe()
+        self.change()
+        suite = subprocess.run(
+            ["python3", "-B", "-m", "unittest"], cwd=self.root, text=True, capture_output=True, check=True
+        )
+        (self.root / "service.py").write_text("def save_item(): return 0\n")
+        command = "cat > notes.txt <<'EOF'\npython3 -m unittest\nEOF\ncat <<'OUTPUT'\n" + suite.stderr + "OUTPUT"
+        args = dict(tool_name="Bash", tool_input={"command": command}, tool_use_id="show")
+        self.send("PreToolUse", **args)
+        result = subprocess.run(["/bin/sh", "-c", command], cwd=self.root, capture_output=True, text=True, check=True)
+        self.send("PostToolUse", **args, tool_response=result.stdout)
+        self.send("Stop")
+        self.event.update(session_id="new")
+        self.assertIn('"outcome": "uncertain"', str(self.observe()))
+
+    def test_observe_ignores_a_command_in_multiline_text(self):
+        self.observe()
+        self.change()
+        command = "printf '%s' 'Usage\npython3 -m unittest test_items\n' > notes.txt"
+        args = dict(tool_name="Bash", tool_input={"command": command}, tool_use_id="notes")
+        self.send("PreToolUse", **args)
+        result = subprocess.run(["/bin/sh", "-c", command], cwd=self.root, capture_output=True, text=True, check=True)
+        self.send("PostToolUse", **args, tool_response=result.stdout)
+        self.run_suite()
+        self.send("Stop")
+        self.event.update(session_id="fresh")
+        self.assertIn('"outcome": "verified"', str(self.observe()))
 
     def test_observe_remembers_a_failure_before_a_version_check(self):
         self.observe()

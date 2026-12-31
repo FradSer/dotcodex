@@ -17,6 +17,10 @@ Resolve `runner` to the absolute path of [scripts/evolve.py](scripts/evolve.py) 
 
 ## Prepare the experiment
 
+Keep the requested unit, aggregation and denominator. A count includes every occurrence, even a repeat, unless the user asks for distinct events. Before freezing the judge, check its instrumentation against an input with a known count. If the requested quantity cannot be measured, report the limitation before searching.
+
+Every candidate execution counts against the budget, including a correctness check or a smoke test. During setup inspect proposed source as text or parse its syntax. Do not import, execute or probe proposals. Run them only through `auto` or `trial`. After acceptance, check the exported program against independent project tests.
+
 Create these inputs yourself. The user only supplies a goal and any constraints. The interface below is sufficient to run the experiment. Read implementation files only when needed to resolve a problem.
 
 - A JSON specification requires `space`, `topic`, `run`, `goal`, `metric`, `direction` (`min` or `max`), `protocol`, `max_trials` and `timeout` in seconds. Add `guards` as a list of mandatory check names, a numeric `min_gain` and a `target` when known. Use stable lowercase IDs and version the protocol. For a small local task default to three trials and 30 seconds per subprocess, respecting tighter user limits. The runner allows at most 32 trials.

@@ -10,6 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/decide/scripts"))
+import commands
 import observe
 from memory import active_experiment
 
@@ -151,12 +152,24 @@ def start(payload, root, marker, history, token, relative):
                 "Use one lab only. Stop after the first terminal result even with budget left. "
                 "Never open a second lab or adjust the target after seeing results. "
                 "For new work prepare the inputs yourself and use the auto runner in this turn. "
-                "Measure every candidate only through auto or trial. No separate pilot runs, grid search, "
-                "parameter sweeps or candidate benchmarks outside the trial budget. During setup test only "
+                "Preserve the requested metric and units. Count repeated events every time unless explicitly "
+                "asked for distinct events. Every candidate execution, even a correctness check, costs a trial. "
+                "Use only auto or trial. No separate pilot runs, grid search, parameter sweeps or candidate "
+                "benchmarks. Inspect generated source statically without invoking it. During setup test only "
                 "the baseline on train. Only the runner may evaluate holdout, even for the baseline. "
                 "Respect the user's intent, permissions, budget and stop requests. "
                 "For advice, missing prerequisites or a blocker, skip execution and include 'Heuristic paused' in the reply."
             ),
+        }
+    }
+
+
+def deny(reason: str) -> dict:
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason,
         }
     }
 
@@ -191,16 +204,20 @@ def handle(payload):
             and payload.get("tool_name")
             in ("mcp__heuristic__start", "mcp__heuristic__record", "mcp__heuristic__finish")
         ):
-            return {
-                "hookSpecificOutput": {
-                    "hookEventName": "PreToolUse",
-                    "permissionDecision": "deny",
-                    "permissionDecisionReason": (
-                        "Observe saves project evidence automatically at Stop. Do not retry or write trial records. "
-                        "Finish the requested development work."
-                    ),
-                }
-            }
+            return deny(
+                "Observe saves project evidence automatically at Stop. Do not retry or write trial records. "
+                "Finish the requested development work."
+            )
+        if event == "PreToolUse" and "before" not in active and payload.get("tool_name") == "Bash":
+            lab = root / relative
+            state = safe_data(lab / "state.json") if lab.resolve() == lab else {}
+            if commands.outside_trial(
+                payload.get("tool_input", {}).get("command", ""), state.get("status") == "promoted"
+            ):
+                return deny(
+                    "Use auto or trial for every candidate execution, including correctness checks. "
+                    "Only the runner may evaluate holdout. Review proposals as text or check syntax without running them."
+                )
         if "before" in active and observe.tested(payload, root, active):
             marker.write_text(json.dumps(active))
         return {}

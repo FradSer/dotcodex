@@ -12,6 +12,7 @@ Feature: Heuristic decision support
     But changed references, other projects, discussions and canceled work cannot authorize reuse
     And tests missing or preceding the last change leave the outcome uncertain
     And a test command at the end of a shell script can report a failing then passing suite through tail
+    But writing commands as quoted data or a here-document cannot supply a test result or shadow a real test
     And a trailing command cannot conceal a failed suite or verify edits after a passing suite
     And checks followed by arbitrary diagnostics require matching source fingerprints before and after the same tool call
     And a fingerprint cannot be reused for a different command or turn
@@ -95,6 +96,10 @@ Feature: Heuristic decision support
     Then Codex receives the installed evolution workflow and a private lab identifier
     And one premature stop before setup can prompt Codex to complete setup
     And the runner refuses a second lab for that request even if the first one stopped early
+    And the prompt preserves the requested metric and counts correctness probes against the budget
+    And before acceptance the host blocks inline Python execution of generated proposals outside the runner
+    And a direct Python judge invocation on reserved data stays blocked after the run closes
+    But writing the judge, checking syntax, running the baseline or reviewing an accepted export remains possible
     And a new request or an interrupt releases the restriction for that thread
     But a discussion, a blocker, no progress or cancellation cannot cause repeated reminders
     And hooks never run project code or persist the prompt

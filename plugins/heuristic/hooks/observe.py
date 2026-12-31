@@ -7,6 +7,7 @@ import re
 import shlex
 from pathlib import Path
 
+import commands
 from observations import DEFAULT_DB, observation_key, project_key, recent_observations, record_observation, set_feedback
 
 DEVELOPMENT = re.compile(
@@ -33,7 +34,7 @@ SYMBOL = re.compile(
 TEST = re.compile(
     r"^(?:uv run (?:--locked )?)?"
     r"(?:(?:python(?:3(?:\.\d+)?)? +(?:-(?:[BIS]+|X +dev|W +[\w.:]+) +)*-m +)?(unittest|pytest)|"
-    r"(swift|cargo|go|npm|pnpm) +test)\b[^;|\n&`]*?(?:2>&1)?\s*(?:\|\s*tail(?: +-n)? +-?\d+)?$"
+    r"(swift|cargo|go|npm|pnpm) +test)(?=\s|$)[^;|\n&`]*?(?:2>&1)?\s*(?:\|\s*tail(?: +-n)? +-?\d+)?$"
 )
 DIAGNOSTIC = re.compile(
     r"git (?:status(?: --short| --porcelain| -s)?|diff --(?:stat|check|name-only))|"
@@ -222,7 +223,7 @@ def tested(payload, root, active):
     command = payload.get("tool_input", {}).get("command", "").strip()
     # A combined edit and test often ends with a piped test command. Require
     # the suite's summary even if the shell reports a successful tail.
-    parts = re.split(r"\n|&&|;", command)
+    parts = [line for line, _ in commands.statements(command)]
     # Earlier failures remain informative, but later edits might invalidate a pass.
     for index in reversed(range(len(parts))):
         match = TEST.fullmatch(parts[index].strip())
