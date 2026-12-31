@@ -83,6 +83,15 @@ Feature: Heuristic decision support
     And the run preserves the baseline, candidate snapshots and measured outcomes
     And edits to the judge or current best block further trials
 
+  Scenario: Recover when an automatic proposal script remains broken
+    Given an authorized experiment has remaining trials and its generator crashes before selecting a candidate
+    When the same frozen generator still fails after a restart
+    Then the CLI reports the remaining budget and a same-lab trial command without copying the generator log
+    And the Stop continuation describes the same recovery path without an open-ended retry loop
+    And the agent can submit a fresh proposal through trial without replacing the frozen generator
+    And the original measurements, guards, budget and single reserved comparison still apply
+    But changed evaluation inputs cannot be bypassed by switching to trial
+
   Scenario: Promote a reusable program only after fresh evaluation
     Given the training phase has produced a better program
     When the user finalizes the run

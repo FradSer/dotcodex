@@ -238,6 +238,17 @@ def trial(args, spec, state, option, code):
         finalize(lab, spec, state)
 
 
+def proposal_error(exc: Exception) -> str:
+    """Identify a failed generator without relaying its stderr or command arguments."""
+    if not isinstance(exc, subprocess.CalledProcessError):
+        return type(exc).__name__
+    status = f"signal {-exc.returncode}" if exc.returncode < 0 else f"exit {exc.returncode}"
+    name = (exc.stderr or b"").rstrip().rsplit(b"\n", 1)[-1].partition(b":")[0]
+    if name in {b"KeyError", b"IndexError", b"NameError", b"SyntaxError", b"TypeError", b"ValueError"}:
+        return f"{status}, {name.decode()}"
+    return status
+
+
 def propose(args, spec, state):
     """Give the reviewed local generator only the current training context."""
     lab = args.lab
@@ -259,7 +270,15 @@ def propose(args, spec, state):
         candidates = json.loads(reply.stdout)
         validate(PROPOSALS, candidates)
     except (subprocess.SubprocessError, ValueError, RecursionError) as exc:
-        raise ValueError(f"Proposal failed ({exc}). Check the generator before resuming.") from exc
+        verify(lab, state)
+        remaining = context["remaining"]
+        raise ValueError(
+            f"Proposal failed ({proposal_error(exc)}). No candidate selected. "
+            f"{remaining} trial{'s' if remaining != 1 else ''} remaining. Check status. "
+            "For a transient failure resume with auto once. If the generator remains broken and work is authorized, "
+            "use trial OPTION SOURCE in this active lab for the remaining attempts. Prepare inputs outside the lab. "
+            "Keep the generator and evaluation files unchanged."
+        ) from exc
     verify(lab, state)
     seen = {item["sha256"] for item in (state["baseline"], *state["trials"])}
     fresh = [c for c in candidates if hashlib.sha256(c["source"].encode()).hexdigest() not in seen]

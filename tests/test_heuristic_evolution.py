@@ -144,6 +144,40 @@ else:
         self.assertFalse((self.lab / "winner.py").exists())
         self.assertEqual(result, self.command("auto"))
 
+    def test_persistent_proposal_error_keeps_the_same_lab_available_to_trial(self):
+        self.write("judge.py", COUNTING_JUDGE)
+        generator = """
+if data["trials"]:
+    print("PrivateGeneratorLog", file=sys.stderr)
+    raise KeyError("PrivateSource")
+print(json.dumps([edit("first", 2, 75)]))
+"""
+        first = self.auto(generator, success=False)
+        state = self.command("status")
+        ledger = self.db.read_bytes()
+        self.assertEqual(state["status"], "active")
+        self.assertNotIn("pending", state)
+        self.assertEqual([t["value"] for t in state["trials"]], [2])
+        for failure in (first, self.command("auto", success=False)):
+            self.assertIn("KeyError", failure)
+            self.assertIn("2 trials remaining", failure)
+            self.assertIn("trial OPTION SOURCE", failure)
+            self.assertNotIn("Private", failure)
+        self.assertEqual(self.command("status"), state)
+        self.assertEqual(self.db.read_bytes(), ledger)
+        self.assertFalse((self.root / "holdout-count").exists())
+        self.write("run/propose.py", "raise RuntimeError()")
+        self.assertIn("changed", self.trial("bypass", "def score(split): return 5", success=False))
+        self.write("run/propose.py", PROPOSER + generator)
+        self.trial("regress", "def score(split): return 12")
+        final = self.trial("recover", "def score(split): return 4")
+        self.assertEqual([t["status"] for t in final["trials"]], ["keep", "discard", "keep"])
+        self.assertEqual(final["trials"][0], state["trials"][0])
+        self.assertEqual(final["status"], "promoted")
+        self.assertEqual(final, self.command("auto"))
+        self.assertEqual((self.root / "holdout-count").read_text(), "..")
+        self.assertEqual((self.lab / "propose.py").read_text(), PROPOSER + generator)
+
     def test_automatic_recovery_reuses_saved_result_when_record_fails(self):
         self.write(
             "judge.py",

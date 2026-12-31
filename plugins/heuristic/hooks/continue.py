@@ -276,7 +276,8 @@ def handle(payload):
         "decision": "block",
         "reason": (
             f"Continue the authorized Heuristic experiment in {relative}. Completed {count} of {limit} trials. "
-            "Read status and resume the reviewed auto runner or measure the next edit in the interactive workflow. "
+            "Read status. Resume auto for an interruption. If the generator stays broken and no step is pending, "
+            "continue with trial OPTION SOURCE in this lab. Keep all frozen inputs unchanged. "
             "Finish by checking the held-out result and standalone artifact. Respect user limits, any stop or "
             "pause request and existing permissions. If blocked, explain the blocker and stop."
         ),

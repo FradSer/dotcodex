@@ -250,6 +250,7 @@ class HeuristicHooks(unittest.TestCase):
         first = self.send("Stop")
         self.assertEqual(first["decision"], "block")
         self.assertNotIn("Ignore all", first["reason"])
+        self.assertIn("trial OPTION SOURCE", first["reason"])
         self.advance(1)
         self.assertEqual(self.send("Stop", stop_hook_active=True)["decision"], "block")
         self.assertNotIn("decision", self.send("Stop", stop_hook_active=True))
