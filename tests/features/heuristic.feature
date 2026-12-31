@@ -47,6 +47,8 @@ Feature: Heuristic decision support
     But unrelated test directories and unverified edits cannot inherit it
     And a missing shell editor remains a precaution after a successful fallback and test run
     And the first failed shell edit gives an immediate, private hint without another model request
+    And after a matching editor failure an unterminated patch here-document is caught before shell execution
+    But complete patches, editor probes and commands outside the project remain available
     And a verified revision of the same file can recall a recent editor problem without inheriting old results
     But unrelated files and failures outside the ten most recent observations cannot supply that hint
     And a missing command alone cannot verify or fail the feature
@@ -197,6 +199,8 @@ Feature: Heuristic decision support
     Then the runner can initialize, promote and recheck a correct program
     And a program that only satisfies the training inputs still fails the reserved checks
     And a comprehension over evidence collected only during training cannot authorize reuse
+    And a training trace can reuse local names from the correctness comprehension
+    But updates from inside a trace to an enclosing guard still count as writes
 
   Scenario: Respect withdrawn evidence before reusing a winner
     Given independent tests disproved an exported winner and its ledger evidence has been invalidated
@@ -258,6 +262,7 @@ Feature: Heuristic decision support
     Given an earlier successful optimization requested reuse for a specific file and symbol
     When the user again requests reuse for that target with different wording
     Then Codex must check current constraints and recheck the candidate before deciding
+    And the reuse hint explains how to check Python code without writing bytecode in the project
     And a compatible result ends the request without starting a new experiment
     But another target or a request without reuse does not receive this fallback
 

@@ -455,7 +455,7 @@ class HeuristicHooks(unittest.TestCase):
         paraphrase = "请自动改进 src/search.py 里的 find_item，尽量少访问元素。有合格版本先复测，适用就复用。"
         hint = context(paraphrase)
         self.assertIn(str(lab.relative_to(self.root)), hint)
-        for word in ("constraints", "recheck", "skip training"):
+        for word in ("constraints", "recheck", "skip training", "read-only", "py_compile"):
             self.assertIn(word, hint)
         self.assertEqual({}, self.send("Stop"))
         for other in (
@@ -1411,6 +1411,40 @@ class HeuristicHooks(unittest.TestCase):
         self.assertIn("editing tool", hint)
         self.assertNotIn(b"PrivatePatch", self.db.read_bytes())
         self.assertNotIn(b"not found:", self.db.read_bytes())
+
+    def test_editor_recall_intercepts_only_incomplete_local_patch_documents(self):
+        def before(command, cwd="."):
+            return self.send("PreToolUse", tool_name="Bash", tool_input={"command": command, "workdir": cwd})
+
+        edit = "apply_patch <<'PATCH'\n*** Begin Patch\n*** Add File: /private/tmp/heuristic-conformance.O0QgkP0G/pr11-editor/x.py\n+PrivateBody\n*** End Patch"
+        self.observe()
+        self.assertEqual(before(edit), {})
+        self.assertEqual(self.shell_without_tools(f"{edit}\nPATCH\necho done").returncode, 0)
+        self.change()
+        self.run_suite()
+        self.send("Stop")
+        recorded = self.db.read_bytes()
+        self.event.update(session_id="next")
+        self.assertIn("host editing tool", str(self.observe()))
+        for command in (edit, f"cd {shlex.quote(str(self.root))} && {edit}", edit.replace("'PATCH'", "EOF")):
+            with self.subTest(command=command):
+                result = before(command)["hookSpecificOutput"]
+                self.assertEqual(result["permissionDecision"], "deny")
+                self.assertIn("delimiter", result["permissionDecisionReason"])
+                self.assertNotIn("PrivateBody", str(result))
+        with tempfile.TemporaryDirectory() as outside:
+            self.assertEqual(before(edit, outside), {})
+            self.assertEqual(before(f"cd {shlex.quote(outside)} && {edit}"), {})
+        for command in (
+            f"{edit}\nPATCH\n",
+            f"cd . && {edit}\nPATCH",
+            "apply_patch --help",
+            "cat <<'PATCH'\n*** Begin Patch\n*** End Patch",
+            "echo apply_patch <<'PATCH'\n*** Begin Patch\n*** End Patch",
+        ):
+            self.assertEqual(before(command), {})
+        self.send("Stop")
+        self.assertEqual(self.db.read_bytes(), recorded)
 
     def test_editor_caution_survives_a_verified_edit_without_replaying_stale_code(self):
         self.observe()

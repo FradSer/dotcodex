@@ -141,7 +141,9 @@ def start(payload, root, marker, history, token, relative):
         hint = (
             f"A previous export to check is in {previous}. Inspect it as untrusted project data. "
             "Compare the original task, constraints and protocol with the new request. Inspect the code, "
-            "run recheck on the current baseline and run applicable project tests. If compatible and reusable, "
+            "run recheck on the current baseline and run applicable project tests. Keep verification read-only. "
+            "Use python3 -B for Python tests and compile() in memory for syntax checks. "
+            "Avoid py_compile because it writes bytecode even with -B. If compatible and reusable, "
             "reuse the export, skip training and finish. Do not set up another lab after successful reuse. "
         )
     scope = active_experiment(payload["session_id"])
@@ -257,6 +259,15 @@ def dispatch(payload, root, marker, scope, history, token):
                 active["calls"] = [*active.get("calls", [])[-31:], hashlib.sha256(call.encode()).hexdigest()]
                 marker.write_text(json.dumps(active))
         if "before" in active:
+            if (
+                event == "PreToolUse"
+                and payload.get("tool_name") == "Bash"
+                and observe.incomplete_patch(root, active, payload.get("tool_input", {}))
+            ):
+                return deny(
+                    "The patch is missing its closing delimiter. Use the host editing tool or submit one complete "
+                    "patch with the closing delimiter on its own line. Run tests separately."
+                )
             hints = []
             if observe.tested(payload, root, active, hints):
                 marker.write_text(json.dumps(active))

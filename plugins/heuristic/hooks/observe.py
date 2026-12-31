@@ -76,6 +76,7 @@ MISSING_EXIT = re.compile(r"(?im)(?:^(?:exit|status|rc)[=: ]+127|\[exit=127\])\s
 EDITOR_HINT = (
     "The shell previously could not find apply_patch. Use the host editing tool if available. "
     "Do not retry that shell command unless the environment has changed. "
+    "Keep a patch in its own call. Close a here-document with its delimiter on a separate line. "
 )
 
 
@@ -180,6 +181,7 @@ def recall(root, prompt, files, active):
             for path, origin in fingerprints(sources).items():
                 active.setdefault("discovery", {}).setdefault(path, origin)
         if any(hint for _, _, _, hint in matches):
+            active["editor_warning"] = True
             context += EDITOR_HINT
         summaries = [row for _, row, _, _ in matches]
         if any("shell command unavailable" in row["earlier_errors"] for row in summaries):
@@ -272,6 +274,22 @@ def local_directory(root: Path, workdir: str, preceding: list[str]) -> Path | No
         if not cwd.is_dir():
             return None
     return project_path(root, cwd)
+
+
+def incomplete_patch(root: Path, active: dict, tool: dict) -> bool:
+    """Catch a truncated local patch that would fall back to a known missing shell editor."""
+    if not active.get("editor_warning") and "shell editor unavailable" not in active["failures"]:
+        return False
+    header, _, body = tool.get("command", "").strip().partition("\n")
+    if not body.startswith("*** Begin Patch\n"):
+        return False
+    parts = [part.strip() for part, _ in commands.statements(header)]
+    if not parts or len(parts) > 2 or (len(parts) == 2 and not parts[0].startswith("cd ")):
+        return False
+    match = re.fullmatch(r"""apply_patch\s+<<\s*(['"]?)(\w+)\1""", parts[-1])
+    if not match or match[2] in body.splitlines():
+        return False
+    return local_directory(root, tool.get("workdir") or ".", parts[:-1]) is not None
 
 
 def test_scope(root: Path, workdir: str, preceding: list[str], match: re.Match) -> tuple[Path, str] | None:

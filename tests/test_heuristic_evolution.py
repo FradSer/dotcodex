@@ -885,6 +885,54 @@ value = runpy""",
         self.assertFalse(state["holdout"]["candidate"]["checks"]["bounds"])
         self.assertFalse((self.lab / "winner.py").exists())
 
+    def test_training_trace_can_reuse_the_guard_comprehension_variable(self):
+        self.spec["target"] = 5
+        judge = SELECT_CASES_JUDGE.replace("return {", "result = {").replace(
+            "\n\nprint(",
+            '\n    if split == "train":\n        result["trace"] = str([case for case in cases])\n'
+            "    return result\n\nprint(",
+        )
+        self.write("judge.py", judge)
+        self.init()
+        state = self.trial("correct", "def score(case): return 5")
+        self.assertEqual(state["status"], "promoted")
+        self.assertTrue(self.command("recheck", "baseline.py")["reusable"])
+
+    def test_guard_comprehension_shadows_outer_names_only_after_its_input(self):
+        judge = SELECT_CASES_JUDGE.replace("cases = train_cases", "cases = train_cases\n        case = 3")
+        self.write("judge.py", judge)
+        self.init()
+
+    def test_nested_trace_targets_cannot_overwrite_guard_names(self):
+        judge = SELECT_CASES_JUDGE.replace(
+            "    return {",
+            """    if split == "train":
+        trace = {i: {v for v in case} for i, case in enumerate([cases])}
+        debug = list(failures.append(case) for case in cases for failures in [[]])
+    return {""",
+        )
+        self.write("judge.py", judge)
+        self.init()
+
+    def test_trace_comprehension_cannot_hide_writes_to_enclosing_guard(self):
+        self.write("spec.json", self.spec)
+        for action in (
+            "[violations.append(x) for x in [value]]",
+            "[(violations := [x]) for x in [value]]",
+            "[v for v in [value] if violations.append(v)]",
+            "[None for violations[:] in [[value]]]",
+        ):
+            with self.subTest(action=action):
+                judge = SPLIT_JUDGE.replace("violations.append(value)", action)
+                self.write(
+                    "judge.py", judge.replace("not violations", "not any(violations for violations in violations)")
+                )
+                self.assertIn(
+                    "both train and holdout",
+                    self.command("init", "spec.json", "baseline.py", "judge.py", success=False),
+                )
+                self.assertFalse(self.lab.exists())
+
     def test_comprehension_does_not_hide_an_accumulator_updated_on_one_split(self):
         self.write("spec.json", self.spec)
         for update in (

@@ -4,13 +4,31 @@ import ast
 from collections.abc import Iterator
 
 _SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+_COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 
 
-def _local(node: ast.AST) -> Iterator[ast.AST]:
+def _local(node: ast.AST, bound: frozenset[str] = frozenset()) -> Iterator[ast.AST]:
+    if isinstance(node, ast.Name) and node.id in bound:
+        return
     yield node
+    if isinstance(node, _COMPREHENSIONS):
+        # Each iterable sees the preceding bindings. A target shadows the
+        # enclosing name in the filters, subsequent clauses and result.
+        for clause in node.generators:
+            yield clause
+            yield from _local(clause.iter, bound)
+            bound = bound.union(
+                n.id for n in ast.walk(clause.target) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
+            )
+            yield from _local(clause.target, bound)
+            for condition in clause.ifs:
+                yield from _local(condition, bound)
+        for value in (node.key, node.value) if isinstance(node, ast.DictComp) else (node.elt,):
+            yield from _local(value, bound)
+        return
     for child in ast.iter_child_nodes(node):
         if not isinstance(child, _SCOPES):
-            yield from _local(child)
+            yield from _local(child, bound)
 
 
 def _split_condition(test: ast.expr) -> bool:
@@ -30,14 +48,21 @@ def _split_condition(test: ast.expr) -> bool:
 def _writes(body: list[ast.stmt], selections: set[ast.Name]) -> set[str]:
     names = set()
     for statement in body:
-        for node in _local(statement):
+        visible = set(_local(statement))
+        for node in visible:
             if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) and node not in selections:
                 names.add(node.id)
-            if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Store) and isinstance(node.value, ast.Name):
-                names.add(node.value.id)
+            if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Store):
+                if isinstance(node.value, ast.Name) and node.value in visible:
+                    names.add(node.value.id)
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-                if node.func.attr in ("append", "extend", "add", "update") and isinstance(node.func.value, ast.Name):
-                    names.add(node.func.value.id)
+                receiver = node.func.value
+                if (
+                    isinstance(receiver, ast.Name)
+                    and receiver in visible
+                    and node.func.attr in ("append", "extend", "add", "update")
+                ):
+                    names.add(receiver.id)
     return names
 
 
