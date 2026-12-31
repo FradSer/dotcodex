@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import select
@@ -11,7 +12,9 @@ import unittest
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from unittest.mock import patch
 
+from plugins.sdlc.skills.sdlc.scripts import sdlc
 from tests import test_sdlc_playbook as playbook
 
 # Stop one invocation at a precise boundary without depending on process start times.
@@ -117,6 +120,55 @@ class LifecycleTests(unittest.TestCase):
         self.cli("archive", passed=False)
         self.assertEqual(original, (target / "state.json").read_bytes())
         self.assertEqual(self.task.record.name, self.cli("status")["recordId"])
+
+    @contextmanager
+    def missed_lock_creation(self) -> Iterator[None]:
+        """Reproduce the macOS open race on any runner, leaving flock and link operations real."""
+        real_open = os.open
+        missed = False
+
+        def racing_open(path: str | Path, flags: int, *args: int, **kwargs: int) -> int:
+            nonlocal missed
+            if path == "engine.flock" and flags & os.O_CREAT and not missed:
+                missed = True
+                raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), path)
+            return real_open(path, flags, *args, **kwargs)
+
+        with patch.object(os, "open", racing_open):
+            yield
+        self.assertTrue(missed)
+
+    def test_lock_creation_race_reuses_the_existing_inode(self) -> None:
+        root = self.task.base
+        lock = root / "engine.flock"
+        marker = root / "engine.lock"
+        lock.touch()
+        original = lock.stat()
+        with self.missed_lock_creation(), sdlc.locked(root, wait=0):
+            self.assertTrue(os.path.samestat(original, marker.stat()))
+        self.assertTrue(os.path.samestat(original, lock.stat()))
+        self.assertFalse(marker.exists())
+
+    def test_lock_creation_race_respects_a_live_writer(self) -> None:
+        record = Path(self.cli("init")["globalRecord"])
+        with self.paused("execute", "turn", TURN):
+            with self.missed_lock_creation(), self.assertRaisesRegex(ValueError, "holds the task lock"):
+                with sdlc.locked(record, wait=0):
+                    self.fail("Entered the active writer's critical section")
+            self.assertTrue((record / "engine.lock").samefile(record / "engine.flock"))
+
+    def test_lock_creation_retry_cannot_replace_a_missing_file_or_follow_a_symlink(self) -> None:
+        root = self.task.base
+        lock = root / "engine.flock"
+        with self.missed_lock_creation(), self.assertRaises(FileNotFoundError), sdlc.locked(root, wait=0):
+            self.fail("Created a replacement lock")
+        self.assertFalse(lock.exists())
+        lock.symlink_to(self.task.policy)
+        with self.missed_lock_creation(), self.assertRaises(OSError) as error, sdlc.locked(root, wait=0):
+            self.fail("Followed a symbolic link")
+        self.assertEqual(errno.ELOOP, error.exception.errno)
+        self.assertTrue(lock.is_symlink())
+        self.assertFalse((root / "engine.lock").exists())
 
     def test_killed_writer_is_recoverable_without_removing_a_live_pi_lock(self) -> None:
         record = Path(self.cli("init")["globalRecord"])

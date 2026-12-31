@@ -560,7 +560,13 @@ def locked(root: Path, wait: float | None = None) -> Iterator[None]:
     busy = "Another SDLC writer holds the task lock"
     directory = lock_directory(root)
     try:
-        fd = os.open("engine.flock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=directory)
+        flags = os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
+        try:
+            fd = os.open("engine.flock", flags | os.O_CREAT, 0o600, dir_fd=directory)
+        except FileNotFoundError:
+            # Concurrent creation on macOS can report ENOENT to a second opener.
+            # Join the existing writer's inode only if its lock file now exists.
+            fd = os.open("engine.flock", flags, dir_fd=directory)
         try:
             require(stat.S_ISREG(os.fstat(fd).st_mode), "Unsafe SDLC lock")
             while True:
