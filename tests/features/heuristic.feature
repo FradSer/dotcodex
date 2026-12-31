@@ -35,6 +35,9 @@ Feature: Heuristic decision support
     And after a clean rerun updates that test file the next request still gets the warning
     And a new verified sibling test can preserve the warning from its unchanged neighbor
     But unrelated test directories and unverified edits cannot inherit it
+    And a missing shell editor remains a precaution after a successful fallback and test run
+    And a missing command alone cannot verify or fail the feature
+    But private command names, printed diagnostics and failures outside the project are not learned
     But the new observation does not report that error as its own or reuse obsolete file references
     And Python diagnostic runs count but a separate working copy cannot verify or fail the project
     And an explicit test path outside the project cannot supply a passing check

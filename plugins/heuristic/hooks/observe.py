@@ -54,6 +54,10 @@ ERROR = re.compile(
     r"\b(AssertionError|ImportError|ModuleNotFoundError|AttributeError|ValueError|KeyError|TypeError|"
     r"IntegrityError|OperationalError|NameError|SyntaxError|IndexError|FileNotFoundError|RuntimeError)\b"
 )
+MISSING = re.compile(
+    r"(?m)^(?:/[^:\n]*/)?(?:zsh|bash|sh|dash):(?: *(?:line )?\d+:)? "
+    r"(?:command not found: ([\w.-]+)|([\w.-]+): (?:command )?not found)(?: *\[exit=127\])? *$"
+)
 
 
 def digest(data):
@@ -137,6 +141,13 @@ def recall(root, prompt, files, active):
         for _, _, sources in matches:
             for path, origin in fingerprints(sources).items():
                 active.setdefault("discovery", {}).setdefault(path, origin)
+        if any("shell editor unavailable" in row["earlier_errors"] for _, row, _ in matches):
+            context += (
+                "The shell previously could not find apply_patch. Use the host editing tool if available. "
+                "Do not retry that shell command unless the environment has changed. "
+            )
+        if any("shell command unavailable" in row["earlier_errors"] for _, row, _ in matches):
+            context += "A previous shell command was unavailable. Check local tools before relying on them. "
         if "discovery" in active or any("discovery failed" in row["earlier_errors"] for _, row, _ in matches):
             context += (
                 "Earlier test discovery failed. Keep existing regression tests runnable while adding coverage. "
@@ -193,8 +204,7 @@ def scope_key(cwd: Path, runner: str, targets: list[str]) -> str:
     return digest(json.dumps([str(cwd), runner, targets]).encode())
 
 
-def test_scope(root: Path, workdir: str, preceding: list[str], match: re.Match) -> tuple[Path, str] | None:
-    """Identify the local suite without executing or persisting a shell command."""
+def local_directory(root: Path, workdir: str, preceding: list[str]) -> Path | None:
     cwd = root / workdir
     for part in preceding:
         if not re.match(r"^\s*cd(?:\s|$)", part):
@@ -204,7 +214,13 @@ def test_scope(root: Path, workdir: str, preceding: list[str], match: re.Match) 
             return None
         cwd /= args[1]
     cwd = cwd.resolve()
-    if not cwd.is_relative_to(root):
+    return cwd if cwd.is_relative_to(root) else None
+
+
+def test_scope(root: Path, workdir: str, preceding: list[str], match: re.Match) -> tuple[Path, str] | None:
+    """Identify the local suite without executing or persisting a shell command."""
+    cwd = local_directory(root, workdir, preceding)
+    if cwd is None:
         return None
     runner = match[1] or match[2]
     suffix = match[0][match.end(1 if match[1] else 2) :]
@@ -243,21 +259,38 @@ def covered_tests(active: dict, cwd: Path, scope: str, output: str, count: int) 
         groups[scope] = sorted(ids)
 
 
+def missing_commands(root: Path, workdir: str, parts: list[str], output: str) -> dict[int, str]:
+    """Match shell diagnostics to local invocations. Only fixed categories may enter memory."""
+    names = {a or b for a, b in MISSING.findall(output)}
+    missing = {}
+    for index, part in enumerate(parts):
+        program = re.match(r"\s*([\w.-]+)(?=\s|$)", part)
+        if program and program[1] in names and local_directory(root, workdir, parts[:index]):
+            missing[index] = "shell editor unavailable" if program[1] == "apply_patch" else "shell command unavailable"
+    return missing
+
+
 def tested(payload, root, active):
     command = payload.get("tool_input", {}).get("command", "").strip()
     # A combined edit and test often ends with a piped test command. Require
     # the suite's summary even if the shell reports a successful tail.
     parts = [line for line, _ in commands.statements(command)]
+    workdir = payload["tool_input"].get("workdir") or "."
+    output = payload.get("tool_response")
+    missing = {}
+    if payload["hook_event_name"] == "PostToolUse" and isinstance(output, str) and "not found" in output:
+        missing = missing_commands(root, workdir, parts, output)
+        if missing:
+            active["failures"] = sorted(set(active["failures"]).union(missing.values()))[:16]
     # Earlier failures remain informative, but later edits might invalidate a pass.
     suites = [(i, m) for i, part in enumerate(parts) if (m := TEST.fullmatch(part.strip()))]
     if not suites:
-        return
+        return bool(missing)
     index, match = suites[-1]
     final = all(DIAGNOSTIC.fullmatch(part.strip()) for part in parts[index + 1 :] if part.strip())
-    workdir = payload["tool_input"].get("workdir") or "."
     local = test_scope(root, workdir, parts[:index], match)
     if not local:
-        return
+        return bool(missing)
     # Pair compound commands by call, directory and command digest. Never save shell text.
     call = digest(json.dumps([payload.get("tool_use_id"), workdir, command]).encode())
     if payload["hook_event_name"] == "PreToolUse":
@@ -269,7 +302,6 @@ def tested(payload, root, active):
         pending[call] = revision(snapshot(root))
         return True
     before = active.get("pending", {}).pop(call, None)
-    output = payload.get("tool_response")
     if not isinstance(output, str):
         return True
     cwd, scope = local
@@ -285,7 +317,10 @@ def tested(payload, root, active):
         return True
     summaries = len(re.findall(r"(?m)^Ran \d+ tests? in ", output))
     batch = len(suites) > 1 or summaries > 1
-    if batch:
+    if not batch and index in missing:
+        # The test runner did not start. A shell exit of 127 is not a regression.
+        passed = failed = None
+    elif batch:
         # A clean batch adds no evidence of its own. Keep any independent checks
         # on this revision. Never attribute a batch failure to just the last suite.
         if (
@@ -305,7 +340,7 @@ def tested(payload, root, active):
             output,
         )
     if not final and not before and not failed:
-        return
+        return bool(missing)
     if failed:
         categories = set(ERROR.findall(output)) or {runner + " failed"}
         if DISCOVERY_ERROR.search(output):

@@ -866,6 +866,94 @@ class HeuristicHooks(unittest.TestCase):
         self.event.update(session_id="last")
         self.assertNotIn("Earlier test discovery failed", str(self.observe()))
 
+    def shell_without_tools(self, command):
+        result = subprocess.run(
+            ["/bin/sh", "-c", command],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            env={"PATH": str(self.root / "empty"), "LC_ALL": "C"},
+            timeout=4,
+        )
+        self.assertIn("not found", result.stderr)
+        self.send(
+            "PostToolUse",
+            tool_name="Bash",
+            tool_input={"command": command},
+            tool_response=result.stdout + result.stderr,
+        )
+        return result
+
+    def test_observe_recalls_a_missing_shell_editor_after_a_successful_fallback(self):
+        self.observe()
+        command = "cd . && apply_patch <<'EOF'\nPrivatePatch\nEOF\necho done"
+        self.assertEqual(self.shell_without_tools(command).returncode, 0)
+        self.change()
+        self.run_suite()
+        self.send("Stop")
+        self.event.update(session_id="second")
+        hint = str(self.observe())
+        self.assertIn('"outcome": "verified"', hint)
+        self.assertIn("apply_patch", hint)
+        self.assertIn("editing tool", hint)
+        self.assertNotIn(b"PrivatePatch", self.db.read_bytes())
+        self.assertNotIn(b"not found:", self.db.read_bytes())
+
+    def test_missing_commands_are_not_test_results_and_do_not_leak_tool_names(self):
+        self.observe()
+        self.assertEqual(self.shell_without_tools("PrivateBuildTool --PrivateArgument").returncode, 127)
+        self.change()
+        self.send("Stop")
+        self.event.update(session_id="second")
+        hint = str(self.observe())
+        self.assertIn('"outcome": "uncertain"', hint)
+        self.assertIn("shell command unavailable", hint)
+        self.assertNotIn("PrivateBuildTool", hint)
+        self.assertNotIn(b"PrivateBuildTool", self.db.read_bytes())
+        self.assertNotIn(b"PrivateArgument", self.db.read_bytes())
+
+    def test_unavailable_test_runner_cannot_grade_a_change(self):
+        self.observe()
+        self.change()
+        self.send(
+            "PostToolUse",
+            tool_name="Bash",
+            tool_input={"command": "pytest"},
+            tool_response="bash: line 1: pytest: command not found\n[exit=127]",
+        )
+        self.send("Stop")
+        self.event.update(session_id="other")
+        hint = str(self.observe())
+        self.assertIn('"outcome": "uncertain"', hint)
+        self.assertNotIn("pytest failed", hint)
+        self.assertIn("shell command unavailable", hint)
+
+    def test_shell_diagnostics_require_a_matching_command_in_the_project(self):
+        self.observe()
+        with tempfile.TemporaryDirectory() as other:
+            self.shell_without_tools(f"cd '{other}' && apply_patch")
+        for command in ("echo 'apply_patch'", "cat <<'EOF'\napply_patch\nEOF"):
+            self.send(
+                "PostToolUse",
+                tool_name="Bash",
+                tool_input={"command": command},
+                tool_response="zsh:1: command not found: apply_patch",
+            )
+        self.change()
+        self.send("Stop")
+        self.event.update(session_id="second")
+        self.assertNotIn("apply_patch", str(self.observe()))
+        self.send(
+            "PostToolUse",
+            tool_name="Bash",
+            tool_input={"command": "apply_patch <<'EOF'\nEdit\nEOF"},
+            tool_response="zsh:1: command not found: apply_patch\n[exit=127]",
+        )
+        (self.root / "service.py").write_text("def save_item(): return 2\n")
+        self.send("Stop")
+        self.event.update(session_id="third")
+        self.assertIn("apply_patch", str(self.observe()))
+
     def test_observe_ignores_tests_in_a_different_working_copy(self):
         with tempfile.TemporaryDirectory() as copy:
             other = Path(copy)
