@@ -102,6 +102,11 @@ Feature: Heuristic decision support
     And the CLI can resume the same run
     But permanent deletion is only available on the CLI with explicit project confirmation
 
+  Scenario: Keep a tooling warning in chronological order across revisions
+    Given an earlier verified file and a later untested revision where the shell editor was missing
+    When the project restores the earlier file before the next request
+    Then the earlier verification carries no warning from the later revision
+
   Scenario: Evolve a program using feedback without changing its judge
     Given a trusted evaluator, baseline source, regression checks and fixed trial budget
     When Codex proposes a new source file using the previous training trace
@@ -124,6 +129,13 @@ Feature: Heuristic decision support
     Then it freezes the assigned ID in exactly one lab without changing the input spec
     And replaying setup with the original inputs cannot spend the budget again
     But changed inputs, another directory, another thread and a consumed assignment cannot use that shortcut
+
+  Scenario: Pin the run to the request even when the runner starts in another directory or starts late
+    Given two automatic requests in one thread use the reserved run name "assigned"
+    When each starts from a subdirectory with its explicit assigned lab path
+    Then their trials use distinct run IDs and replay never scores either trial twice
+    And a delayed shell call from a superseded request cannot claim the current lab through --assigned
+    And only the current turn's approved calls can resolve the shortcut after replacement
 
   Scenario: Resume only the original experiment and charge each measured candidate once
     Given a request has one assigned lab and a fixed trial budget

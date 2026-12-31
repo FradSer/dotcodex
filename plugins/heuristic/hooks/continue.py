@@ -204,9 +204,9 @@ def handle(payload):
     scope = active_experiment(session)
     history = Path(data) / "exports"
     token = key(session, turn, str(root))
-    # Observe updates the same inode in place until the turn is consumed.
-    # Serialize read, token check and write with Stop and replacement prompts.
-    with marker.open("rb") if marker.is_file() and not marker.is_symlink() else nullcontext() as lock:
+    # Serialize concurrent shell receipts with Stop and replacement prompts.
+    current = scope if scope.is_file() else marker
+    with current.open("rb") if current.is_file() and not current.is_symlink() else nullcontext() as lock:
         if lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
         return dispatch(payload, root, marker, scope, history, token)
@@ -247,6 +247,11 @@ def dispatch(payload, root, marker, scope, history, token):
                     "Use auto or trial for every candidate execution, including correctness checks. "
                     "Only the runner may evaluate holdout. Review proposals as text or check syntax without running them."
                 )
+            # A delayed command can share CODEX_THREAD_ID with a different assignment.
+            call = payload.get("tool_use_id")
+            if marker == scope and isinstance(call, str) and call:
+                active["calls"] = [*active.get("calls", [])[-31:], hashlib.sha256(call.encode()).hexdigest()]
+                marker.write_text(json.dumps(active))
         if "before" in active:
             hints = []
             if observe.tested(payload, root, active, hints):

@@ -188,6 +188,88 @@ class HeuristicHooks(unittest.TestCase):
         self.lab.rename(self.root / "moved")
         self.assertNotIn(self.lab.name, context(goal))
 
+    def assignment_cli(self, *args, cwd=None, session=None, lab=None, call=None):
+        location = ("--lab", lab) if lab else ("--assigned",)
+        thread = self.event["session_id"] if session is None else session
+        env = {"PATH": os.environ["PATH"], "HOME": str(self.root), "CODEX_THREAD_ID": thread}
+        if call:
+            env["CODEX_TOOL_CALL_ID"] = call
+        return subprocess.run(
+            ["python3", "-I", "-B", PLUGIN / "skills/evolve/scripts/evolve.py", *location, *args],
+            cwd=cwd or self.root,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=8,
+        )
+
+    def test_explicit_assigned_path_uses_a_distinct_run_in_each_turn(self):
+        child = self.root / "work"
+        child.mkdir()
+        example = PLUGIN / "examples/intercept"
+        runs = []
+        for turn in ("first", "second"):
+            self.event.update(turn_id=turn)
+            context = self.send("UserPromptSubmit", prompt=f"$heuristic:evolve Improve {turn}")["hookSpecificOutput"]
+            lab = self.root / re.search(r"\.heuristic/runs/[a-f0-9]{24}", context["additionalContext"])[0]
+            spec = self.root / f"{turn}.json"
+            inputs = json.loads((example / "spec.json").read_bytes())
+            inputs.update(goal=f"Improve {turn}", run="assigned", max_trials=1)
+            spec.write_text(json.dumps(inputs))
+            setup = ("auto", spec, example / "baseline.py", example / "judge.py", example / "propose.py")
+            first = self.assignment_cli(*setup, cwd=child, lab=lab)
+            self.assertEqual(first.returncode, 0, first.stderr)
+            before = self.db.read_bytes()
+            self.assertEqual(self.assignment_cli(*setup, cwd=child, lab=lab).stdout, first.stdout)
+            self.assertEqual(self.db.read_bytes(), before)
+            self.assertEqual(json.loads(spec.read_bytes()), inputs)
+            runs.append((lab.name, json.loads(first.stdout)["trials"][0]["run"]))
+            self.send("Stop")
+        self.assertNotEqual(runs[0][0], runs[1][0])
+        self.assertEqual([run for _, run in runs], [token + ".1" for token, _ in runs])
+
+    def test_delayed_calls_cannot_freeze_a_previous_spec_in_a_replacement_lab(self):
+        example = PLUGIN / "examples/intercept"
+
+        def prepare(turn):
+            self.event.update(turn_id=turn)
+            context = self.send("UserPromptSubmit", prompt=f"$heuristic:evolve Improve {turn}")["hookSpecificOutput"]
+            lab = self.root / re.search(r"\.heuristic/runs/[a-f0-9]{24}", context["additionalContext"])[0]
+            spec = self.root / f"{turn}.json"
+            inputs = json.loads((example / "spec.json").read_bytes())
+            inputs.update(goal=f"Improve {turn}", run="assigned")
+            spec.write_text(json.dumps(inputs))
+            return lab, ("init", spec, example / "baseline.py", example / "judge.py")
+
+        def approve(call, turn):
+            return self.send(
+                "PreToolUse",
+                tool_name="Bash",
+                tool_use_id=call,
+                turn_id=turn,
+                tool_input={"command": "python3 evolve.py --assigned init spec baseline judge"},
+            )
+
+        old, previous = prepare("old")
+        approve("delayed", "old")
+        current, fresh = prepare("new")
+        self.assertNotEqual(self.assignment_cli(*previous, lab=old).returncode, 0)
+        for call in ("delayed", None):
+            self.assertNotEqual(self.assignment_cli(*previous, call=call).returncode, 0)
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            list(pool.map(lambda call: approve(call, "new"), ("valid", "another", "status")))
+        approve("delayed", "old")
+        self.assertNotEqual(self.assignment_cli(*previous, call="delayed").returncode, 0)
+        self.assertFalse(current.exists())
+        self.assertFalse(old.exists())
+        self.assertFalse(self.db.exists())
+        result = self.assignment_cli(*fresh, call="valid")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads((current / "spec.json").read_bytes())["goal"], "Improve new")
+        self.assertEqual(self.assignment_cli("status", call="status").returncode, 0)
+        self.assertNotEqual(self.assignment_cli("status", call="delayed").returncode, 0)
+        self.assertNotIn("valid", next((self.root / ".heuristic/active").glob("*.json")).read_text())
+
     def test_automatic_setup_without_copying_the_assigned_id(self):
         example = PLUGIN / "examples/intercept"
         spec = self.root / "request.json"
@@ -196,15 +278,14 @@ class HeuristicHooks(unittest.TestCase):
         spec.write_text(json.dumps(original))
         setup = ("auto", spec, example / "baseline.py", example / "judge.py", example / "propose.py")
 
-        def execute(*args, cwd=self.root, session=self.event["session_id"]):
-            return subprocess.run(
-                ["python3", "-I", "-B", PLUGIN / "skills/evolve/scripts/evolve.py", "--assigned", *args],
-                cwd=cwd,
-                env={**os.environ, "HOME": str(self.root), "CODEX_THREAD_ID": session},
-                capture_output=True,
-                text=True,
-                timeout=8,
+        def execute(*args, **kwargs):
+            self.send(
+                "PreToolUse",
+                tool_name="Bash",
+                tool_use_id="shell",
+                tool_input={"command": "python3 evolve.py --assigned"},
             )
+            return self.assignment_cli(*args, call="shell", **kwargs)
 
         hint = self.send("UserPromptSubmit", prompt="请自动优化落点预测。")["hookSpecificOutput"]["additionalContext"]
         lab = self.root / re.search(r"\.heuristic/runs/[a-f0-9]{24}", hint)[0]
@@ -1261,6 +1342,25 @@ class HeuristicHooks(unittest.TestCase):
         db.close()
         self.assertEqual(len(payloads), 11)
         self.assertTrue(all(row["outcome"] == "verified" and not row["failures"] for row in payloads[1:]))
+
+    def test_rollback_cannot_inherit_an_editor_failure_from_a_later_revision(self):
+        self.observe()
+        self.change()
+        self.run_suite()
+        self.send("Stop")
+        service = self.root / "service.py"
+        verified = service.read_bytes()
+        self.event.update(session_id="untested")
+        self.observe()
+        self.assertEqual(self.shell_without_tools("apply_patch --help").returncode, 127)
+        service.write_text("def later(): return 2\n")
+        self.send("Stop")
+        service.write_bytes(verified)
+        self.event.update(session_id="rollback")
+        hint = self.observe()["hookSpecificOutput"]["additionalContext"]
+        self.assertIn('"outcome": "verified"', hint)
+        self.assertNotIn("later", hint)
+        self.assertNotIn("host editing tool", hint)
 
     def test_editor_caution_does_not_follow_unrelated_or_untested_changes(self):
         self.observe()

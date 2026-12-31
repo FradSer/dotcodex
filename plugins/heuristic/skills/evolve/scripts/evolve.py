@@ -117,7 +117,9 @@ def measure(lab, spec, source, split, holdout_seed=None):
 def assignment() -> dict | None:
     session = os.environ.get("CODEX_THREAD_ID")
     if session and (marker := active_experiment(session)).is_file():
-        record = json.loads(marker.read_bytes())
+        with marker.open("rb") as handle:
+            fcntl.flock(handle, fcntl.LOCK_SH)
+            record = json.load(handle)
         if not isinstance(record, dict) or not record.get("lab"):
             raise ValueError("Invalid experiment assignment.")
         return record
@@ -125,10 +127,13 @@ def assignment() -> dict | None:
 
 
 def assigned_lab() -> Path:
-    """Resolve only the current thread's assignment in the original project."""
+    """Resolve the current turn's assignment only from one of its shell calls."""
     record = assignment()
     if record is None:
         raise ValueError("No active assignment. Use --lab for an existing experiment.")
+    call = os.environ.get("CODEX_TOOL_CALL_ID")
+    if not call or hashlib.sha256(call.encode()).hexdigest() not in record.get("calls", []):
+        raise ValueError("No matching shell call for this turn. Use --lab with the original assigned path.")
     token = record.get("token")
     if not isinstance(token, str) or not re.fullmatch(r"[a-f0-9]{24}", token):
         raise ValueError("Invalid assigned run ID.")
@@ -156,7 +161,7 @@ def initialize(args):
         if len(set(spec.get(key, []))) != len(spec.get(key, [])):
             raise ValueError(f"Duplicate {key}")
     submitted = raw
-    if args.assigned and spec["run"] == "assigned":
+    if record and spec["run"] == "assigned" and record.get("token") == lab.name:
         spec["run"] = lab.name
         raw = encode(spec).encode()
     contents = {
