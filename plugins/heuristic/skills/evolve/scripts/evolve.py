@@ -13,10 +13,20 @@ import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "decide/scripts"))
 import policy
 from contract import OPTION, PLAN, RUN, TOOLS, array, number, obj, string, validate
-from memory import DEFAULT_DB, active_experiment, encode, execute, set_training_visibility, training_evidence
+from judge_guard import check_judge
+from memory import (
+    DEFAULT_DB,
+    active_experiment,
+    encode,
+    execute,
+    set_training_visibility,
+    training_evidence,
+    training_invalidated,
+)
 
 START = TOOLS["start"][1]["properties"]
 SPEC = obj(
@@ -170,6 +180,7 @@ def initialize(args):
         "judge.py": args.judge.read_bytes(),
         "baseline" + args.source.suffix: args.source.read_bytes(),
     }
+    check_judge(contents["judge.py"])
     if args.action == "auto":
         contents["propose.py"] = args.proposer.read_bytes()
     fingerprints = {name: hashlib.sha256(data).hexdigest() for name, data in contents.items()}
@@ -473,6 +484,8 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX)
         state = json.loads(state_file.read_bytes())
         verify(args.lab, state)
+        if args.action != "status":
+            check_judge((args.lab / "judge.py").read_bytes())
         if str(args.db) != state["db"]:
             raise ValueError("Resume with the original --db path")
         spec = json.loads((args.lab / "spec.json").read_bytes())
@@ -490,6 +503,11 @@ def main():
             if state["status"] != "promoted":
                 raise ValueError("No verified export to recheck.")
             check_baseline(args.source, state)
+            if any(
+                step["file"] == state["best"]["file"] and training_invalidated(args.db, step)
+                for step in state["trials"]
+            ):
+                raise ValueError("The winning trial was invalidated. Do not reuse this export.")
             accepted, comparison = compare(args.lab, spec, state, args.lab / state["winner"], "train")
             return {"reusable": accepted, **comparison}
         if args.action == "rank":

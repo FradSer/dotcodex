@@ -320,6 +320,14 @@ def training_evidence(parent, candidate, lab_id=None):
     return evidence if lab_id is None else f"{evidence} lab={lab_id}"
 
 
+def training_invalidated(path: Path, trial: dict) -> bool:
+    """Honor explicit withdrawals for this lab, independently of the original holdout result."""
+    with connection(path, False) as db:
+        row = lookup(db, (trial["space"], trial["run"]))
+        expected = training_evidence(trial["parent"], trial["sha256"], trial.get("lab_id"))
+        return row is not None and row["excluded"] == 1 and json.loads(row["plan"]).get("baseline_evidence") == expected
+
+
 def set_training_visibility(path, trials, *, accepted_sha256=None):
     """Expose a training keep only for the source that passed holdout."""
     training_keeps = [

@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -27,6 +28,22 @@ if sys.argv[2] == "holdout":
     count.write_text(count.read_text() + "." if count.exists() else ".")
 value = runpy""",
 )
+SPLIT_JUDGE = """
+import json, runpy, sys
+
+def evaluate(score, phase):
+    value = score(phase)
+    violations = []
+    if phase == "train" and len(violations) < 4 and value > 10:
+        violations.append(value)
+    checks = {"bounds": not violations}
+    result = {"value": value, "checks": checks}
+    if phase == "train":
+        result["trace"] = str(violations)
+    return result
+
+print(json.dumps(evaluate(runpy.run_path(sys.argv[1])["score"], sys.argv[2])))
+"""
 PROPOSER = """
 import json, sys
 data = json.load(sys.stdin)
@@ -325,7 +342,7 @@ value = runpy""",
         original = self.lab = self.root / "original"
         self.spec["run"] = "experiment"
         self.init()
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db:
             db.execute("CREATE TRIGGER fail_insert BEFORE INSERT ON trials BEGIN SELECT RAISE(ABORT, 'offline'); END")
             self.assertIn("offline", self.trial("first", "def score(split): return 2", success=False))
             db.execute("DROP TRIGGER fail_insert")
@@ -358,7 +375,7 @@ value = runpy""",
         )
         self.init()
         self.trial("first", "def score(split): return 2")
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db:
             db.execute("CREATE TRIGGER fail_insert BEFORE INSERT ON trials BEGIN SELECT RAISE(ABORT, 'offline'); END")
             self.assertIn("offline", self.trial("second", "def score(split): return 3", success=False))
             self.assertIn("same option and candidate", self.trial("other", "def score(split): return 3", success=False))
@@ -628,6 +645,105 @@ value = runpy""",
         self.assertEqual(result["holdout"]["candidate"]["value"], 5)
         self.assertTrue((self.lab / "winner.py").is_file())
 
+    def test_split_only_guard_evidence_is_refused_before_setup_and_safe_to_retry(self):
+        self.spec["target"] = 5
+        self.write("spec.json", self.spec)
+        self.write("judge.py", "from pathlib import Path\nPath('measured').touch()\n" + SPLIT_JUDGE)
+        args = ("spec.json", "baseline.py", "judge.py")
+        for action in (("init", *args), ("auto", *args, "unread.py")):
+            self.assertIn("both train and holdout", self.command(*action, success=False))
+            self.assertFalse(self.lab.exists())
+            self.assertFalse(self.db.exists())
+            self.assertFalse((self.root / "measured").exists())
+
+        fixed = SPLIT_JUDGE.replace('phase == "train" and ', "")
+        self.write("judge.py", fixed)
+        self.init()
+        state = self.trial("overfit", "def score(split): return 5 if split == 'train' else 12")
+        self.assertEqual(state["trials"][0]["status"], "keep")
+        self.assertEqual(state["status"], "rejected")
+        self.assertFalse(state["holdout"]["candidate"]["checks"]["bounds"])
+        self.assertNotIn("trace", state["holdout"]["candidate"])
+        self.assertFalse((self.lab / "winner.py").exists())
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute("SELECT excluded FROM runs").fetchall(), [(2,)])
+
+    def test_guard_aliases_do_not_hide_a_train_only_flag_or_counter(self):
+        self.write("spec.json", self.spec)
+        for initial, update, bound in (("True", "ok = False", "ok"), ("0", "ok += 1", "ok == 0")):
+            judge = f"""import json, runpy, sys
+value = runpy.run_path(sys.argv[1])['score'](sys.argv[2])
+ok = {initial}
+if sys.argv[2] != 'holdout':
+    if value > 10:
+        {update}
+passed = {bound}
+print(json.dumps(dict(value=value, checks=dict(bounds=passed))))
+"""
+            with self.subTest(initial=initial):
+                self.lab = self.root / f"bad-{initial}"
+                self.write("judge.py", judge)
+                self.assertIn(
+                    "both train and holdout",
+                    self.command("init", "spec.json", "baseline.py", "judge.py", success=False),
+                )
+                self.assertFalse(self.lab.exists())
+
+    def test_guard_in_else_arm_cannot_skip_holdout(self):
+        self.write("spec.json", self.spec)
+        self.write(
+            "judge.py",
+            SPLIT_JUDGE.replace(
+                'if phase == "train" and len(violations)',
+                'if phase == "holdout":\n        pass\n    else:\n        if len(violations)',
+            ).replace("        violations.append", "            violations.append"),
+        )
+        self.assertIn(
+            "both train and holdout", self.command("init", "spec.json", "baseline.py", "judge.py", success=False)
+        )
+
+    def test_recheck_respects_invalidated_winner_before_running_the_judge(self):
+        self.write("judge.py", "from pathlib import Path\nPath('measured').touch()\n" + JUDGE)
+        self.init()
+        self.trial("improve", "def score(split): return 3")
+        self.trial("best", "def score(split): return 6")
+        audit = self.command("finalize")
+        for step in (1, 2):
+            self.memory(
+                "finish",
+                {
+                    "space": "store",
+                    "run": f"experiment.{step}",
+                    "step": 2,
+                    "reason": "External test",
+                    "invalidate": True,
+                },
+            )
+            if step == 1:
+                self.assertTrue(self.command("recheck", "baseline.py")["reusable"])
+        (self.root / "measured").unlink()
+        prior = self.db.read_bytes()
+        self.assertIn("invalidated", self.command("recheck", "baseline.py", success=False))
+        self.assertFalse((self.root / "measured").exists())
+        self.assertEqual(self.command("status"), audit)
+        self.assertEqual(self.db.read_bytes(), prior)
+
+    def test_unsafe_legacy_guard_keeps_its_audit_but_cannot_authorize_reuse(self):
+        self.spec["target"] = 5
+        self.init()
+        state = self.trial("fast", "def score(split): return 5")
+        self.assertEqual(state["status"], "promoted")
+        # Recreate a sealed older lab with a self-consistent, unsafe judge fingerprint.
+        self.write("run/judge.py", SPLIT_JUDGE)
+        state["judge"] = hashlib.sha256(SPLIT_JUDGE.encode()).hexdigest()
+        self.write("run/state.json", state)
+        before = self.db.read_bytes()
+        self.assertEqual(self.command("status"), state)
+        for args in (("recheck", "baseline.py"), ("auto",), ("finalize",)):
+            self.assertIn("both train and holdout", self.command(*args, success=False))
+        self.assertEqual(self.db.read_bytes(), before)
+        self.assertEqual(self.command("status"), state)
+
     def test_passing_baseline_requires_no_new_code(self):
         self.spec["target"] = 1
         self.assertEqual(self.init()["status"], "baseline_met")
@@ -651,7 +767,7 @@ value = runpy""",
         trial = state["trials"][0]
         del trial["lab_id"]
         self.write("run/state.json", state)
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             plan = json.loads(db.execute("SELECT plan FROM runs").fetchone()[0])
             plan["baseline_evidence"] = f"parent={trial['parent']} candidate={trial['sha256']}"
             db.execute("UPDATE runs SET plan=?, excluded=2", (json.dumps(plan),))

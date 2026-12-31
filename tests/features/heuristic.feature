@@ -30,6 +30,8 @@ Feature: Heuristic decision support
     But a passing summary from an earlier suite cannot verify an empty final test run
     And several passing summaries together can preserve an independent pass but cannot verify changes on their own
     And a failed full run in a batch cannot be cleared by retrying only its passing subset
+    And when one local discovery shares output with an unidentified second suite it stays uncertain
+    But a new standalone discovery in the same directory can verify the final version without importing the other diagnostics
     But a failure before an intervening edit or restore cannot grade the final revision
     And mixing tests from another directory cannot attribute its failure to a local suite
     And a test summary containing errors cannot prove success
@@ -159,6 +161,20 @@ Feature: Heuristic decision support
     Then the judge receives no reserved seed
     And only after sealing do the original and the staged export receive the same fresh seed
     And fixed project judges still work without using that seed
+
+  Scenario: Apply correctness checks on both splits even when traces are private
+    Given a Python judge builds a guard from failures collected only on training data
+    When Codex tries to initialize or reuse that protocol
+    Then the runner refuses it before measuring or recording a score
+    And setup can retry in the same directory with a corrected evaluator
+    And training-only diagnostics are allowed when guard updates are independent of the split
+    And a failure on the reserved cases prevents export and positive learning
+
+  Scenario: Respect withdrawn evidence before reusing a winner
+    Given independent tests disproved an exported winner and its ledger evidence has been invalidated
+    When a later request rechecks that same experiment
+    Then the runner refuses reuse without executing the judge or changing history
+    And the original state and trial evidence remain available for audit
 
   Scenario: Codex keeps a requested experiment moving
     Given the user explicitly starts $heuristic:evolve and has trusted the bundled hooks

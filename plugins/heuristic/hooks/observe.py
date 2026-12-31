@@ -480,8 +480,13 @@ def tested(payload, root, active, hints: list[str]):
             and len(suites) == summaries == len(UNIT_OK.findall(output))
         ):
             return True
-        scope = digest(json.dumps(["batch", workdir, command]).encode())
         passed = None
+        if len(suites) == 1 and runner == "unittest" and scope == scope_key(cwd, runner, ["discover"]):
+            # Extra summaries may come from a nested process or mutation copy.
+            # Keep discovery unknown until a separate full run replaces it.
+            retry_hint(active, hints)
+        else:
+            scope = digest(json.dumps(["batch", workdir, command]).encode())
         if summaries > len(suites) or not same_batch(root, cwd, runner, parts, suites):
             # A failure may belong to a different tree. Do not retain its diagnostics.
             failed = None

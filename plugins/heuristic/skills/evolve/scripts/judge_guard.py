@@ -1,0 +1,89 @@
+"""Catch local guard accumulators updated on only one split, without running the judge."""
+
+import ast
+from collections.abc import Iterator
+
+_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+
+
+def _local(node: ast.AST) -> Iterator[ast.AST]:
+    yield node
+    for child in ast.iter_child_nodes(node):
+        if not isinstance(child, _SCOPES):
+            yield from _local(child)
+
+
+def _split_condition(test: ast.expr) -> bool:
+    if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.And):
+        return any(_split_condition(term) for term in test.values)
+    return (
+        isinstance(test, ast.Compare)
+        and len(test.ops) == 1
+        and isinstance(test.ops[0], (ast.Eq, ast.NotEq))
+        and any(
+            isinstance(term, ast.Constant) and term.value in ("train", "holdout")
+            for term in (test.left, *test.comparators)
+        )
+    )
+
+
+def _writes(body: list[ast.stmt]) -> set[str]:
+    names = set()
+    for statement in body:
+        for node in _local(statement):
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+                names.add(node.id)
+            if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Store) and isinstance(node.value, ast.Name):
+                names.add(node.value.id)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                if node.func.attr in ("append", "extend", "add", "update") and isinstance(node.func.value, ast.Name):
+                    names.add(node.func.value.id)
+    return names
+
+
+def _guard_names(nodes: list[ast.AST]) -> set[str]:
+    # Follow local aliases such as result["checks"] -> checks -> ok -> failures.
+    bindings: dict[str, list[ast.expr]] = {}
+    pending = []
+    for node in nodes:
+        if isinstance(node, ast.Dict):
+            for key, value in zip(node.keys, node.values, strict=True):
+                if isinstance(key, ast.Constant) and key.value == "checks":
+                    pending.append(value)
+        elif isinstance(node, ast.keyword) and node.arg == "checks":
+            pending.append(node.value)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            for dest in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                if isinstance(dest, ast.Subscript):
+                    if isinstance(dest.slice, ast.Constant) and dest.slice.value == "checks":
+                        pending.append(node.value)
+                    dest = dest.value
+                if isinstance(dest, ast.Name):
+                    bindings.setdefault(dest.id, []).append(node.value)
+    names = set()
+    while pending:
+        for node in _local(pending.pop()):
+            if isinstance(node, ast.Name) and node.id not in names:
+                names.add(node.id)
+                pending.extend(bindings.get(node.id, []))
+    return names
+
+
+def check_judge(source: bytes) -> None:
+    """Reject obvious split-specific checks. This cannot prove arbitrary Python correct."""
+    try:
+        tree = ast.parse(source, filename="judge.py")
+        for scope in ast.walk(tree):
+            if not isinstance(scope, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            nodes = list(_local(scope))
+            guards = _guard_names(nodes)
+            for branch in nodes:
+                if isinstance(branch, ast.If) and _split_condition(branch.test):
+                    if guards & (_writes(branch.body) ^ _writes(branch.orelse)):
+                        raise ValueError(
+                            f"judge.py:{branch.lineno}: compute guard evidence on both train and holdout. "
+                            "Limit only trace output to training. Fix the judge before starting an experiment."
+                        )
+    except (SyntaxError, RecursionError) as exc:
+        raise ValueError("Cannot parse judge.py. Check the evaluator before setup.") from exc

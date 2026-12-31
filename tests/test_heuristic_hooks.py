@@ -1049,6 +1049,46 @@ class HeuristicHooks(unittest.TestCase):
         self.assertNotIn("test_unrelated", hint)
         self.assertNotIn("AssertionError", hint)
 
+    def test_single_discovery_with_an_extra_summary_needs_independent_full_verification(self):
+        with tempfile.TemporaryDirectory() as other:
+            (Path(other) / "test_copy.py").write_text(
+                "import unittest\nclass Copy(unittest.TestCase):\n    def test_mutation(self): self.fail()\n"
+            )
+            mixed = (
+                "python3 -W error -m unittest discover 2>&1 | tail -8 && python3 - <<'PY'\n"
+                "import subprocess, sys\n"
+                f"subprocess.run([sys.executable, '-m', 'unittest', 'discover'], cwd={other!r})\nPY"
+            )
+            for label, retry in (
+                ("none", None),
+                ("subset", "python3 -m unittest test_items -v"),
+                ("elsewhere", "cd sibling && python3 -m unittest discover -v"),
+                ("full", "python3 -m unittest discover -v"),
+            ):
+                with self.subTest(label=label):
+                    self.event.update(session_id=label)
+                    self.observe()
+                    self.change()
+                    (self.root / "service.py").write_text(f"def save_item(): return 1  # {label}\n")
+                    sibling = self.root / "sibling"
+                    sibling.mkdir(exist_ok=True)
+                    (sibling / "test_local.py").write_text(
+                        "import unittest\nclass Other(unittest.TestCase):\n    def test_other(self): pass\n"
+                    )
+                    self.run_suite()
+                    hint = self.run_suite(False, mixed)
+                    if retry:
+                        self.run_suite(True, retry)
+                    self.send("Stop")
+                    with sqlite3.connect(self.db) as db:
+                        data = json.loads(
+                            db.execute("SELECT payload FROM observations ORDER BY id DESC LIMIT 1").fetchone()[0]
+                        )
+                    db.close()
+                    self.assertEqual(data["outcome"], "verified" if label == "full" else "uncertain")
+                    self.assertEqual(data["failures"], [])
+                    self.assertIn("separate command", str(hint))
+
     def test_observe_keeps_a_stale_failure_as_history_only(self):
         self.observe()
         self.change()

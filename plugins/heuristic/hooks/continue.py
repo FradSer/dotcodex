@@ -177,6 +177,7 @@ def start(payload, root, marker, history, token, relative):
                 "Use only auto or trial. No separate pilot runs, grid search, parameter sweeps or candidate "
                 "benchmarks. Inspect generated source statically without invoking it. During setup test only "
                 "the baseline on train. Only the runner may evaluate holdout, even for the baseline. "
+                "Compute every guard on both splits. Keep correctness independent of training-only traces. "
                 "Respect the user's intent, permissions, budget and stop requests. "
                 "For advice, missing prerequisites or a blocker, skip execution and include 'Heuristic paused' in the reply."
             ),
