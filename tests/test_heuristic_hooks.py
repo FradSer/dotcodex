@@ -407,6 +407,63 @@ class HeuristicHooks(unittest.TestCase):
         self.event.update(session_id="fixed")
         self.assertIn('"outcome": "verified"', str(self.observe()))
 
+    def test_separate_execution_in_chinese_is_not_a_prohibition(self):
+        for verb in ("运行", "执行"):
+            prompt = f"给阅读库增加统计功能，分别{verb}完整测试与单元测试。"
+            self.assertIn("Heuristic Observe", str(self.send("UserPromptSubmit", prompt=prompt)))
+            self.assertIn(
+                "Heuristic automated run", str(self.send("UserPromptSubmit", prompt="请自动优化，分别" + verb))
+            )
+            self.assertEqual({}, self.send("UserPromptSubmit", prompt="请自动优化，但别" + verb))
+            self.assertEqual({}, self.send("UserPromptSubmit", prompt="给阅读库增加统计功能，先别" + verb))
+
+    def test_observe_recognizes_test_results_before_exit_status_and_diagnostics(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        self.change()
+        for step, suffix in enumerate(
+            (
+                '; echo "EXIT=$?"',
+                ' | tail -8 && echo "=== compile ===" && python3 -m py_compile service.py test_items.py && echo compiled ok',
+                " | tail -4 && git status --short",
+            )
+        ):
+            with self.subTest(suffix=suffix):
+                self.event.update(turn_id=str(step))
+                self.observe()
+                (self.root / "service.py").write_text(f"def save_item(): return 1  # {step}\n")
+                self.run_suite(True, "python3 -m unittest discover -v 2>&1" + suffix)
+                self.send("Stop")
+                with sqlite3.connect(self.db) as db:
+                    entry = db.execute("SELECT payload FROM observations ORDER BY id DESC LIMIT 1").fetchone()
+                db.close()
+                self.assertEqual(json.loads(entry[0])["outcome"], "verified")
+
+    def test_observe_renews_a_subset_only_when_the_final_suite_lists_its_tests(self):
+        self.observe()
+        self.change()
+        self.run_suite(True, "python3 -m unittest -v test_items")
+        extra = self.root / "test_more.py"
+        extra.write_text("import unittest\nclass More(unittest.TestCase):\n    def test_more(self): pass\n")
+        self.run_suite(True, "python3 -m unittest discover -v")
+        self.send("Stop")
+        self.event.update(session_id="second")
+        self.assertIn('"outcome": "verified"', str(self.observe()))
+        self.run_suite(True, "python3 -m unittest -v test_items")
+        extra.write_text(extra.read_text() + "# updated\n")
+        self.run_suite(True, "python3 -m unittest -v test_more")
+        self.send("Stop")
+        self.event.update(session_id="third")
+        self.assertIn('"outcome": "uncertain"', str(self.observe()))
+
+    def test_observe_does_not_assign_an_earlier_summary_to_an_empty_suite(self):
+        self.observe()
+        self.change()
+        (self.root / "empty").mkdir()
+        self.run_suite(True, "python3 -m unittest discover; python3 -m unittest discover -s empty")
+        self.send("Stop")
+        self.event.update(session_id="next")
+        self.assertIn('"outcome": "uncertain"', str(self.observe()))
+
     def test_observe_keeps_a_stale_failure_as_history_only(self):
         self.observe()
         self.change()

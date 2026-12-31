@@ -35,6 +35,12 @@ TEST = re.compile(
     r"(?:(?:python(?:3(?:\.\d+)?)? +(?:-(?:[BIS]+|X +dev|W +[\w.:]+) +)*-m +)?(unittest|pytest)|"
     r"(swift|cargo|go|npm|pnpm) +test)\b[^;|\n&`]*?(?:2>&1)?\s*(?:\|\s*tail(?: +-n)? +-?\d+)?$"
 )
+DIAGNOSTIC = re.compile(
+    r"git (?:status(?: --short| --porcelain| -s)?|diff --(?:stat|check|name-only))|"
+    r"python(?:3(?:\.\d+)?)? (?:-B )?-m py_compile(?: +[\w./-]+\.py)+|"
+    r"""echo +["']?(?:[a-zA-Z _=.:/-]{1,80}|(?:exit|status|rc)[=: ]+\$\?)["']?""",
+    re.I,
+)
 ERROR = re.compile(
     r"\b(AssertionError|ImportError|ModuleNotFoundError|AttributeError|ValueError|KeyError|TypeError|"
     r"IntegrityError|OperationalError|NameError|SyntaxError|IndexError|FileNotFoundError|RuntimeError)\b"
@@ -158,7 +164,7 @@ def start(root, marker, token, prompt, previous):
     return context
 
 
-def test_scope(root: Path, workdir: str, preceding: list[str], match: re.Match) -> str | None:
+def test_scope(root: Path, workdir: str, preceding: list[str], match: re.Match) -> tuple[Path, str] | None:
     """Identify the local suite without executing or persisting a shell command."""
     cwd = root / workdir
     for part in preceding:
@@ -184,7 +190,22 @@ def test_scope(root: Path, workdir: str, preceding: list[str], match: re.Match) 
         targets.append(arg)
     if runner == "unittest" and not targets:
         targets = ["discover"]
-    return digest(json.dumps([str(cwd), runner, targets]).encode())
+    return cwd, digest(json.dumps([str(cwd), runner, targets]).encode())
+
+
+def covered_tests(active: dict, cwd: Path, scope: str, output: str, count: int) -> None:
+    """Retire a passing subset only with complete, named evidence from the same directory."""
+    cases = re.findall(r"(?m)^(\w+ \([\w.]+\)) \.\.\. ok[ \t]*$", output)
+    if not 0 < count <= 256 or len(set(cases)) != count:
+        return
+    ids = {digest(f"{cwd}\0{case}".encode())[:24] for case in cases}
+    groups = active.setdefault("passed_tests", {})
+    for previous, tests in list(groups.items()):
+        if ids.issuperset(tests):
+            del groups[previous]
+            del active["checks"][previous]
+    if sum(map(len, groups.values())) + len(ids) <= 512:
+        groups[scope] = sorted(ids)
 
 
 def tested(payload, root, active):
@@ -199,22 +220,30 @@ def tested(payload, root, active):
             break
     else:
         return
-    final = index == len(parts) - 1
+    final = all(DIAGNOSTIC.fullmatch(part.strip()) for part in parts[index + 1 :] if part.strip())
     output = payload.get("tool_response")
     workdir = payload["tool_input"].get("workdir") or "."
-    scope = test_scope(root, workdir, parts[:index], match)
-    if not isinstance(output, str) or not scope:
+    local = test_scope(root, workdir, parts[:index], match)
+    if not isinstance(output, str) or not local:
         return
+    cwd, scope = local
     runner = match[1] or match[2]
     failed = re.search(
-        r"(?m)^(?:FAILED\b|FAIL\b|ERROR\b|error: test failed)|\b[1-9]\d* (?:failed|failures?|errors?)\b|\[exit=[1-9]",
+        r"(?m)^(?:FAILED\b|FAIL\b|ERROR\b|error: test failed|(?i:exit|status|rc)[=: ]+[1-9])|"
+        r"\b[1-9]\d* (?:failed|failures?|errors?)\b|\[exit=[1-9]",
         output,
     )
-    passed = re.search(
-        r"(?m)^Ran [1-9]\d* tests? in [^\n]+\s+OK\s*(?:\[exit=0\])?\s*\Z|"
-        r"\b[1-9]\d* (?:tests? )?passed\b|test result: ok\. [1-9]\d* passed|"
-        r"Executed [1-9]\d* tests?, with 0 failures|^ok\s+\S+\s+[0-9.]+s$",
-        output,
+    unit = re.search(r"(?m)^Ran ([1-9]\d*) tests? in [^\n]+\s+OK[ \t]*(?:\[exit=0\])?[ \t]*$", output)
+    if unit and len(re.findall(r"(?m)^Ran \d+ tests? in ", output)) != 1:
+        unit = None
+    passed = (
+        unit
+        if runner == "unittest"
+        else re.search(
+            r"(?m)\b[1-9]\d* (?:tests? )?passed\b|test result: ok\. [1-9]\d* passed|"
+            r"Executed [1-9]\d* tests?, with 0 failures|^ok\s+\S+\s+[0-9.]+s$",
+            output,
+        )
     )
     if not final and not failed:
         return
@@ -225,9 +254,12 @@ def tested(payload, root, active):
         locations = re.findall(r"(?m)^(?:FAIL|ERROR): (test_\w{1,60})\b", output)
         categories.update(name for name in locations[:4] if not SENSITIVE.search(name))
         active["failures"] = sorted(set(active["failures"]) | categories)[:16]
-    files = snapshot(root) if passed or failed else None
+    files = snapshot(root) if final and (passed or failed) else None
     state = "failed" if failed else "passed" if passed else "unknown"
     tested = digest(json.dumps(files, sort_keys=True).encode()) if files is not None else None
+    active.get("passed_tests", {}).pop(scope, None)
+    if runner == "unittest" and unit and tested and state == "passed":
+        covered_tests(active, cwd, scope, output, int(unit[1]))
     active["checks"][scope] = [runner, state, tested]
     return True
 

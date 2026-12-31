@@ -4,6 +4,7 @@ Feature: Heuristic decision support
   Scenario: Observe ordinary development without asking for a metric
     Given a user requests a feature in a local project
     And a feature can include cancel or pause actions without canceling development
+    And asking to run checks separately in Chinese does not mean "do not run"
     When the developer changes code and tests and the host reports test results
     Then Stop records changed file references, checks and failure categories once
     And a later feature request gets applicable evidence before the first edit
@@ -12,6 +13,9 @@ Feature: Heuristic decision support
     And tests missing or preceding the last change leave the outcome uncertain
     And a test command at the end of a shell script can report a failing then passing suite through tail
     And a trailing command cannot conceal a failed suite or verify edits after a passing suite
+    And printing the exit code, showing Git status or checking Python syntax preserves the test summary
+    And a verbose passing suite can renew an earlier passing subset when it lists all of its tests
+    But a passing summary from an earlier suite cannot verify an empty final test run
     And a test summary containing errors cannot prove success
     And a suite that could not load during development supplies a discovery warning on reuse
     And after a clean rerun updates that test file the next request still gets the warning

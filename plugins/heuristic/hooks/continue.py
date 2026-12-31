@@ -28,7 +28,7 @@ REQUEST = re.compile(
 ADVICE = re.compile(
     r"[?？]|是什么|是什么意思|有哪些|有什么|有何|怎么做|如何实现|只解释|先讨论|只讨论|仅讨论|"
     r"(?:只给|只要|仅需|只做|仅做|只看|仅供)(?:建议|方案|分析|计划|参考)|"
-    r"(?:先别|不要|不必|无需|不|别)(?:执行|运行|动手|动代码|改代码|实际操作)|"
+    r"(?:先别|不要|不必|无需|不|(?<!分)别)(?:执行|运行|动手|动代码|改代码|实际操作)|"
     r"\b(?:explain|(?:advice|plan|discussion) only|just give me a plan|do not (?:run|execute)|"
     r"without (?:running|executing))\b",
     re.IGNORECASE,
