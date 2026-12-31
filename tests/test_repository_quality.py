@@ -104,6 +104,13 @@ class RepositoryQualityTests(unittest.TestCase):
                         with self.subTest(workflow=path.relative_to(ROOT), action=action):
                             self.assertGreaterEqual(int(major[1]), minimum[action])
 
+    def test_sdlc_native_runs_on_every_push_to_main(self) -> None:
+        path = ROOT / ".github/workflows/sdlc-native.yml"
+        triggers = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["on"]
+        self.assertEqual({"branches": ["main"]}, triggers.get("push"))
+        self.assertIn("plugins/sdlc/**", triggers["pull_request"]["paths"])
+        self.assertIn("workflow_dispatch", triggers)
+
     def test_legacy_workspace_sdlc_paths_are_not_presented_as_current(self) -> None:
         # Task documents moved to the global control plane under ~/.sdlc. Only
         # the engine and its adapters may still name the workspace layout, as

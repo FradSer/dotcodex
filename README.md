@@ -147,11 +147,14 @@ classifier, the lifecycle checkpoint and the stage machine.
 Run its isolated native acceptance with `uv run --locked python tools/sdlc-e2e.py
 --output /tmp/sdlc-native-evidence` (one command on one line). This uses Codex
 0.163.0 with a loopback scripted Responses provider, real hooks and real commands;
-it does not prove real-model judgment or production integrations. Pull requests
-that change `plugins/sdlc/` run the same command in CI and upload its evidence.
-After changing
-hook definitions, review their new trust hashes in Codex. Portable engine, template
-and reference updates are copied to Pi with
+it does not prove real-model judgment or production integrations. The
+[sdlc-native workflow](.github/workflows/sdlc-native.yml) runs the same command
+and uploads evidence on every push to `main`, including merges, regardless of
+which files changed. It also runs on pull requests that match its SDLC path
+filters and can be started manually.
+
+After changing hook definitions, review their new trust hashes in Codex.
+Portable engine, template and reference updates are copied to Pi with
 `python3 plugins/sdlc/tools/sync-pi.py /path/to/pi-packages/packages/sdlc`;
 append `--check` to verify alignment without writing. The container and the
 [quality workflow](.github/workflows/quality.yml) both test the mirrored engine
