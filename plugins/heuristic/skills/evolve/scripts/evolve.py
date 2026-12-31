@@ -15,7 +15,7 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "decide/scripts"))
 import policy
 from contract import OPTION, PLAN, RUN, TOOLS, array, number, obj, string, validate
-from memory import DEFAULT_DB, encode, execute, set_training_visibility
+from memory import DEFAULT_DB, active_experiment, encode, execute, set_training_visibility
 
 START = TOOLS["start"][1]["properties"]
 SPEC = obj(
@@ -99,6 +99,10 @@ def measure(lab, spec, source, split, holdout_seed=None):
 
 def initialize(args):
     lab = args.lab
+    session = os.environ.get("CODEX_THREAD_ID")
+    if session and (marker := active_experiment(session)).is_file():
+        if json.loads(marker.read_bytes())["lab"] != hashlib.sha256(str(lab).encode()).hexdigest():
+            raise ValueError("Use only the assigned lab for this request. Stop if it already finished.")
     raw = args.spec.read_bytes()
     spec = json.loads(raw)
     validate(SPEC, spec)

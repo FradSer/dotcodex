@@ -11,6 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/decide/scripts"))
 import observe
+from memory import active_experiment
 
 SKILL = Path(__file__).resolve().parents[1] / "skills/evolve/SKILL.md"
 # Keep hook activation narrower than skill discovery. Codex handles other phrasings.
@@ -128,14 +129,27 @@ def start(payload, root, marker, history, token, relative):
             "run recheck on the current baseline and run applicable project tests. If compatible and reusable, "
             "reuse the export, skip training and finish. Do not set up another lab after successful reuse. "
         )
-    marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    marker.write_text(json.dumps({"token": token, "goal": goal, "target": target, "last": -1, "setup": not previous}))
+    scope = active_experiment(payload["session_id"])
+    assigned = hashlib.sha256(str(root / relative).encode()).hexdigest()
+    record = json.dumps(
+        {"token": token, "goal": goal, "target": target, "last": -1, "setup": not previous, "lab": assigned}
+    )
+    try:
+        scope.parent.parent.mkdir(mode=0o700, exist_ok=True)
+        scope.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        scope.write_text(record)
+    except PermissionError:
+        # The skill also supports a project-only ledger in a read-only home.
+        marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        marker.write_text(record)
     return {
         "hookSpecificOutput": {
             "hookEventName": "UserPromptSubmit",
             "additionalContext": (
                 f"Heuristic automated run. Follow the installed heuristic:evolve skill at {SKILL}. "
                 f"{hint}For new work use lab {relative} relative to the original task directory and run ID {token}. "
+                "Use one lab only. Stop after the first terminal result even with budget left. "
+                "Never open a second lab or adjust the target after seeing results. "
                 "For new work prepare the inputs yourself and use the auto runner in this turn. "
                 "Measure every candidate only through auto or trial. No separate pilot runs, grid search, "
                 "parameter sweeps or candidate benchmarks outside the trial budget. During setup test only "
@@ -155,11 +169,16 @@ def handle(payload):
         return {}
     root = Path(cwd).resolve()
     marker = Path(data) / "runs" / (key(session, str(root)) + ".json")
+    scope = active_experiment(session)
     history = Path(data) / "exports"
     token = key(session, turn, str(root))
     relative = f".heuristic/runs/{token}"
     if event == "UserPromptSubmit":
+        if scope.is_file():
+            scope.unlink()
         return start(payload, root, marker, history, token, relative)
+    if scope.is_file():
+        marker = scope
     if event not in ("Interrupt", "Stop", "PostToolUse") or not marker.is_file():
         return {}
     active = safe_data(marker)

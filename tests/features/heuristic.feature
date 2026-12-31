@@ -7,14 +7,21 @@ Feature: Heuristic decision support
     When the developer changes code and tests and the host reports test results
     Then Stop records changed file references, checks and failure categories once
     And a later feature request gets applicable evidence before the first edit
+    And new symbols in a large test file take priority over unrelated existing names
     But changed references, other projects, discussions and canceled work cannot authorize reuse
     And tests missing or preceding the last change leave the outcome uncertain
     And a test command at the end of a shell script can report a failing then passing suite through tail
     And a trailing command cannot conceal a failed suite or verify edits after a passing suite
     And a test summary containing errors cannot prove success
     And a suite that could not load during development supplies a discovery warning on reuse
+    And after a clean rerun updates that test file the next request still gets the warning
+    But the new observation does not report that error as its own or reuse obsolete file references
     And Python diagnostic runs count but a separate working copy cannot verify or fail the project
+    And an explicit test path outside the project cannot supply a passing check
+    And a passing subset cannot clear a failing suite even if both use the same runner
+    And a failure before a later untested edit remains a warning without grading the final code
     And explicit feedback can qualify the previous observation in that session
+    But positive feedback cannot overwrite a failing or unverified check
     And no prompt, source body, raw test output or guessed score is stored
 
   Scenario: Compare options without starting an experiment
@@ -79,6 +86,8 @@ Feature: Heuristic decision support
     When the trusted prompt hook recognizes the request outside plan mode
     Then Codex receives the installed evolution workflow and a private lab identifier
     And one premature stop before setup can prompt Codex to complete setup
+    And the runner refuses a second lab for that request even if the first one stopped early
+    And a new request or an interrupt releases the restriction for that thread
     But a discussion, a blocker, no progress or cancellation cannot cause repeated reminders
     And hooks never run project code or persist the prompt
 

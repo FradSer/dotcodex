@@ -1,5 +1,6 @@
 """Local, transactional log. Predictions are frozen before each observation."""
 
+import hashlib
 import json
 import sqlite3
 import time
@@ -30,6 +31,11 @@ CREATE TABLE IF NOT EXISTS trials (
 CREATE INDEX IF NOT EXISTS evidence ON trials(space, cohort, strategy, stamp DESC);
 PRAGMA user_version = 1;
 """
+
+
+def active_experiment(session: str) -> Path:
+    """The hook and runner share a per-thread marker even when a command changes directory."""
+    return DEFAULT_DB.parent / "active" / (hashlib.sha256(session.encode()).hexdigest() + ".json")
 
 
 def encode(value):

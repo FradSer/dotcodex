@@ -136,6 +136,40 @@ class HeuristicHooks(unittest.TestCase):
         self.lab.rename(self.root / "moved")
         self.assertNotIn(self.lab.name, context(goal))
 
+    def test_one_automatic_request_cannot_open_a_second_lab_after_finalization(self):
+        def assigned():
+            hint = self.send("UserPromptSubmit", prompt="请自动优化落点预测。")["hookSpecificOutput"][
+                "additionalContext"
+            ]
+            return self.root / re.search(r"\.heuristic/runs/[a-f0-9]{24}", hint)[0]
+
+        def execute(lab, *args):
+            return subprocess.run(
+                ["python3", "-I", "-B", PLUGIN / "skills/evolve/scripts/evolve.py", "--lab", lab, *args],
+                cwd=PLUGIN / "examples/intercept",
+                env={**os.environ, "HOME": str(self.root), "CODEX_THREAD_ID": self.event["session_id"]},
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+
+        init = ("init", "spec.json", "baseline.py", "judge.py")
+        first = assigned()
+        self.assertEqual(execute(first, *init).returncode, 0)
+        self.assertEqual(execute(first, "finalize").returncode, 0)
+        second = self.root / "another"
+        for args in (init, ("auto", *init[1:], "unread.py")):
+            denied = execute(second, *args)
+            self.assertNotEqual(denied.returncode, 0)
+            self.assertIn("assigned lab", denied.stderr)
+            self.assertFalse(second.exists())
+        self.assertEqual(execute(first, "status").returncode, 0)
+        self.assertEqual(self.send("Stop"), {})
+        self.event.update(turn_id="next")
+        self.assertEqual(execute(assigned(), *init).returncode, 0)
+        self.assertEqual(self.send("Interrupt"), {})
+        self.assertEqual(execute(second, *init).returncode, 0)
+
     def test_reuse_tolerates_equivalent_request_prefixes_but_preserves_constraints(self):
         original = "请帮我自动优化 lookup.py 中的 first_index 函数。保持结果正确。"
 
@@ -303,6 +337,25 @@ class HeuristicHooks(unittest.TestCase):
         self.assertIn("AssertionError", hint)
         self.assertIn("test_save", hint)
 
+    def test_observe_highlights_new_tests_in_long_files(self):
+        self.change()
+        suite = self.root / "test_items.py"
+        existing = "".join(f"    def test_previous_{i}(self): pass\n" for i in range(32))
+        suite.write_text(suite.read_text() + existing)
+        self.observe()
+        marker = next(self.data.rglob("*.json"))
+        self.assertNotIn("test_previous", marker.read_text())
+        suite.write_text(
+            suite.read_text().replace(
+                "    def test_previous_16",
+                "    def test_new_behavior(self): self.assertEqual(service.save_item(), 1)\n    def test_previous_16",
+            )
+        )
+        self.run_suite()
+        self.send("Stop")
+        self.event.update(session_id="next")
+        self.assertIn("test_new_behavior", str(self.observe()))
+
     def test_observe_never_treats_stale_or_empty_tests_as_verified(self):
         self.observe()
         self.change()
@@ -331,6 +384,53 @@ class HeuristicHooks(unittest.TestCase):
         self.assertIn('"outcome": "verified"', hint)
         self.assertIn("AssertionError", hint)
         self.assertNotIn("test discovery", hint)
+
+    def test_observe_does_not_clear_a_failing_suite_with_a_passing_subset(self):
+        self.observe()
+        self.change()
+        regression = self.root / "test_regression.py"
+        regression.write_text(
+            "import unittest\nclass Regression(unittest.TestCase):\n    def test_regression(self): self.fail()\n"
+        )
+        self.run_suite(False, "python3 -m unittest discover -v")
+        self.run_suite(True, "python3 -m unittest test_items")
+        self.send("Stop")
+        self.event.update(session_id="next")
+        hint = str(self.observe())
+        self.assertIn('"outcome": "failed"', hint)
+        self.assertIn("test_regression", hint)
+        self.assertNotIn("verified", hint)
+        self.run_suite(False, "python3 -m unittest discover -v")
+        regression.write_text(regression.read_text().replace("self.fail()", "self.assertTrue(True)"))
+        self.run_suite(True, "python3 -B -m unittest discover 2>&1 | tail -15")
+        self.send("Stop")
+        self.event.update(session_id="fixed")
+        self.assertIn('"outcome": "verified"', str(self.observe()))
+
+    def test_observe_keeps_a_stale_failure_as_history_only(self):
+        self.observe()
+        self.change()
+        (self.root / "service.py").write_text("def save_item(): return 2")
+        self.run_suite(False)
+        self.change()
+        self.send("Stop")
+        self.event.update(session_id="next")
+        hint = str(self.observe())
+        self.assertIn('"outcome": "uncertain"', hint)
+        self.assertIn("AssertionError", hint)
+
+    def test_observe_ignores_an_explicit_external_test_directory(self):
+        self.observe()
+        self.change()
+        with tempfile.TemporaryDirectory() as copy:
+            suite = Path(copy) / "test_other.py"
+            suite.write_text("import unittest\nclass Tests(unittest.TestCase):\n    def test_other(self): pass\n")
+            self.run_suite(True, f"python3 -m unittest discover -s '{copy}'")
+        self.send("Stop")
+        self.event.update(session_id="next")
+        hint = str(self.observe())
+        self.assertIn('"outcome": "uncertain"', hint)
+        self.assertNotIn("unittest passed", hint)
 
     def test_observe_distinguishes_discovery_failures_from_tests_of_missing_behavior(self):
         self.observe()
@@ -367,6 +467,37 @@ class HeuristicHooks(unittest.TestCase):
         self.event.update(turn_id="third")
         self.assertNotIn("verified", str(self.observe()))
 
+    def test_discovery_precaution_follows_verified_edits_without_copying_failures(self):
+        self.observe()
+        self.change()
+        suite = self.root / "test_items.py"
+        suite.write_text("from service import unimplemented\n" + suite.read_text())
+        self.run_suite(False)
+        self.change()
+        self.run_suite()
+        self.send("Stop")
+        self.event.update(session_id="second")
+        self.assertIn("test discovery", str(self.observe()))
+        suite.write_text(suite.read_text() + "    def test_more(self): self.assertEqual(service.save_item(), 1)\n")
+        self.run_suite()
+        self.send("Stop")
+        self.event.update(session_id="third")
+        hint = str(self.observe())
+        self.assertIn("test discovery", hint)
+        self.assertIn("test_more", hint)
+        self.assertNotIn("ImportError", hint)
+        with sqlite3.connect(self.db) as db:
+            rows = db.execute("SELECT fingerprint,payload FROM observations ORDER BY id").fetchall()
+        db.close()
+        self.assertEqual(len(rows), 2)
+        newer = json.loads(rows[1][1])
+        self.assertEqual(newer["failures"], [])
+        self.assertIn(rows[0][0], rows[1][1])
+        self.send("Interrupt")
+        suite.write_text(suite.read_text() + "# another revision\n")
+        self.event.update(session_id="stale")
+        self.assertNotIn("test discovery", str(self.observe()))
+
     def test_observe_ignores_tests_in_a_different_working_copy(self):
         with tempfile.TemporaryDirectory() as copy:
             other = Path(copy)
@@ -399,6 +530,18 @@ class HeuristicHooks(unittest.TestCase):
         hint = str(self.observe())
         self.assertIn('"outcome": "regressed"', hint)
         self.assertNotIn("verified", hint)
+
+    def test_confirmation_cannot_promote_failed_checks(self):
+        self.observe()
+        self.change()
+        (self.root / "service.py").write_text("def save_item(): return 2")
+        self.run_suite(False)
+        self.send("Stop")
+        self.send("UserPromptSubmit", prompt="确认有效", turn_id="feedback")
+        self.event.update(session_id="another")
+        hint = str(self.observe())
+        self.assertIn('"outcome": "failed"', hint)
+        self.assertIn('"feedback": "confirmed"', hint)
 
     def test_observe_skips_advice_no_changes_interrupt_and_plan(self):
         for prompt in ("请实现一个新功能，只给建议。", "How would you implement tagging?", "你好"):
