@@ -11,7 +11,7 @@ codex plugin marketplace add "$PWD"
 codex plugin add heuristic@frad-dotcodex
 ```
 
-Start a fresh local Codex session. Open `/hooks` in the CLI or **Settings → Hooks** on desktop. Review and trust the five [hook events](hooks/hooks.json) to enable Observe, automatic continuation and reuse hints. Version 1.3.7 adds recovery guidance for failed proposal scripts and recalls missing shell commands. Updates to those commands or scripts can require another review. The skills and automatic runner work without hooks. Local plugins, hooks and data do not automatically sync to cloud tasks.
+Start a fresh local Codex session. Open `/hooks` in the CLI or **Settings → Hooks** on desktop. Review and trust the five [hook events](hooks/hooks.json) to enable Observe, automatic continuation and reuse hints. Version 1.3.8 keeps failures from mixed revisions or projects out of local guidance. Updates to those commands or scripts can require another review. The skills and automatic runner work without hooks. Local plugins, hooks and data do not automatically sync to cloud tasks.
 
 ## Observe ordinary development
 
@@ -27,7 +27,7 @@ Use a separate command for each suite. Observe skips test commands inside quoted
 
 Observe also matches common shell “command not found” diagnostics with local invocations. It stores a fixed category for the missing shell editor or another unavailable command. A later matching request can suggest using the host editing tool when `apply_patch` was missing from the shell. This warning says nothing about test success. A missing runner leaves the corresponding suite unverified.
 
-A failure reported through `grep`, `rg` or `head` remains useful evidence. Selected lines cannot prove success. An empty result cannot clear a known failure. A clean batch of unittest summaries preserves earlier independent checks on the same revision. A failing batch stays separate from the last command in it, so rerunning a subset cannot erase that failure. Run suites individually to keep failures attributable.
+A failure reported through `grep`, `rg` or `head` remains useful evidence. Selected lines cannot prove success. An empty result cannot clear a known failure. A clean batch of unittest summaries preserves earlier independent checks on the same revision. A failing batch stays separate from the last command in it, so rerunning a subset cannot erase that failure. If a batch spans runners, includes external test targets or has commands that may edit files or change directories between suites, Observe cannot attribute the failure and discards its diagnostics. Run suites individually to keep failures attributable.
 
 A verbose rerun can cover a previous passing subset if both runs list every test and the new list includes all the earlier names. The hook compares temporary hashes of up to 256 names per suite and 512 per turn. A module that failed to load needs a successful retry or a complete verbose discovery run that lists tests from that module. A loader traceback can reveal a discovery failure even when the header was clipped. A plain import error only prompts a dependency check.
 

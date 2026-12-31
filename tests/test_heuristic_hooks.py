@@ -686,6 +686,37 @@ class HeuristicHooks(unittest.TestCase):
         self.event.update(session_id="next")
         self.assertIn('"outcome": "failed"', str(self.observe()))
 
+    def test_batch_with_restored_source_cannot_assign_a_transient_failure_to_the_final_bytes(self):
+        self.observe()
+        self.change()
+        run = "python3 -B -m unittest discover 2>&1 | grep -E '^(Ran|OK|FAILED)'"
+        self.run_suite(
+            False,
+            f"cp service.py saved; echo 'def save_item(): return 0' > service.py; {run}; cp saved service.py; {run}",
+        )
+        self.send("Stop")
+        self.event.update(session_id="other")
+        hint = str(self.observe())
+        self.assertIn('"outcome": "uncertain"', hint)
+        self.assertNotIn('"outcome": "failed"', hint)
+
+    def test_batch_cannot_attribute_an_external_failure_to_the_local_project(self):
+        self.observe()
+        self.change()
+        with tempfile.TemporaryDirectory() as other:
+            (Path(other) / "test_unrelated.py").write_text(
+                "import unittest\nclass Other(unittest.TestCase):\n    def test_unrelated(self): self.fail()\n"
+            )
+            self.run_suite(
+                False, f"cd '{other}' && python3 -m unittest discover; cd '{self.root}' && python3 -m unittest discover"
+            )
+        self.send("Stop")
+        self.event.update(session_id="other")
+        hint = str(self.observe())
+        self.assertIn('"outcome": "uncertain"', hint)
+        self.assertNotIn("test_unrelated", hint)
+        self.assertNotIn("AssertionError", hint)
+
     def test_observe_keeps_a_stale_failure_as_history_only(self):
         self.observe()
         self.change()
