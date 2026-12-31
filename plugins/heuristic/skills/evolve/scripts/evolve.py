@@ -37,7 +37,8 @@ PREVIOUS_PAIRED_RULE = "median-paired-v2"
 PAIRED_RULE = "median-paired-v3"
 INDEPENDENT_RULE = "median-independent-v1"
 DISPERSION_RULE = "median-independent-v2"
-INDEPENDENT_RULES = (INDEPENDENT_RULE, DISPERSION_RULE)
+CONFIRMATION_RULE = "median-independent-v3"
+INDEPENDENT_RULES = (INDEPENDENT_RULE, DISPERSION_RULE, CONFIRMATION_RULE)
 SPEC = obj(
     {
         **{k: v for k, v in PLAN.items() if k not in ("options", "limit", "weights")},
@@ -233,8 +234,13 @@ def independent_gate(
     # The median guards against a lucky tail. Require the average to agree,
     # with stronger evidence from the fresh reference after selection.
     floor = max(requested, error)
+    rule = state["measurement_rule"]
     if validation:
         floor = max(floor, 3 * left.sqrt())
+        if rule == CONFIRMATION_RULE:
+            # A gain exactly at the user's minimum can pass when the error
+            # is small relative to it. Avoid counting it as a noise margin too.
+            floor = max(floor, error + requested / 2)
     confirmed = gain > 0 and gain >= floor
     support = {"mean_gain": float(gain), "mean_floor": float(floor)}
     if validation:
@@ -248,9 +254,15 @@ def independent_gate(
         a = independent_values(original) + reference
         b = independent_values(selected) + candidate
         combined = sign * (sum(b) - sum(a)) / (2 * n)
-        width = max(Decimal("0.75") * (max(a) - min(a)), Decimal("0.55") * (max(b) - min(b)))
+        reference_span, candidate_span = max(a) - min(a), max(b) - min(b)
+        if rule == CONFIRMATION_RULE and n == 3:
+            # When the candidate is unusually quiet, retain more of the
+            # reference range. A wide candidate must cover its own noise.
+            width = max(reference_span - Decimal("0.275") * candidate_span, Decimal("0.56") * candidate_span)
+        else:
+            width = max(Decimal("0.75") * reference_span, Decimal("0.55") * candidate_span)
         cutoff = width * (Decimal(3) / n).sqrt()
-        if state["measurement_rule"] == DISPERSION_RULE:
+        if rule != INDEPENDENT_RULE and n >= 5:
             # Extra repetitions improve the precision of a mean. They do not
             # reduce the dispersion of an individual workload. For m readings,
             # (m - 1) * mean_variance is their population variance.
@@ -342,8 +354,7 @@ def measurement_rule(spec: dict) -> str:
     """Fix the comparison design before evaluating either program."""
     if spec.get("sampling") != "independent":
         return PAIRED_RULE
-    # Three readings keep the existing rule and ranking cohort.
-    return DISPERSION_RULE if spec["repeats"] >= 5 else INDEPENDENT_RULE
+    return CONFIRMATION_RULE
 
 
 def initialize(args):
@@ -797,7 +808,9 @@ def main():
         rule = state.get("measurement_rule")
         # Unmarked specs predate independent sampling and may still use v1 or v2.
         if "sampling" in spec or rule in INDEPENDENT_RULES:
-            previous = spec.get("sampling") == "independent" and rule == INDEPENDENT_RULE
+            previous = spec.get("sampling") == "independent" and (
+                rule == INDEPENDENT_RULE or (rule == DISPERSION_RULE and spec["repeats"] >= 5)
+            )
             if not previous and rule != measurement_rule(spec):
                 raise ValueError("Checkpoint does not match the frozen sampling method.")
         if args.action == "auto":

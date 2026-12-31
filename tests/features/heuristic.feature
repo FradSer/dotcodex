@@ -183,11 +183,19 @@ Feature: Heuristic decision support
     Then both the training decision and independent confirmation are unchanged
     And candidate variance as well as baseline variance can block a lucky improvement
     And both splits must clear the requested median gain and all guards
-    And an exact mean gain at the minimum qualifies even if both means are recurring decimals
+    And an exact low-noise gain at the minimum qualifies even if both means are recurring decimals
     And matched cases still require every pair to improve
     And the sampling rule separates memory without increasing the number of evaluations
     And a conflicting checkpoint cannot switch the sampling method
     And two quiet batches on incompatible scales cannot confirm an independent gain
+
+  Scenario: Check a marginal independent gain against a volatile reference
+    Given fresh readings can make an unusually quiet candidate appear to win
+    When the reference still varies substantially across both batches
+    Then a narrower candidate alone cannot justify lowering the reference guard
+    And a noisy confirmation that only just meets the requested gain can block promotion
+    But a reproducible gain at the minimum with little variation is sufficient
+    And earlier independent labs retain their original rules on resume and recheck
 
   Scenario: More readings must corroborate an independent gain
     Given an independent batch has a wide persistent spread in both programs

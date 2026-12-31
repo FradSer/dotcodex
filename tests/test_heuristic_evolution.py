@@ -593,6 +593,59 @@ print(json""",
         self.assertNotIn("combined_gain", json.dumps(event))
         self.assertNotIn("samples", json.dumps(event))
 
+    def test_independent_noise_does_not_reward_a_quiet_candidate_against_a_shifting_reference(self):
+        self.repeated_setup(sampling="independent", max_trials=3)
+        self.write("baseline.py", "def score(split): return [0.8, 1.1, 1.1] if split == 'train' else [0.9, 1, 1.1]")
+        self.init()
+        state = self.trial("quiet", "def score(split): return [1.2, 1.25, 1.3]")
+        self.assertEqual(state["trials"][0]["status"], "keep")
+        self.assertEqual(state["status"], "rejected")
+        self.assertEqual(state["holdout"]["reasons"], ["uncertain_gain"])
+        self.assertGreater(state["holdout"]["support"]["combined_floor"], 0.25)
+        self.assertFalse((self.lab / "winner.py").exists())
+
+    def test_independent_noise_recheck_applies_the_frozen_reference_guard(self):
+        body = "def score(split): return [1.25, 1.27, 1.29]"
+        reference = (
+            "from pathlib import Path\ndef score(split): return [0.85, 1, 1.15] if Path('changed').exists() else [1]*3"
+        )
+        for label in ("previous", "fresh"):
+            with self.subTest(policy=label):
+                self.repeated_setup(sampling="independent", max_trials=3, run=label)
+                self.lab = self.root / label
+                self.write("baseline.py", reference)
+                state = self.init()
+                if label == "previous":
+                    state["measurement_rule"] = "median-independent-v1"
+                    self.write("previous/state.json", state)
+                result = self.trial("tight", body)
+                self.assertEqual(result["status"], "promoted")
+                before = self.db.read_bytes()
+                self.write("changed", "")
+                self.assertEqual(self.command("recheck", "baseline.py")["reusable"], label == "previous")
+                self.assertEqual(self.db.read_bytes(), before)
+                self.assertEqual(self.command("status"), result)
+                (self.root / "changed").unlink()
+
+    def test_independent_noise_near_the_requested_gain_needs_precise_confirmation(self):
+        for direction, sign in (("max", 1), ("min", -1)):
+            with self.subTest(direction=direction):
+                self.repeated_setup(
+                    sampling="independent", max_trials=3, min_gain=0.5, run=direction, direction=direction
+                )
+                self.write("baseline.py", "def score(split): return [1]*3")
+                self.lab = self.root / direction
+                self.init()
+                values = [1.06, 1.50, 1.94] if sign == 1 else [0.94, 0.50, 0.06]
+                code = f"def score(split): return {values}"
+                state = self.trial("noisy", code)
+                self.assertEqual(state["trials"][0]["status"], "keep")
+                self.assertEqual(state["status"], "rejected")
+                self.assertEqual(state["holdout"]["reasons"], ["uncertain_gain"])
+                self.assertGreater(state["holdout"]["support"]["mean_floor"], 0.5)
+                self.assertEqual(state["budget"]["charged"], 3)
+                self.assertFalse((self.lab / "winner.py").exists())
+
     def test_independent_noise_larger_batches_still_need_a_clear_shift(self):
         for count in (5, 7, 11):
             with self.subTest(repeats=count):
@@ -686,7 +739,7 @@ print(json""",
                 self.init()
                 if budget == 6:
                     self.trial("slower", "def score(split): return [0]*3")
-                # The 0.225 gain clears 0.55 * 0.39 before the selection adjustment.
+                # The 0.225 gain clears 0.56 * 0.39 before the selection adjustment.
                 state = self.trial("narrow", "def score(split): return [1.035, 1.215, 1.425]")
                 self.assertEqual(state["trials"][-1]["status"], "keep")
                 self.assertEqual(state["status"], "promoted" if budget == 3 else "rejected")
