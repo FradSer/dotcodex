@@ -990,6 +990,23 @@ class HeuristicHooks(unittest.TestCase):
         self.event.update(session_id="third")
         self.assertIn('"outcome": "uncertain"', str(self.observe()))
 
+    def test_observe_requests_the_original_selectors_when_the_subset_lacked_test_names(self):
+        self.observe()
+        self.change()
+        subset = "python3 -m unittest test_items 2>&1 | tail -4"
+        self.run_suite(True, subset)
+        (self.root / "service.py").write_text("def save_item(): return 1  # revised\n")
+        discovery = "python3 -m unittest discover -v"
+        hint = self.run_suite(True, discovery)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("same selectors", hint)
+        self.assertNotIn("or run verbose discovery", hint)
+        self.assertNotIn("test_items", hint)
+        self.assertEqual(self.run_suite(True, discovery), {})
+        self.assertEqual(self.run_suite(True, subset), {})
+        self.send("Stop")
+        self.event.update(session_id="later")
+        self.assertIn('"outcome": "verified"', str(self.observe()))
+
     def test_truncated_discovery_requests_missing_coverage_without_renewing_an_older_subset(self):
         targeted = "python3 -m unittest -v test_items 2>&1 | tail -45"
         clipped = "python3 -m unittest discover -v 2>&1 | tail -4"

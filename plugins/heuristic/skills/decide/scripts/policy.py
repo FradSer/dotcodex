@@ -108,7 +108,7 @@ class RepeatGate(NamedTuple):
 
     minimum: Decimal
     consistent: bool
-    support: dict[str, float] | None = None
+    support: dict[str, float | bool] | None = None
 
 
 def evaluate(plan, best, request, *, repeats: RepeatGate | None = None):

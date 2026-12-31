@@ -1,6 +1,7 @@
 """Bounded, single-file program search. Only the explicit CLI runs a trusted judge."""
 
 import argparse
+import ast
 import fcntl
 import hashlib
 import json
@@ -9,6 +10,7 @@ import re
 import secrets
 import sqlite3
 import subprocess
+import symtable
 import sys
 from decimal import Decimal
 from pathlib import Path
@@ -39,7 +41,8 @@ INDEPENDENT_RULE = "median-independent-v1"
 DISPERSION_RULE = "median-independent-v2"
 CONFIRMATION_RULE = "median-independent-v3"
 BALANCED_RULE = "median-independent-v4"
-INDEPENDENT_RULES = (INDEPENDENT_RULE, DISPERSION_RULE, CONFIRMATION_RULE, BALANCED_RULE)
+TAIL_RULE = "median-independent-v5"
+INDEPENDENT_RULES = (INDEPENDENT_RULE, DISPERSION_RULE, CONFIRMATION_RULE, BALANCED_RULE, TAIL_RULE)
 SPEC = obj(
     {
         **{k: v for k, v in PLAN.items() if k not in ("options", "limit", "weights")},
@@ -238,13 +241,16 @@ def independent_range_floor(rule: str, a: list[Decimal], b: list[Decimal], selec
         # (m - 1) * mean_variance is their population variance.
         ref = (len(a) - 1) * mean_variance(a)
         trial = (len(b) - 1) * mean_variance(b)
-        cutoff = max(cutoff, Decimal("2.5") * ref.sqrt(), Decimal("1.6") * (ref + trial).sqrt())
+        # New labs check the adverse end of the candidate directly. Earlier
+        # labs used a larger joint multiplier without that separate veto.
+        weight = Decimal("1.5" if rule == TAIL_RULE else "1.6")
+        cutoff = max(cutoff, Decimal("2.5") * ref.sqrt(), weight * (ref + trial).sqrt())
     if selected:
         cutoff *= Decimal("1.1")
     return cutoff
 
 
-def small_batch_floor(a: list[Decimal], b: list[Decimal], sign: int, selected: bool) -> Decimal:
+def small_batch_floor(rule: str, a: list[Decimal], b: list[Decimal], sign: int, selected: bool) -> Decimal:
     """A veto for the six readings per program in a three-repeat comparison."""
     low, high = min(b), max(b)
     reference, candidate = max(a) - min(a), high - low
@@ -252,11 +258,17 @@ def small_batch_floor(a: list[Decimal], b: list[Decimal], sign: int, selected: b
     # As its range grows, shift the guard toward its own dispersion.
     excess = max(Decimal(0), candidate - reference)
     # Work in thirds so a recurring range discount cannot tip an exact tie.
-    scaled_width = max(
-        3 * reference - candidate,
-        3 * (Decimal("0.8") * reference - Decimal("0.75") * excess),
-        3 * Decimal("0.52") * candidate,
-    )
+    if rule == TAIL_RULE:
+        # Comparable ranges need more evidence than a consistently quieter
+        # candidate. Limit credit for baseline variability as the candidate
+        # grows noisier, including when the baseline is perfectly stable.
+        shared = min(reference, candidate)
+        middle = reference / 2 + Decimal("0.375") * shared - Decimal("1.25") * excess
+        wide = Decimal("0.6") * (candidate - reference / 4)
+    else:
+        middle = Decimal("0.8") * reference - Decimal("0.75") * excess
+        wide = Decimal("0.52") * candidate
+    scaled_width = max(3 * reference - candidate, 3 * middle, 3 * wide)
     if selected:
         scaled_width *= Decimal("1.2")
     # Weight the candidate mean three parts and each endpoint one part.
@@ -276,7 +288,8 @@ def independent_gate(
     n = len(reference)
     gain = sign * (sum(candidate) - sum(reference)) / n
     left = mean_variance(reference)
-    error = (left + mean_variance(candidate)).sqrt()
+    right = mean_variance(candidate)
+    error = (left + right).sqrt()
     minimum = max(requested, error / 2)
     # The median guards against a lucky tail. Require the average to agree,
     # with stronger evidence from the fresh reference after selection.
@@ -284,12 +297,15 @@ def independent_gate(
     rule = state["measurement_rule"]
     if validation:
         floor = max(floor, 3 * left.sqrt())
-        if rule in (CONFIRMATION_RULE, BALANCED_RULE):
+        if rule in (CONFIRMATION_RULE, BALANCED_RULE, TAIL_RULE):
             # A gain exactly at the user's minimum can pass when the error
             # is small relative to it. Avoid counting it as a noise margin too.
             floor = max(floor, error + requested / 2)
+        if rule == TAIL_RULE and n >= 5:
+            # A quiet training batch must not dilute new candidate noise.
+            floor = max(floor, Decimal("1.5") * ((n - 1) * right).sqrt())
     confirmed = gain > 0 and gain >= floor
-    support = {"mean_gain": float(gain), "mean_floor": float(floor)}
+    support: dict[str, float | bool] = {"mean_gain": float(gain), "mean_floor": float(floor)}
     if validation:
         original, selected = state["baseline"], state["best"]
         training = independent_gate(state, original, selected, sign, requested, False)
@@ -302,10 +318,17 @@ def independent_gate(
         b = independent_values(selected) + candidate
         combined = sign * (sum(b) - sum(a)) / (2 * n)
         multiple = len(state["trials"]) > 1
-        if rule == BALANCED_RULE:
-            cutoff = small_batch_floor(a, b, sign, multiple)
+        if n == 3 and rule in (BALANCED_RULE, TAIL_RULE):
+            cutoff = small_batch_floor(rule, a, b, sign, multiple)
         else:
             cutoff = independent_range_floor(rule, a, b, multiple)
+            if rule == TAIL_RULE:
+                # Compare the two worst readings without pairing their positions.
+                # Record the verdict only, never an individual reserved reading.
+                worst = min if sign == 1 else max
+                tail_passed = sign * (worst(b) - worst(a)) >= (max(b) - min(b)) / 8
+                support["tail_passed"] = tail_passed
+                confirmed = confirmed and tail_passed
         support.update(combined_gain=float(combined), combined_floor=float(cutoff))
         confirmed = confirmed and combined >= cutoff
     return policy.RepeatGate(minimum, confirmed, support)
@@ -389,7 +412,49 @@ def measurement_rule(spec: dict) -> str:
     """Fix the comparison design before evaluating either program."""
     if spec.get("sampling") != "independent":
         return PAIRED_RULE
-    return BALANCED_RULE if spec["repeats"] == 3 else CONFIRMATION_RULE
+    return TAIL_RULE
+
+
+def reads_stdin(expr: ast.expr) -> bool:
+    """Check eager call arguments only, skipping nested scopes and conditional expressions."""
+    if isinstance(expr, ast.Attribute):
+        return (expr.attr == "stdin" and isinstance(expr.value, ast.Name) and expr.value.id == "sys") or reads_stdin(
+            expr.value
+        )
+    if isinstance(expr, ast.Call):
+        return (
+            reads_stdin(expr.func)
+            or any(reads_stdin(arg) for arg in expr.args)
+            or any(reads_stdin(k.value) for k in expr.keywords)
+        )
+    return False
+
+
+def check_proposer(source: bytes) -> None:
+    """Catch an invalid entry point before freezing the lab, without executing the generator."""
+    try:
+        compile(source, "propose.py", "exec")
+        table = symtable.symtable(source, "propose.py", "exec")
+        if "sys" not in table.get_identifiers():
+            return
+        symbol = table.lookup("sys")
+        if symbol.is_imported() or symbol.is_assigned() or not symbol.is_referenced():
+            return
+        tree = ast.parse(source, filename="propose.py")
+        # Dynamic bindings are inconclusive. Leave those to normal execution.
+        if any(isinstance(node, ast.alias) and node.name == "*" for node in ast.walk(tree)):
+            return
+        if {"globals", "exec", "locals", "vars"}.intersection(table.get_identifiers()):
+            return
+        for node in tree.body:
+            statements = [node]
+            if isinstance(node, ast.If) and ast.unparse(node.test) == "__name__ == '__main__'":
+                statements = node.body
+            for item in statements:
+                if isinstance(item, (ast.Expr, ast.Assign)) and reads_stdin(item.value):
+                    raise ValueError("Unbound sys.stdin in propose.py. Add import sys and retry setup in the same lab.")
+    except (SyntaxError, RecursionError) as exc:
+        raise ValueError("Check propose.py syntax and retry setup in the same lab.") from exc
 
 
 def initialize(args):
@@ -427,6 +492,7 @@ def initialize(args):
     check_judge(contents["judge.py"])
     if args.action == "auto":
         contents["propose.py"] = args.proposer.read_bytes()
+        check_proposer(contents["propose.py"])
     fingerprints = {name: hashlib.sha256(data).hexdigest() for name, data in contents.items()}
     state = {"spec": fingerprints["spec.json"], "judge": fingerprints["judge.py"], "db": str(args.db), "trials": []}
     if submitted != raw:
@@ -844,7 +910,9 @@ def main():
         # Unmarked specs predate independent sampling and may still use v1 or v2.
         if "sampling" in spec or rule in INDEPENDENT_RULES:
             previous = spec.get("sampling") == "independent" and (
-                rule in (INDEPENDENT_RULE, CONFIRMATION_RULE) or (rule == DISPERSION_RULE and spec["repeats"] >= 5)
+                rule in (INDEPENDENT_RULE, CONFIRMATION_RULE)
+                or (rule == DISPERSION_RULE and spec["repeats"] >= 5)
+                or (rule == BALANCED_RULE and spec["repeats"] == 3)
             )
             if not previous and rule != measurement_rule(spec):
                 raise ValueError("Checkpoint does not match the frozen sampling method.")

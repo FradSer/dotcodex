@@ -25,6 +25,7 @@ Feature: Heuristic decision support
     And a fingerprint cannot be reused for a different command or turn
     And printing the exit code, showing Git status or checking Python syntax preserves the test summary
     And a verbose passing suite can renew an earlier passing subset when it lists all of its tests
+    And when the earlier subset lacks test names the hint asks only for the original selectors
     And if a truncated discovery pass leaves a prior check stale the hook asks once for matching evidence
     But neither a test count nor the reminder can renew the earlier subset
     But a passing summary from an earlier suite cannot verify an empty final test run
@@ -144,6 +145,13 @@ Feature: Heuristic decision support
     And a delayed shell call from a superseded request cannot claim the current lab through --assigned
     And only the current turn's approved calls can resolve the shortcut after replacement
 
+  Scenario: Keep a broken proposal entry point out of a new lab
+    Given a Python proposal script has a syntax error or reads sys.stdin without binding sys
+    When automatic setup would freeze the script
+    Then the runner requests a correction before running either program or writing an experiment
+    And the corrected script can start normally at the same path with its full budget
+    But failures while proposing edits still recover in the original lab
+
   Scenario: Resume only the original experiment and charge each measured candidate once
     Given a request has one assigned lab and a fixed trial budget
     When baseline setup fails and the missing prerequisite is restored
@@ -200,6 +208,15 @@ Feature: Heuristic decision support
     And a noisy confirmation that only just meets the requested gain can block promotion
     But a reproducible gain at the minimum with little variation is sufficient
     And earlier independent labs retain their original rules on resume and recheck
+
+  Scenario: Compare an independent candidate across a change in variability
+    Given training and validation each supply three readings per program
+    When the two programs have nearly equal ranges a borderline gain can still be noise
+    Then a stable smaller range can support a gain without waiving the reference check
+    And a much wider candidate must cover its own variation
+    And for longer batches a modest gain must also improve the unfavorable tail
+    And strong training cannot hide an unstable candidate on the fresh batch
+    And the same rule applies to recheck without changing previous results
 
   Scenario: More readings must corroborate an independent gain
     Given an independent batch has a wide persistent spread in both programs
