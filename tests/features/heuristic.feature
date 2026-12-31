@@ -5,6 +5,9 @@ Feature: Heuristic decision support
     Given a user requests a feature in a local project
     And a feature can include cancel or pause actions without canceling development
     And asking to run checks separately in Chinese does not mean "do not run"
+    And a request to implement a change without running tests remains passive and unverified
+    But a ban on execution still prevents training, rechecks and advice-only observations
+    And the initial context recommends separate checks and exact retries when testing is allowed
     When the developer changes code and tests and the host reports test results
     Then Stop records changed file references, checks and failure categories once
     And a later feature request gets applicable evidence before the first edit
@@ -25,7 +28,13 @@ Feature: Heuristic decision support
     And a failed full run in a batch cannot be cleared by retrying only its passing subset
     And a test summary containing errors cannot prove success
     And a suite that could not load during development supplies a discovery warning on reuse
+    And a truncated unittest loader traceback still identifies a discovery failure
+    But an import error inside a running test only suggests checking the import
+    And a failed module import can be resolved by a complete discovery rerun listing that module
+    But dropping or omitting the failed module cannot verify the fix
     And after a clean rerun updates that test file the next request still gets the warning
+    And a new verified sibling test can preserve the warning from its unchanged neighbor
+    But unrelated test directories and unverified edits cannot inherit it
     But the new observation does not report that error as its own or reuse obsolete file references
     And Python diagnostic runs count but a separate working copy cannot verify or fail the project
     And an explicit test path outside the project cannot supply a passing check

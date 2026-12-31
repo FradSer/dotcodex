@@ -34,6 +34,11 @@ ADVICE = re.compile(
     r"without (?:running|executing))\b",
     re.IGNORECASE,
 )
+SKIP_CHECKS = re.compile(
+    r"(?:不要|无需|不必|不|(?<!分)别)(?:执行|运行)(?:单元测试|测试|检查|程序|代码)|"
+    r"\bdo not (?:run|execute) (?:the )?(?:tests?|checks?|program|code)\b",
+    re.I,
+)
 STOP_CONDITION = re.compile(
     r"(?:[轮次]|达标|达到目标)后(?:自动)?停止|\bstop\s+(?:hook\b|(?:自动)?续跑|after\b|when\b|once\b)",
     re.I,
@@ -94,10 +99,17 @@ def start(payload, root, marker, history, token, relative):
     previous = safe_data(last).get("fingerprint")
     last.unlink(missing_ok=True)
     prompt = payload.get("prompt")
-    if not isinstance(prompt, str) or payload.get("permission_mode") == "plan" or ADVICE.search(prompt):
+    if not isinstance(prompt, str) or payload.get("permission_mode") == "plan":
         return {}
-    # Normalize only the request prefix. Keep paths, targets and constraints exact.
     prompt = prompt.strip()
+    if ADVICE.search(prompt):
+        # A requested edit may explicitly defer testing. Only passive observation
+        # is eligible. Never turn this into permission to run an experiment.
+        edit = SKIP_CHECKS.sub("", prompt)
+        if REQUEST.match(prompt) or ADVICE.search(edit):
+            return {}
+        return observe.start(root, marker, token, edit, previous)
+    # Normalize only the request prefix. Keep paths, targets and constraints exact.
     if not REQUEST.match(prompt):
         if "heuristic" in prompt.lower() and re.search(r"(?:执行|运行|\brun)\s*`?recheck\b", prompt, re.I):
             return {

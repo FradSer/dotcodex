@@ -11,11 +11,11 @@ codex plugin marketplace add "$PWD"
 codex plugin add heuristic@frad-dotcodex
 ```
 
-Start a fresh local Codex session. Open `/hooks` in the CLI or **Settings → Hooks** on desktop. Review and trust the five [hook events](hooks/hooks.json) to enable Observe, automatic continuation and reuse hints. Version 1.3.4 distinguishes failure evidence from filtered test output in the Bash hooks. Updates to those commands or scripts can require another review. The skills and automatic runner work without hooks. Local plugins, hooks and data do not automatically sync to cloud tasks.
+Start a fresh local Codex session. Open `/hooks` in the CLI or **Settings → Hooks** on desktop. Review and trust the five [hook events](hooks/hooks.json) to enable Observe, automatic continuation and reuse hints. Version 1.3.5 recognizes more test discovery failures and keeps the related precautions available across verified changes. Updates to those commands or scripts can require another review. The skills and automatic runner work without hooks. Local plugins, hooks and data do not automatically sync to cloud tasks.
 
 ## Observe ordinary development
 
-Ask for a feature or fix as usual. No metric, baseline or explicit skill invocation is needed. Choose Decide for a comparison. Use Evolve for experiments with a reliable measure and a repeatable check.
+Ask for a feature or fix as usual. No metric, baseline or explicit skill invocation is needed. An explicit request to edit code without running tests can still produce an `uncertain` observation. Choose Decide for a comparison. Use Evolve for experiments with a reliable measure and a repeatable check.
 
 > 给阅读库实现文章收藏和取消收藏，重启后保留，并补上测试。
 
@@ -27,11 +27,11 @@ Use a separate command for each suite. Observe skips test commands inside quoted
 
 A failure reported through `grep`, `rg` or `head` remains useful evidence. Selected lines cannot prove success. An empty result cannot clear a known failure. A clean batch of unittest summaries preserves earlier independent checks on the same revision. A failing batch stays separate from the last command in it, so rerunning a subset cannot erase that failure. Run suites individually to keep failures attributable.
 
-A verbose rerun can cover a previous passing subset if both runs list every test and the new list includes all the earlier names. The hook compares temporary hashes of up to 256 names per suite and 512 per turn.
+A verbose rerun can cover a previous passing subset if both runs list every test and the new list includes all the earlier names. The hook compares temporary hashes of up to 256 names per suite and 512 per turn. A module that failed to load needs a successful retry or a complete verbose discovery run that lists tests from that module. A loader traceback can reveal a discovery failure even when the header was clipped. A plain import error only prompts a dependency check.
 
 Stop handles persistence. During Observe, `PreToolUse` denies the Heuristic MCP tools `start`, `record` and `finish`. Explicit Heuristic Decide requests bypass Observe. This guard applies to matching host tool calls. It cannot block a separate process from modifying the ledger.
 
-When a verified edit updates a matching test file, its record can retain a discovery warning linked to the original failure fingerprint. This preserves a precaution across sessions without reporting a new failure. If the referenced files subsequently change outside that history, the record no longer matches. Positive feedback cannot override a failed or uncertain result.
+When a verified edit updates a matching test file, its record can retain a discovery warning linked to the original failure fingerprint. A passing root `unittest discover` run can also carry the warning from an unchanged `test_*.py` file to a changed `test_*.py` file in the same directory. This preserves a precaution across sessions without reporting a new failure. If the referenced files subsequently change outside that history, the record no longer matches. Positive feedback cannot override a failed or uncertain result.
 
 Observe makes no additional model requests and never starts a training loop. Its separate SQLite table stores a directory hash, timestamp, fingerprint, relative paths, source hashes, selected symbol names, check summaries, failure labels and optional feedback. It omits prompt text, source bodies, raw commands and logs. Names may still be sensitive. Temporary session markers contain fingerprints and check metadata. Discussion, cancellation and development detection use text patterns and can miss unusual phrasing.
 

@@ -336,6 +336,8 @@ class HeuristicHooks(unittest.TestCase):
         cold = self.observe()["hookSpecificOutput"]["additionalContext"]
         self.assertIn("Heuristic Observe", cold)
         self.assertIn("ordinary development", cold)
+        self.assertIn("one suite per command", cold)
+        self.assertIn("same selectors", cold)
         self.assertFalse(self.db.exists())
         self.change()
         service = self.root / "service.py"
@@ -414,6 +416,29 @@ class HeuristicHooks(unittest.TestCase):
         self.send("Stop")
         self.event.update(turn_id="third")
         self.assertNotIn("verified", str(self.observe()))
+
+    def test_observe_can_record_a_requested_edit_without_running_tests(self):
+        prompts = (
+            "请给图书库增加文章存在查询，只改实现，也不要运行程序。",
+            "请实现文章存在查询，不要执行测试。",
+            "Add an article existence method. Do not run tests.",
+        )
+        for step, prompt in enumerate(prompts):
+            with self.subTest(prompt=prompt):
+                hint = str(self.send("UserPromptSubmit", prompt=prompt))
+                self.assertIn("Heuristic Observe is passive", hint)
+                self.assertNotIn("Heuristic automated run", hint)
+                (self.root / "service.py").write_text(f"def has_article(article_id): return article_id == {step}\n")
+                self.send("Stop")
+                self.assertIn('"outcome": "uncertain"', str(self.observe()))
+                self.send("Interrupt")
+        for prompt in (
+            "请自动优化图书查询并增加缓存，但不要运行程序。",
+            "请解释如何新增文章查询，不要运行测试。",
+            "Add a new lookup function? Do not run tests.",
+            "运行 Heuristic recheck 的建议，不要运行测试。",
+        ):
+            self.assertEqual({}, self.send("UserPromptSubmit", prompt=prompt))
 
     def test_observe_ignores_test_entrypoints_written_in_a_here_document(self):
         self.observe()
@@ -702,6 +727,59 @@ class HeuristicHooks(unittest.TestCase):
         self.assertNotIn("new_behavior", hint)
         self.assertNotIn(b"new_behavior", self.db.read_bytes())
 
+    def test_observe_recognizes_a_truncated_test_loader_traceback(self):
+        self.observe()
+        self.change()
+        suite = self.root / "test_items.py"
+        suite.write_text("from service import new_behavior\n" + suite.read_text())
+        self.run_suite(False, "python3 -m unittest discover -v 2>&1 | tail -11")
+        self.change()
+        self.run_suite()
+        self.send("Stop")
+        self.event.update(session_id="next")
+        hint = str(self.observe())
+        self.assertIn("Earlier test discovery failed", hint)
+        self.assertNotIn("new_behavior", hint)
+        self.assertNotIn("loader.py", hint)
+
+    def test_observe_does_not_claim_discovery_failed_for_a_local_import(self):
+        self.observe()
+        self.change()
+        suite = self.root / "test_items.py"
+        suite.write_text(suite.read_text() + "    def test_import(self): from service import new_behavior\n")
+        self.run_suite(False, "python3 -m unittest discover -v 2>&1 | tail -11")
+        self.change()
+        self.run_suite()
+        self.send("Stop")
+        self.event.update(session_id="next")
+        hint = str(self.observe())
+        self.assertNotIn("discovery failed", hint)
+        self.assertIn("module-level imports", hint)
+        self.assertNotIn("new_behavior", hint)
+
+    def test_complete_discovery_can_confirm_a_failed_module_now_loads(self):
+        self.observe()
+        self.change()
+        suite = self.root / "test_items.py"
+        suite.write_text("from service import not_ready\n" + suite.read_text())
+        self.run_suite(False, "python3 -m unittest test_items -v 2>&1 | tail -8")
+        self.run_suite(False, "python3 -m unittest discover -v")
+        self.change()
+        self.run_suite(True, "python3 -m unittest discover -v")
+        self.send("Stop")
+        self.event.update(session_id="next")
+        hint = str(self.observe())
+        self.assertIn('"outcome": "verified"', hint)
+        self.assertIn("Earlier test discovery failed", hint)
+        suite.write_text("from service import not_ready\n" + suite.read_text())
+        self.run_suite(False, "python3 -m unittest test_items -v")
+        self.change()
+        suite.rename(self.root / "test_renamed.py")
+        self.run_suite(True, "python3 -m unittest discover -v")
+        self.send("Stop")
+        self.event.update(session_id="missing")
+        self.assertIn('"outcome": "uncertain"', str(self.observe()))
+
     def test_observe_does_not_verify_partial_success_or_untested_edits(self):
         self.observe()
         self.change()
@@ -750,6 +828,43 @@ class HeuristicHooks(unittest.TestCase):
         suite.write_text(suite.read_text() + "# another revision\n")
         self.event.update(session_id="stale")
         self.assertNotIn("test discovery", str(self.observe()))
+
+    def test_verified_sibling_tests_carry_only_local_discovery_precautions(self):
+        self.observe()
+        self.change()
+        suite = self.root / "test_items.py"
+        suite.write_text("from service import not_ready\n" + suite.read_text())
+        self.run_suite(False)
+        self.change()
+        self.run_suite()
+        self.send("Stop")
+        self.event.update(session_id="second")
+        self.assertIn("Earlier test discovery failed", str(self.observe()))
+        (self.root / "service.py").write_text("def save_item(): return 1\ndef load_item(): return 2\n")
+        sibling = self.root / "test_more.py"
+        sibling.write_text(
+            "import unittest, service\nclass More(unittest.TestCase):\n"
+            "    def test_more(self): self.assertEqual(service.load_item(), 2)\n"
+        )
+        self.run_suite()
+        self.send("Stop")
+        self.event.update(session_id="third")
+        hint = str(self.observe())
+        self.assertIn("Earlier test discovery failed", hint)
+        self.assertNotIn("test_items.py", hint)
+        self.assertNotIn("ImportError", hint)
+        with sqlite3.connect(self.db) as db:
+            origin, newer = db.execute("SELECT fingerprint,payload FROM observations ORDER BY id").fetchall()
+        db.close()
+        self.assertEqual(json.loads(newer[1])["discovery_sources"], {"test_more.py": origin[0]})
+        elsewhere = self.root / "unrelated"
+        elsewhere.mkdir()
+        (elsewhere / "test_other.py").write_text(sibling.read_text())
+        (self.root / "service.py").write_text("def save_item(): return 1\ndef load_item(): return 2  # revised\n")
+        self.run_suite(True, "python3 -m unittest discover -s unrelated")
+        self.send("Stop")
+        self.event.update(session_id="last")
+        self.assertNotIn("Earlier test discovery failed", str(self.observe()))
 
     def test_observe_ignores_tests_in_a_different_working_copy(self):
         with tempfile.TemporaryDirectory() as copy:
