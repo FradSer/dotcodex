@@ -31,7 +31,9 @@ Codex can reject a command after `PreToolUse` without sending `PostToolUse`. An 
 
 Every recognized test command, including one followed by diagnostics, needs matching `PreToolUse`, `PostToolUse` and `Stop` fingerprints. The fingerprint covers source files and common configuration inputs (`.json`, `.jsonc`, `.yaml`, `.yml`, `.toml`, `.ini`, `.cfg`, `.conf`, `.properties` and `.lock`). Configuration paths and contents stay out of observation records. The comparison cannot detect changes reverted between snapshots or changes to unobserved inputs.
 
-Observe also matches common shell “command not found” diagnostics with local invocations. It stores a fixed category for the missing shell editor or another unavailable command. If the shell cannot find `apply_patch`, `PostToolUse` suggests the host editing tool once during that turn. A later matching request can recall that caution. A verified edit of the same file can also carry the warning while the original failure remains among the ten latest project observations. This never restores obsolete code references or changes the outcome. This warning says nothing about test success. A missing runner leaves the corresponding suite unverified.
+Observe matches shell “command not found” diagnostics to local invocations. It skips ambiguous names used both inside and outside the project. A final exit 127 attributable to a later missing command leaves an earlier, complete unittest result intact. A missing runner leaves its suite unverified.
+
+If the shell cannot find `apply_patch`, `PostToolUse` suggests the host editing tool once during that turn. A later matching request can recall that caution. Only a subsequent verified edit of the same file can carry it across revisions, while the failure remains among the ten latest project observations. Restoring an earlier revision cannot import a later warning. Observe stores fixed failure categories and leaves the test outcome unchanged by editor advice.
 
 A failure reported through `grep`, `rg` or `head` remains useful evidence. Selected lines cannot prove success. An empty result cannot clear a known failure. A clean batch of unittest summaries preserves earlier independent checks on the same revision. A failing batch stays separate from the last command in it, so rerunning a subset cannot erase that failure. If a batch spans runners, includes external test targets or has commands that may edit files or change directories between suites, Observe cannot attribute the failure and discards its diagnostics. When a single local discovery command produces extra summaries, rerun full discovery separately in the same directory to resolve the uncertainty.
 
@@ -75,7 +77,17 @@ Both `auto` and `trial` save the selected edit and its measurement before record
 
 If the proposal script fails before selecting an edit, the error reports the remaining budget. Check `status` and retry a transient interruption with `auto` once. For a persistent failure in an active lab with no pending step, Codex can continue with `trial OPTION SOURCE` in that lab. The generator stays frozen. The existing ledger, guards, trial limit and single reserved comparison still apply.
 
-For new randomized judges, fix the generator in advance and read `HEURISTIC_HOLDOUT_SEED` only on the reserved split. The runner generates this seed after sealing and passes it to both judge processes. Training and recheck receive no seed. Existing fixed datasets still work. The judge is responsible for keeping the splits disjoint.
+For randomized judges, fix the generator in advance and read `HEURISTIC_HOLDOUT_SEED` only on the reserved split. After sealing, the runner draws a fresh seed for each pair of original and export measurements. Training and recheck receive no reserved seed. The judge is responsible for keeping the splits disjoint.
+
+### Measure a noisy metric
+
+For exact counts on fixed inputs, keep one measurement and omit `min_gain` unless the user specifies a minimum. A reduction of 0.075 reads per lookup is a strict improvement.
+
+For variable measurements such as elapsed time, set an odd `repeats` in the spec. The default is 1. With `"repeats": 3` and `"max_trials": 7`, the runner can try two candidates. Each reserves three training executions and one slot stays unused. Baseline setup uses three separate calls. A single sealed comparison, if needed, uses three more calls per program. A later `recheck` uses training data only, with the same count per program. Respect any total execution limit when planning these costs.
+
+With repeats enabled, the judge receives a zero-based `HEURISTIC_REPEAT_INDEX`. Use a fixed sequence of training cases for all programs. The runner compares medians, requires all guards on every reading and freezes `effective_min_gain` at the larger of the requested minimum and the training baseline range. For readings 9.9, 10.0 and 10.1 ms the range is 0.2 ms. A gain of 0.1 ms fails. Holdout and recheck can raise this floor if the fresh baseline varies more. Ties always fail. This conservative rule can reject useful edits after an outlier and gives no confidence guarantee.
+
+Inspect `budget.charged` for reserved training slots and `measurements` for attempts per batch. Each batch yields one decision. An incomplete batch is inconclusive and its slots stay spent. A retry uses the saved aggregate. If interrupted during measurement, the runner counts the pending attempt and discards the partial score. Training samples stay in the lab. The runner retains only aggregate validation results and excludes incompatible repeat policies from ranking.
 
 ### How automatic continuation works
 

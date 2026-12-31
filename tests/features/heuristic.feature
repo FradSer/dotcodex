@@ -51,6 +51,9 @@ Feature: Heuristic decision support
     But unrelated files and failures outside the ten most recent observations cannot supply that hint
     And a missing command alone cannot verify or fail the feature
     But private command names, printed diagnostics and failures outside the project are not learned
+    And a mixed-directory shell result cannot attribute a same-name command failure to the project
+    And a failed directory change cannot establish that a command ran inside the project
+    And a missing command after a local suite cannot turn its passing summary into a failed check
     But the new observation does not report that error as its own or reuse obsolete file references
     And Python diagnostic runs count but a separate working copy cannot verify or fail the project
     And test results from a subshell in a scratch copy cannot replace project results or contribute failures
@@ -154,6 +157,24 @@ Feature: Heuristic decision support
     And only a verified improvement produces a standalone file
     And no further training can use this run's reserved feedback
     And the MCP service cannot execute candidate code
+
+  Scenario: Distinguish a repeatable gain from variation in a noisy metric
+    Given a frozen odd repeat count and a budget of candidate training executions
+    When Evolve measures the baseline and each proposed program
+    Then it compares medians and requires every guard on every measurement
+    And the minimum gain is at least the original baseline range and the requested minimum
+    And each proposal reserves a full batch against the budget but creates one ledger entry
+    And a missing measurement is inconclusive and a retry cannot spend that batch twice
+    And only compatible measurement protocols contribute to strategy ranking
+    But single measurements still accept any strict gain unless a minimum was specified
+
+  Scenario: Validate repeated measurements without tuning on the reserved split
+    Given repeated training produced a provisional winner
+    When training closes with less than one batch remaining or reaches its target
+    Then one sealed comparison pairs the original and export on matching fresh seeds
+    And a noisier comparison baseline can raise the required gain but cannot lower it
+    And reserved samples and traces stay out of the search and the decision ledger
+    And recheck applies the same rule on training data only
 
   Scenario: Reserve randomized cases until the search is sealed
     Given a generated judge needs fresh random cases for acceptance

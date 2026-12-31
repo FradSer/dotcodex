@@ -6,6 +6,7 @@ import re
 import shlex
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -386,6 +387,20 @@ class HeuristicHooks(unittest.TestCase):
         self.assertNotIn("decision", self.send("Stop", stop_hook_active=True))
         self.advance(2)
         self.assertEqual({}, self.send("Stop"))
+
+    def test_stop_counts_repeated_training_executions_and_requires_room_for_a_batch(self):
+        self.begin()
+        (self.lab / "spec.json").write_text('{"max_trials":7,"repeats":3}')
+        self.advance(1)
+        self.assertIn("3 of 7", self.send("Stop")["reason"])
+        self.advance(2)
+        self.assertEqual({}, self.send("Stop", stop_hook_active=True))
+
+    def test_prompt_keeps_deterministic_gains_and_counts_repeats(self):
+        prompt = self.send("UserPromptSubmit", prompt="$heuristic:evolve Reduce average array reads")
+        hint = prompt["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("min_gain", hint)
+        self.assertIn("repeats", hint)
 
     def test_rephrased_reuse_requires_matching_target_and_compatibility_checks(self):
         def context(prompt):
@@ -1474,6 +1489,107 @@ class HeuristicHooks(unittest.TestCase):
         self.send("Stop")
         self.event.update(session_id="third")
         self.assertIn("apply_patch", str(self.observe()))
+
+    def test_same_editor_name_in_different_directories_does_not_create_a_project_warning(self):
+        tools = self.root / "tools"
+        tools.mkdir()
+        editor = tools / "apply_patch"
+        editor.write_text("#!/bin/sh\nprintf 'Project editor ran\\n'\n")
+        editor.chmod(0o700)
+        with tempfile.TemporaryDirectory() as outside:
+            foreign = shlex.quote(outside)
+            local = shlex.quote(str(self.root))
+            for command, exit_code in (
+                (f"apply_patch --help && cd {foreign} && apply_patch --check", 127),
+                (f"cd {foreign} && apply_patch --check; cd {local} && apply_patch --help", 0),
+            ):
+                with self.subTest(command=command):
+                    self.event.update(turn_id=f"editor-{exit_code}")
+                    self.observe()
+                    result = subprocess.run(
+                        ["/bin/sh", "-c", command],
+                        cwd=self.root,
+                        capture_output=True,
+                        text=True,
+                        env={"PATH": "tools", "LC_ALL": "C"},
+                        timeout=4,
+                    )
+                    self.assertEqual(exit_code, result.returncode, result.stderr)
+                    self.assertIn("Project editor ran", result.stdout)
+                    self.assertIn("not found", result.stderr)
+                    event = self.send(
+                        "PostToolUse",
+                        tool_name="Bash",
+                        tool_input={"command": command},
+                        tool_response=result.stdout + result.stderr,
+                    )
+                    self.assertNotIn("host editing tool", str(event))
+                    self.change()
+                    (self.root / "service.py").write_text(f"def save_item(): return 1  # command {exit_code}\n")
+                    self.run_suite()
+                    self.send("Stop")
+                    self.event.update(turn_id=f"recall-{exit_code}")
+                    hint = str(self.observe())
+                    self.assertIn('"outcome": "verified"', hint)
+                    self.assertNotIn("shell editor unavailable", hint)
+                    self.assertNotIn("host editing tool", hint)
+
+    def test_failed_cd_from_external_directory_does_not_create_a_project_warning(self):
+        self.observe()
+        target = shlex.quote(str(self.root / "missing"))
+        command = f"cd {target}; apply_patch --check"
+        with tempfile.TemporaryDirectory() as outside:
+            result = subprocess.run(
+                ["/bin/sh", "-c", command],
+                cwd=outside,
+                capture_output=True,
+                text=True,
+                env={"PATH": str(self.root / "empty"), "LC_ALL": "C"},
+                timeout=4,
+            )
+            self.assertEqual(127, result.returncode, result.stderr)
+            self.assertIn("not found", result.stderr)
+            event = self.send(
+                "PostToolUse",
+                tool_name="Bash",
+                tool_input={"command": command, "workdir": outside},
+                tool_response=result.stdout + result.stderr,
+            )
+            self.assertNotIn("host editing tool", str(event))
+
+    def test_later_missing_command_does_not_change_the_local_suite_result(self):
+        tools = self.root / ".tools"
+        tools.mkdir()
+        (tools / "python3").symlink_to(sys.executable)
+        with tempfile.TemporaryDirectory() as outside:
+            command = f"python3 -m unittest discover -v; cd {shlex.quote(outside)} && apply_patch --check"
+            fields = {"tool_name": "Bash", "tool_input": {"command": command}}
+            for case, value, earlier_exit, outcome in (
+                ("passed", 1, "", "verified"),
+                ("failed", 0, "", "failed"),
+                ("earlier-failure", 1, "[exit=127]\n", "failed"),
+            ):
+                with self.subTest(case=case):
+                    self.event.update(turn_id=f"suite-{case}")
+                    self.observe()
+                    self.change()
+                    (self.root / "service.py").write_text(f"def save_item(): return {value}  # {case}\n")
+                    self.send("PreToolUse", **fields)
+                    result = subprocess.run(
+                        ["/bin/sh", "-c", command],
+                        cwd=self.root,
+                        capture_output=True,
+                        text=True,
+                        env={"PATH": str(tools), "LC_ALL": "C", "PYTHONDONTWRITEBYTECODE": "1"},
+                        timeout=4,
+                    )
+                    self.assertEqual(127, result.returncode, result.stderr)
+                    self.assertIn("OK" if value else "FAILED", result.stderr)
+                    output = earlier_exit + result.stdout + result.stderr + f"\n[exit={result.returncode}]"
+                    self.send("PostToolUse", **fields, tool_response=output)
+                    self.send("Stop")
+                    self.event.update(turn_id=f"recall-{case}")
+                    self.assertIn(f'"outcome": "{outcome}"', str(self.observe()))
 
     def test_observe_ignores_tests_in_a_different_working_copy(self):
         with tempfile.TemporaryDirectory() as copy:

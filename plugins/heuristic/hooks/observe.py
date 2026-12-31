@@ -72,6 +72,7 @@ MISSING = re.compile(
     r"(?m)^(?:/[^:\n]*/)?(?:zsh|bash|sh|dash):(?: *(?:line )?\d+:)? "
     r"(?:command not found: ([\w.-]+)|([\w.-]+): (?:command )?not found)(?: *\[exit=127\])? *$"
 )
+MISSING_EXIT = re.compile(r"(?im)(?:^(?:exit|status|rc)[=: ]+127|\[exit=127\])\s*\Z")
 EDITOR_HINT = (
     "The shell previously could not find apply_patch. Use the host editing tool if available. "
     "Do not retry that shell command unless the environment has changed. "
@@ -254,6 +255,8 @@ def project_path(root: Path, path: Path) -> Path | None:
 
 def local_directory(root: Path, workdir: str, preceding: list[str]) -> Path | None:
     cwd = root / workdir
+    if not cwd.is_dir():
+        return None
     for part in preceding:
         move = re.match(r"\s*((?:[({!]\s*|(?:then|do|else|if|builtin|command)\s+)*)(cd|pushd|popd)(?=\s|$)", part)
         if not move:
@@ -266,6 +269,8 @@ def local_directory(root: Path, workdir: str, preceding: list[str]) -> Path | No
         if len(args) != 2 or args[1] == "-" or any(ch in args[1] for ch in "$~`*?"):
             return None
         cwd /= args[1]
+        if not cwd.is_dir():
+            return None
     return project_path(root, cwd)
 
 
@@ -313,15 +318,36 @@ def covered_tests(active: dict, cwd: Path, scope: str, output: str, count: int) 
         groups[scope] = sorted(ids)
 
 
-def missing_commands(root: Path, workdir: str, parts: list[str], output: str) -> dict[int, str]:
+def missing_commands(root: Path, workdir: str, parts: list[str], output: str) -> tuple[dict[int, str], dict[int, str]]:
     """Match shell diagnostics to local invocations. Only fixed categories may enter memory."""
     names = {a or b for a, b in MISSING.findall(output)}
-    missing = {}
+    candidates = {}
+    ambiguous = set()
     for index, part in enumerate(parts):
         program = re.match(r"\s*([\w.-]+)(?=\s|$)", part)
-        if program and program[1] in names and local_directory(root, workdir, parts[:index]):
-            missing[index] = "shell editor unavailable" if program[1] == "apply_patch" else "shell command unavailable"
-    return missing
+        if program and program[1] in names:
+            candidates[index] = program[1]
+            # An aggregate shell diagnostic cannot distinguish equal names across directories.
+            if local_directory(root, workdir, parts[:index]) is None:
+                ambiguous.add(program[1])
+    missing = {
+        index: "shell editor unavailable" if name == "apply_patch" else "shell command unavailable"
+        for index, name in candidates.items()
+        if name not in ambiguous
+    }
+    return missing, candidates
+
+
+def strip_trailing_missing_exit(output: str, program: str) -> str:
+    """Separate a terminal shell status from an earlier complete unittest run."""
+    status = MISSING_EXIT.search(output)
+    if status:
+        prior = output[: status.start()]
+        summary, _, tail = prior.rstrip().rpartition("\n")
+        diagnostic = MISSING.fullmatch(tail)
+        if diagnostic and (diagnostic[1] or diagnostic[2]) == program and UNIT_OK.search(summary):
+            return prior
+    return output
 
 
 def same_batch(root: Path, cwd: Path, runner: str, parts: list[str], suites: list[tuple[int, re.Match]]) -> bool:
@@ -415,9 +441,9 @@ def tested(payload, root, active, hints: list[str]):
     parts = [line for line, _ in commands.statements(command)]
     workdir = payload["tool_input"].get("workdir") or "."
     output = payload.get("tool_response")
-    missing = {}
+    missing, missing_candidates = {}, {}
     if payload["hook_event_name"] == "PostToolUse" and isinstance(output, str) and "not found" in output:
-        missing = missing_commands(root, workdir, parts, output)
+        missing, missing_candidates = missing_commands(root, workdir, parts, output)
         if missing:
             if "shell editor unavailable" in missing.values() and "shell editor unavailable" not in active["failures"]:
                 hints.append(EDITOR_HINT)
@@ -459,6 +485,10 @@ def tested(payload, root, active, hints: list[str]):
     if not isinstance(output, str):
         return True
     runner = match[1] or match[2]
+    if len(missing_candidates) == 1 and len(suites) == 1 and runner == "unittest":
+        tail = max(i for i, part in enumerate(parts) if part.strip())
+        if tail > index and tail in missing_candidates:
+            output = strip_trailing_missing_exit(output, missing_candidates[tail])
     failed = TEST_FAILURE.search(output)
     # A filter can reveal a real failure while hiding the rest of a suite.
     # Never use a selected excerpt to verify the result or clear a failure.

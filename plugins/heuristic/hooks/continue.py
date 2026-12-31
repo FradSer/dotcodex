@@ -174,6 +174,8 @@ def start(payload, root, marker, history, token, relative):
                 "For new work prepare the inputs yourself and use the auto runner in this turn. "
                 "Preserve the requested metric and units. Count repeated events every time unless explicitly "
                 "asked for distinct events. Every candidate execution, even a correctness check, costs a trial. "
+                "For deterministic counts omit min_gain unless requested. For noisy metrics use repeats only "
+                "within budget and count every repeated training execution. "
                 "Use only auto or trial. No separate pilot runs, grid search, parameter sweeps or candidate "
                 "benchmarks. Inspect generated source statically without invoking it. During setup test only "
                 "the baseline on train. Only the runner may evaluate holdout, even for the baseline. "
@@ -295,19 +297,28 @@ def dispatch(payload, root, marker, scope, history, token):
         return {}
     if state.get("status") != "active":
         return {}
-    limit = safe_data(lab / "spec.json").get("max_trials")
+    spec = safe_data(lab / "spec.json")
+    limit = spec.get("max_trials")
+    repeats = spec.get("repeats", 1)
     trials = state.get("trials")
-    if type(limit) is not int or not 1 <= limit <= 32 or not isinstance(trials, list) or len(trials) >= limit:
+    if type(limit) is not int or not 1 <= limit <= 32 or not isinstance(trials, list):
         return {}
-    count = len(trials)
+    if type(repeats) is not int or not 1 <= repeats <= limit or repeats % 2 == 0:
+        return {}
+    count = len(trials) * repeats
+    if count + repeats > limit:
+        return {}
     if count <= active["last"]:
         return {"systemMessage": "Heuristic paused because no new trial completed. The lab is preserved."}
     # Only trusted fixed text, an opaque ID and bounded integers enter the next prompt.
     marker.write_text(json.dumps({**active, "last": count, "setup": False}))
+    progress = f"Completed {count} of {limit} trials."
+    if repeats > 1:
+        progress = f"Charged {count} of {limit} training evaluations for completed batches of {repeats}."
     return {
         "decision": "block",
         "reason": (
-            f"Continue the authorized Heuristic experiment in {relative}. Completed {count} of {limit} trials. "
+            f"Continue the authorized Heuristic experiment in {relative}. {progress} "
             "Read status. Resume auto for an interruption. If the generator stays broken and no step is pending, "
             "continue with trial OPTION SOURCE in this lab. Keep all frozen inputs unchanged. "
             "Finish by checking the held-out result and standalone artifact. Respect user limits, any stop or "
