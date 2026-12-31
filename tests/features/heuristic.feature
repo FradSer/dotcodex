@@ -5,6 +5,8 @@ Feature: Heuristic decision support
     Given a user requests a feature in a local project
     And a feature can include cancel or pause actions without canceling development
     And asking to run checks separately in Chinese does not mean "do not run"
+    And a Chinese development request remains actionable regardless of whether an optional step can run
+    But a feasibility question or an explicit request for discussion still remains read-only
     And a request to implement a change without running tests remains passive and unverified
     But a ban on execution still prevents training, rechecks and advice-only observations
     And the initial context recommends separate checks and exact retries when testing is allowed

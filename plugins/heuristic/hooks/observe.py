@@ -21,6 +21,8 @@ DISCUSSION = re.compile(
     r"\b(?:how (?:can|would|do)|advice|discuss|review only|read.only|don't change|do not change)\b",
     re.I,
 )
+# In a concessive clause 能否 or 可否 does not ask the agent for advice.
+CONCESSION = re.compile(r"((?:不管|无论|不论)[^，。！？；,!?;\n]{0,40}?)(?:能否|可否)")
 FEEDBACK = re.compile(
     r"^(验收通过|确认有效|验收失败|确认有回归|verified working|verified regression)(?:[，。！,.!\s]|$)", re.I
 )
@@ -214,7 +216,7 @@ def start(root, marker, token, prompt, previous):
         set_feedback(DEFAULT_DB, project_key(root), previous, "regressed" if negative else "confirmed")
     if (
         not DEVELOPMENT.search(prompt)
-        or DISCUSSION.search(prompt)
+        or DISCUSSION.search(CONCESSION.sub(r"\1", prompt))
         or prompt.startswith("$")
         or re.search(r"heuristic[:\s]+decide(?![a-z])", prompt, re.I)
     ):

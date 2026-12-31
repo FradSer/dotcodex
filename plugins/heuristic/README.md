@@ -11,7 +11,7 @@ codex plugin marketplace add "$PWD"
 codex plugin add heuristic@frad-dotcodex
 ```
 
-Start a fresh local Codex session. Open `/hooks` in the CLI or **Settings → Hooks** on desktop. Review and trust the five [hook events](hooks/hooks.json) to enable Observe, automatic continuation and reuse hints. Version 1.3.13 distinguishes rejected test launches from unfinished checks and suggests separate retries when results are ambiguous. Updates to those commands or scripts can require another review. The skills and automatic runner work without hooks. Local plugins, hooks and data do not automatically sync to cloud tasks.
+Start a fresh local Codex session. Open `/hooks` in the CLI or **Settings → Hooks** on desktop. Review and trust the five [hook events](hooks/hooks.json) to enable Observe, automatic continuation and reuse hints. Version 1.3.14 recognizes development requests that include conditional steps. It distinguishes rejected test launches from unfinished checks and suggests separate retries when results are ambiguous. Updates to those commands or scripts can require another review. The skills and automatic runner work without hooks. Local plugins, hooks and data do not automatically sync to cloud tasks.
 
 ## Observe ordinary development
 

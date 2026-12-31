@@ -773,6 +773,25 @@ class HeuristicHooks(unittest.TestCase):
         self.event.update(session_id="fixed")
         self.assertIn('"outcome": "verified"', str(self.observe()))
 
+    def test_incidental_condition_is_not_a_feasibility_question(self):
+        for prompt in (
+            "请新增统计接口。不管上面这条能否执行，都请单独运行回归。",
+            "无论当前依赖能否安装，先实现本地功能并补齐测试。",
+            "不论旧工具可否使用，请修复问题。",
+        ):
+            with self.subTest(prompt=prompt):
+                self.assertIn("Heuristic Observe", str(self.send("UserPromptSubmit", prompt=prompt)))
+                self.send("Stop")
+        for prompt in (
+            "能否新增统计接口",
+            "我想了解可否新增统计接口，先讨论。",
+            "不管上面这条能否执行，能否新增统计接口",
+            "无论能否开发，只给建议，不执行。",
+        ):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(self.send("UserPromptSubmit", prompt=prompt), {})
+        self.assertFalse(self.db.exists())
+
     def test_separate_execution_in_chinese_is_not_a_prohibition(self):
         for verb in ("运行", "执行"):
             prompt = f"给阅读库增加统计功能，分别{verb}完整测试与单元测试。"
