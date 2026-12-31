@@ -1,0 +1,31 @@
+{
+  "space": "help-center",
+  "topic": "article-revision",
+  "goal": "在不遗漏适用条件的前提下，让新读者更容易找到退款步骤。",
+  "protocol": "new-reader-five-person-v1",
+  "metric": "correct-answers-of-five",
+  "direction": "max",
+  "min_gain": 1,
+  "guards": ["all-conditions-preserved"],
+  "limit": 30,
+  "options": [
+    {
+      "id": "checklist",
+      "plan": "在开头列出条件清单，正文按时间线叙述。",
+      "cost": 20,
+      "scores": {"success": 75, "fit": 90, "maintainability": 90, "efficiency": 80, "safety": 90}
+    },
+    {
+      "id": "worked-example",
+      "plan": "用一个完整案例串联操作和每一步的条件。",
+      "cost": 30,
+      "scores": {"success": 80, "fit": 85, "maintainability": 65, "efficiency": 60, "safety": 80}
+    },
+    {
+      "id": "interactive-guide",
+      "plan": "按订单类型交互式呈现退款说明。",
+      "cost": 90,
+      "scores": {"success": 85, "fit": 95, "maintainability": 55, "efficiency": 35, "safety": 80}
+    }
+  ]
+}

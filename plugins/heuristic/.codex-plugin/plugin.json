@@ -1,0 +1,37 @@
+{
+  "name": "heuristic",
+  "version": "1.1.0",
+  "description": "Rank strategies with local evidence and evolve reusable code against a fixed evaluation protocol.",
+  "author": {
+    "name": "Frad LEE"
+  },
+  "license": "MIT",
+  "keywords": [
+    "decision-support",
+    "experiments",
+    "memory",
+    "heuristics"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Heuristic",
+    "shortDescription": "Compare strategies and learn from verified outcomes.",
+    "longDescription": "Compare alternatives using local decision history or improve one source file using training traces, regression checks and a final holdout evaluation.",
+    "developerName": "Frad LEE",
+    "category": "Development",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "brandColor": "#10695C",
+    "composerIcon": "./assets/mark.png",
+    "logo": "./assets/mark.png",
+    "defaultPrompt": [
+      "$heuristic:decide Compare the options using evidence from this project. Give advice only.",
+      "$heuristic:evolve Turn this recurring task into a tested program. Compare against the baseline on reserved cases before export.",
+      "$heuristic:decide Review whether past outcomes improved predictions in this project."
+    ]
+  },
+  "hooks": "./hooks/hooks.json"
+}

@@ -32,8 +32,8 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
-EXPECTED_SKILLS = ("interfaces/design-engineering", "sdlc/sdlc")
-EXPECTED_PLUGINS = ("interfaces", "sdlc")
+EXPECTED_SKILLS = ("heuristic/decide", "heuristic/evolve", "interfaces/design-engineering", "sdlc/sdlc")
+EXPECTED_PLUGINS = ("heuristic", "interfaces", "sdlc")
 
 
 @dataclass(frozen=True)
@@ -718,6 +718,8 @@ def run_exec_case(
         str(fixture),
         "-c",
         'plugins."sdlc@frad-dotcodex".enabled=false',
+        "-c",
+        'plugins."heuristic@frad-dotcodex".enabled=false',
     ]
     if tool_bin:
         argv.extend(

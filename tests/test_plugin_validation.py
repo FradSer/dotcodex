@@ -40,7 +40,7 @@ class PluginValidationTests(unittest.TestCase):
 
     def test_marketplace_contains_only_supported_plugins(self) -> None:
         catalog = load_json((ROOT / ".agents/plugins/marketplace.json").read_text())
-        expected = ["sdlc", "interfaces"]
+        expected = ["sdlc", "interfaces", "heuristic"]
         self.assertEqual(expected, [entry["name"] for entry in catalog["plugins"]])
         self.assertEqual(set(expected), {path.name for path in (ROOT / "plugins").iterdir() if path.is_dir()})
 

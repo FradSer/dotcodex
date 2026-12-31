@@ -1,6 +1,6 @@
 # Frad's Codex plugins
 
-A local Codex marketplace with two plugins for software delivery and interface design.
+A local Codex marketplace for software delivery, interface design and learning from experiments.
 
 ## Plugins
 
@@ -8,12 +8,13 @@ A local Codex marketplace with two plugins for software delivery and interface d
 | --- | --- | --- |
 | `sdlc` | Track intent, approvals and evidence from planning through release and maintenance | `sdlc` |
 | `interfaces` | Design, build and review interfaces for accessibility, layout, writing, imagery and motion | `design-engineering` |
+| `heuristic` | Compare strategies with project history and evolve reusable programs against fixed tests | `decide`, `evolve` |
 
 The marketplace definition is [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json). Each plugin owns its manifest under `plugins/<name>/.codex-plugin/plugin.json`.
 
 The validated compatibility baseline is **Codex CLI 0.162.0** (released 2026-10-08, validated 2026-10-09), checked against the [official changelog](https://learn.chatgpt.com/docs/changelog), [plugin documentation](https://developers.openai.com/plugins/build/plugins) and [skill metadata reference](https://learn.chatgpt.com/docs/build-skills). The SDLC intent checks below ran on the newer Codex CLI 0.163.0 (2026-10-15).
 
-Both skills support implicit invocation. Each skill's `agents/openai.yaml` defines its display metadata, default prompt and invocation policy. Request specialized interface modes explicitly. Interface reviews and preparation leave source files unchanged.
+SDLC and Interfaces support implicit invocation. Invoke Heuristic explicitly. Each skill's `agents/openai.yaml` defines its display metadata, default prompt and invocation policy. Request specialized interface modes explicitly. Interface reviews and preparation leave source files unchanged.
 
 ## Install locally
 
@@ -23,9 +24,26 @@ Run these commands from a clone of this repository.
 codex plugin marketplace add "$PWD"
 codex plugin add sdlc@frad-dotcodex
 codex plugin add interfaces@frad-dotcodex
+codex plugin add heuristic@frad-dotcodex
 ```
 
 Start a new Codex task after installing or updating a plugin so the task loads the current skills.
+
+### Heuristic
+
+Use `$heuristic:decide` to rank alternatives or check how previous outcomes
+affected predictions. Start a prompt with `$heuristic:evolve` to turn a repeatable
+task into a tested program. Specify a metric, edit scope and budget in the request.
+
+> $heuristic:evolve Improve the local data formatter. Change only the implementation,
+> preserve the existing checks and try at most three edits. Compare the best result
+> on reserved cases and export it without replacing the original.
+
+Heuristic requires Python 3.11+ with SQLite on macOS or Linux. Review the bundled
+hooks in `/hooks` and trust them to enable automatic continuation. Decision history
+lives in `~/.heuristic/memory.sqlite3`. The [plugin guide](plugins/heuristic/README.md)
+covers the experiment directory, judge permissions, stop conditions, examples and
+memory controls.
 
 ### SDLC, intent and handoff
 
@@ -129,7 +147,7 @@ After local checks, run the live Interfaces cases with your configured Codex mod
 uv run --locked python tools/codex-e2e/harness.py --live --timeout-seconds 300
 ```
 
-The harness installs both plugins from a snapshot of the current sources into a private temporary Codex home. It verifies cached resources and skill discovery, then runs 20 read-only Interfaces cases in fresh sessions. It keeps the report and logs outside the repository. The [E2E guide](docs/codex-e2e.md) describes coverage and evidence requirements.
+The harness installs all three plugins from a snapshot of the current sources into a private temporary Codex home. It verifies cached resources and skill discovery, then runs 20 read-only Interfaces cases in fresh sessions. It keeps the report and logs outside the repository. The [E2E guide](docs/codex-e2e.md) describes coverage and evidence requirements.
 
 The [single-router and rendered-test record](docs/interfaces-router-validation-2026-10-04.md) records the single-router architecture before the design engineering merge.
 The [combined design engineering record](docs/interfaces-design-engineering-validation-2026-10-04.md) covers the design engineering merge.
