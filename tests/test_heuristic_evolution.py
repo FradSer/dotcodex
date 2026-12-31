@@ -59,6 +59,19 @@ def evaluate(score, phase):
 
 print(json.dumps(evaluate(runpy.run_path(sys.argv[1])["score"], sys.argv[2])))
 """
+SELECT_CASES_JUDGE = """
+import json, runpy, sys
+
+def evaluate(score, split):
+    train_cases, holdout_cases = [2, 4], [1, 3]
+    cases = holdout_cases
+    if split == "train":
+        cases = train_cases
+    failures = [case for case in cases if score(case) > 10]
+    return {"value": min(score(case) for case in cases), "checks": {"bounds": not failures}}
+
+print(json.dumps(evaluate(runpy.run_path(sys.argv[1])["score"], sys.argv[2])))
+"""
 PROPOSER = """
 import json, sys
 data = json.load(sys.stdin)
@@ -848,6 +861,47 @@ value = runpy""",
         self.assertFalse((self.lab / "winner.py").exists())
         with closing(sqlite3.connect(self.db)) as db:
             self.assertEqual(db.execute("SELECT excluded FROM runs").fetchall(), [(2,)])
+
+    def test_split_selection_before_shared_guard_allows_promotion_and_recheck(self):
+        self.spec["target"] = 5
+        self.write("judge.py", SELECT_CASES_JUDGE)
+        self.init()
+        state = self.trial("correct", "def score(case): return 5")
+        self.assertEqual(state["status"], "promoted")
+        before = self.db.read_bytes()
+        self.assertTrue(self.command("recheck", "baseline.py")["reusable"])
+        self.assertEqual(self.db.read_bytes(), before)
+
+    def test_selected_holdout_inputs_still_enforce_the_guard(self):
+        self.spec["target"] = 5
+        self.write(
+            "judge.py",
+            SELECT_CASES_JUDGE.replace("case for case in cases", "i for i, case in enumerate(cases)"),
+        )
+        self.init()
+        state = self.trial("overfit", "def score(case): return 12 if case == 3 else 5")
+        self.assertEqual(state["trials"][0]["status"], "keep")
+        self.assertEqual(state["status"], "rejected")
+        self.assertFalse(state["holdout"]["candidate"]["checks"]["bounds"])
+        self.assertFalse((self.lab / "winner.py").exists())
+
+    def test_comprehension_does_not_hide_an_accumulator_updated_on_one_split(self):
+        self.write("spec.json", self.spec)
+        for update in (
+            "violations.append(value)",
+            "violations += [value]",
+            "violations = [value]",
+            "violations = errors\n        if value > 20:\n            violations = critical",
+        ):
+            with self.subTest(update=update):
+                judge = SPLIT_JUDGE.replace("not violations", "not any(v > 10 for v in violations)")
+                judge = judge.replace("violations = []", "errors, critical = [value], [2 * value]\n    violations = []")
+                self.write("judge.py", judge.replace("violations.append(value)", update))
+                self.assertIn(
+                    "both train and holdout",
+                    self.command("init", "spec.json", "baseline.py", "judge.py", success=False),
+                )
+                self.assertFalse(self.lab.exists())
 
     def test_guard_aliases_do_not_hide_a_train_only_flag_or_counter(self):
         self.write("spec.json", self.spec)

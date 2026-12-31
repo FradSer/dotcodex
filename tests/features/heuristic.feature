@@ -191,6 +191,13 @@ Feature: Heuristic decision support
     And training-only diagnostics are allowed when guard updates are independent of the split
     And a failure on the reserved cases prevents export and positive learning
 
+  Scenario: Select cases by split before computing shared correctness checks
+    Given a judge defaults to the reserved cases and selects other inputs for training
+    When an unconditional comprehension checks the selected inputs
+    Then the runner can initialize, promote and recheck a correct program
+    And a program that only satisfies the training inputs still fails the reserved checks
+    And a comprehension over evidence collected only during training cannot authorize reuse
+
   Scenario: Respect withdrawn evidence before reusing a winner
     Given independent tests disproved an exported winner and its ledger evidence has been invalidated
     When a later request rechecks that same experiment

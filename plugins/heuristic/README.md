@@ -11,7 +11,7 @@ codex plugin marketplace add "$PWD"
 codex plugin add heuristic@frad-dotcodex
 ```
 
-Start a fresh local Codex session. Open `/hooks` in the CLI or **Settings → Hooks** on desktop. Review and trust the five [hook events](hooks/hooks.json) to enable Observe, automatic continuation and reuse hints. Version 1.3.17 supports repeated measurements for noisy metrics and checks for unmetered comparisons during experiment setup. Updates to those commands or scripts can require another review. The skills and automatic runner work without hooks. Local plugins, hooks and data do not automatically sync to cloud tasks.
+Start a fresh local Codex session. Open `/hooks` in the CLI or **Settings → Hooks** on desktop. Review and trust the five [hook events](hooks/hooks.json) to enable Observe, automatic continuation and reuse hints. Version 1.3.18 supports repeated measurements for noisy metrics and checks for unmetered comparisons during experiment setup. Updates to those commands or scripts can require another review. The skills and automatic runner work without hooks. Local plugins, hooks and data do not automatically sync to cloud tasks.
 
 ## Observe ordinary development
 
@@ -69,7 +69,7 @@ At the target, trial limit or exhaustion of ideas the runner closes training. It
 
 A failed baseline leaves the assigned lab path available. Fix the prerequisite and retry the original setup command. Each new lab has its own identity. Another lab cannot claim its training results by repeating a run ID.
 
-Compute every regression check on both splits. Limit only the diagnostic trace to training. The [judge check](skills/evolve/scripts/judge_guard.py) rejects common Python guards that depend on a flag, counter or error collection updated in only one arm of a literal split comparison. This check runs before measurement and before reusing old experiments. It cannot prove that arbitrary code, helpers or datasets implement the intended metric. Verify exported programs independently.
+Compute every regression check on both splits. You can select between existing training and holdout collections by split, then use the same comprehension to check the selected cases. Limit only the diagnostic trace to training. The [judge check](skills/evolve/scripts/judge_guard.py) rejects common Python guards that depend on a flag, counter or error collection updated in only one arm of a literal split comparison. This check runs before measurement and before reusing old experiments. It cannot prove that arbitrary code, helpers or datasets implement the intended metric. Verify exported programs independently.
 
 If independent tests disprove the original result, withdraw the affected trial with `finish` and `invalidate: true`. A matching withdrawal in the original ledger blocks `recheck` before measurement. The historical experiment and artifact remain available for audit. An incompatible new request alone does not invalidate the original evidence.
 
