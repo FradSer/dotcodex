@@ -5,6 +5,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import secrets
 import sqlite3
 import subprocess
@@ -113,16 +114,37 @@ def measure(lab, spec, source, split, holdout_seed=None):
     return {"file": source.name, "sha256": fingerprint, **result}
 
 
-def check_assigned_lab(lab):
+def assignment() -> dict | None:
     session = os.environ.get("CODEX_THREAD_ID")
     if session and (marker := active_experiment(session)).is_file():
-        if json.loads(marker.read_bytes())["lab"] != path_hash(lab):
-            raise ValueError("Use only the assigned lab for this request. Stop if it already finished.")
+        record = json.loads(marker.read_bytes())
+        if not isinstance(record, dict) or not record.get("lab"):
+            raise ValueError("Invalid experiment assignment.")
+        return record
+    return None
+
+
+def assigned_lab() -> Path:
+    """Resolve only the current thread's assignment in the original project."""
+    record = assignment()
+    if record is None:
+        raise ValueError("No active assignment. Use --lab for an existing experiment.")
+    token = record.get("token")
+    if not isinstance(token, str) or not re.fullmatch(r"[a-f0-9]{24}", token):
+        raise ValueError("Invalid assigned run ID.")
+    lab = Path.cwd() / ".heuristic/runs" / token
+    if lab.resolve() != lab or record.get("lab") != path_hash(lab):
+        raise ValueError("Run --assigned from the original project directory.")
+    return lab
 
 
 def initialize(args):
     lab = args.lab
-    check_assigned_lab(lab)
+    record = assignment()
+    if record and record.get("lab") != path_hash(lab):
+        raise ValueError(
+            "Use only the assigned lab for this request. Run --assigned from the original project directory."
+        )
     if lab.exists():
         raise ValueError("Lab directory already exists. Preserve its contents.")
     raw = args.spec.read_bytes()
@@ -133,6 +155,10 @@ def initialize(args):
     for key in ("guards", "tags"):
         if len(set(spec.get(key, []))) != len(spec.get(key, [])):
             raise ValueError(f"Duplicate {key}")
+    submitted = raw
+    if args.assigned and spec["run"] == "assigned":
+        spec["run"] = lab.name
+        raw = encode(spec).encode()
     contents = {
         ".gitignore": b"*\n",
         "spec.json": raw,
@@ -143,6 +169,8 @@ def initialize(args):
         contents["propose.py"] = args.proposer.read_bytes()
     fingerprints = {name: hashlib.sha256(data).hexdigest() for name, data in contents.items()}
     state = {"spec": fingerprints["spec.json"], "judge": fingerprints["judge.py"], "db": str(args.db), "trials": []}
+    if submitted != raw:
+        state["submitted_spec"] = hashlib.sha256(submitted).hexdigest()
     if "propose.py" in fingerprints:
         state["proposer"] = fingerprints["propose.py"]
     lab.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -405,7 +433,9 @@ def finalize(lab, spec, state):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--lab", type=Path, required=True)
+    location = parser.add_mutually_exclusive_group(required=True)
+    location.add_argument("--lab", type=Path)
+    location.add_argument("--assigned", action="store_true", help="Use this turn's lab from the original project.")
     parser.add_argument("--db", type=Path, default=DEFAULT_DB)
     commands = parser.add_subparsers(dest="action", required=True)
     init = commands.add_parser("init")
@@ -422,7 +452,7 @@ def main():
     commands.add_parser("status")
     commands.add_parser("finalize")
     args = parser.parse_args()
-    args.lab = args.lab.resolve()
+    args.lab = assigned_lab() if args.assigned else args.lab.resolve()
     args.db = args.db.expanduser().resolve()
     if args.action == "init":
         return initialize(args)
@@ -444,7 +474,10 @@ def main():
         if args.action == "auto":
             if args.spec is not None:
                 for path, field in ((args.spec, "spec"), (args.judge, "judge"), (args.proposer, "proposer")):
-                    if digest(path) != state.get(field):
+                    checksum = digest(path)
+                    if checksum != state.get(field) and not (
+                        field == "spec" and checksum == state.get("submitted_spec")
+                    ):
                         raise ValueError(f"Different {field}. Start a new run.")
                 check_baseline(args.source, state)
             automate(args, spec, state)

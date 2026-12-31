@@ -69,6 +69,10 @@ MISSING = re.compile(
     r"(?m)^(?:/[^:\n]*/)?(?:zsh|bash|sh|dash):(?: *(?:line )?\d+:)? "
     r"(?:command not found: ([\w.-]+)|([\w.-]+): (?:command )?not found)(?: *\[exit=127\])? *$"
 )
+EDITOR_HINT = (
+    "The shell previously could not find apply_patch. Use the host editing tool if available. "
+    "Do not retry that shell command unless the environment has changed. "
+)
 
 
 def digest(data):
@@ -127,8 +131,11 @@ def revision(files: dict | None) -> str | None:
 
 def recall(root, prompt, files, active):
     matches = []
+    editor_failures = set()
     for row in recent_observations(DEFAULT_DB, project_key(root)):
         refs = row["changes"]
+        if "shell editor unavailable" in row["failures"]:
+            editor_failures.update(ref["path"] for ref in refs)
         if not refs or not all(files.get(ref["path"]) == ref["sha256"] for ref in refs):
             continue
         names = [ref["path"] for ref in refs]
@@ -159,11 +166,14 @@ def recall(root, prompt, files, active):
         for _, _, sources in matches:
             for path, origin in fingerprints(sources).items():
                 active.setdefault("discovery", {}).setdefault(path, origin)
-        if any("shell editor unavailable" in row["earlier_errors"] for _, row, _ in matches):
-            context += (
-                "The shell previously could not find apply_patch. Use the host editing tool if available. "
-                "Do not retry that shell command unless the environment has changed. "
-            )
+        # Only this fixed environment hint can outlive the original file hashes.
+        # Require a verified successor on the same file and expire with recent history.
+        if any(
+            "shell editor unavailable" in row["earlier_errors"]
+            or (row["outcome"] == "verified" and not editor_failures.isdisjoint(row["files"]))
+            for _, row, _ in matches
+        ):
+            context += EDITOR_HINT
         if any("shell command unavailable" in row["earlier_errors"] for _, row, _ in matches):
             context += "A previous shell command was unavailable. Check local tools before relying on them. "
         if "discovery" in active or any("discovery failed" in row["earlier_errors"] for _, row, _ in matches):

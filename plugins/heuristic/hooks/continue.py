@@ -153,16 +153,22 @@ def start(payload, root, marker, history, token, relative):
         scope.parent.parent.mkdir(mode=0o700, exist_ok=True)
         scope.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         scope.write_text(record)
+        location = (
+            f"For new work run evolve.py --assigned from the original project directory. "
+            f'Set "run": "assigned" in the spec. The runner resolves both IDs locally and creates {relative}. '
+            "For an earlier export use --lab with its original path instead. "
+        )
     except PermissionError:
         # The skill also supports a project-only ledger in a read-only home.
         marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         marker.write_text(record)
+        location = f"For new work use lab {relative} relative to the original task directory and run ID {token}. "
     return {
         "hookSpecificOutput": {
             "hookEventName": "UserPromptSubmit",
             "additionalContext": (
                 f"Heuristic automated run. Follow the installed heuristic:evolve skill at {SKILL}. "
-                f"{hint}For new work use lab {relative} relative to the original task directory and run ID {token}. "
+                f"{hint}{location}"
                 "Use one lab only. Stop after the first terminal result even with budget left. "
                 "Never open a second lab or adjust the target after seeing results. "
                 "For new work prepare the inputs yourself and use the auto runner in this turn. "
@@ -241,8 +247,17 @@ def dispatch(payload, root, marker, scope, history, token):
                     "Use auto or trial for every candidate execution, including correctness checks. "
                     "Only the runner may evaluate holdout. Review proposals as text or check syntax without running them."
                 )
-        if "before" in active and observe.tested(payload, root, active):
-            marker.write_text(json.dumps(active))
+        if "before" in active:
+            warned = "shell editor unavailable" in active["failures"]
+            if observe.tested(payload, root, active):
+                marker.write_text(json.dumps(active))
+                if not warned and "shell editor unavailable" in active["failures"]:
+                    return {
+                        "hookSpecificOutput": {
+                            "hookEventName": "PostToolUse",
+                            "additionalContext": observe.EDITOR_HINT,
+                        }
+                    }
         return {}
 
     # Consume first. Interrupted, malformed or stalled runs must not spin.

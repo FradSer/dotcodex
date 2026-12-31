@@ -182,6 +182,48 @@ class HeuristicHooks(unittest.TestCase):
         self.lab.rename(self.root / "moved")
         self.assertNotIn(self.lab.name, context(goal))
 
+    def test_automatic_setup_without_copying_the_assigned_id(self):
+        example = PLUGIN / "examples/intercept"
+        spec = self.root / "request.json"
+        original = json.loads((example / "spec.json").read_bytes())
+        original.update(run="assigned", max_trials=1)
+        spec.write_text(json.dumps(original))
+        setup = ("auto", spec, example / "baseline.py", example / "judge.py", example / "propose.py")
+
+        def execute(*args, cwd=self.root, session=self.event["session_id"]):
+            return subprocess.run(
+                ["python3", "-I", "-B", PLUGIN / "skills/evolve/scripts/evolve.py", "--assigned", *args],
+                cwd=cwd,
+                env={**os.environ, "HOME": str(self.root), "CODEX_THREAD_ID": session},
+                capture_output=True,
+                text=True,
+                timeout=8,
+            )
+
+        hint = self.send("UserPromptSubmit", prompt="请自动优化落点预测。")["hookSpecificOutput"]["additionalContext"]
+        lab = self.root / re.search(r"\.heuristic/runs/[a-f0-9]{24}", hint)[0]
+        other = self.root / "elsewhere"
+        other.mkdir()
+        for kwargs in ({"cwd": other}, {"session": "another"}, {"session": ""}):
+            self.assertNotEqual(execute(*setup, **kwargs).returncode, 0)
+        self.assertFalse(lab.exists())
+        self.assertFalse((other / ".heuristic").exists())
+        first = execute(*setup)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertIn("--assigned", hint)
+        self.assertEqual(json.loads(spec.read_bytes()), original)
+        self.assertEqual(json.loads((lab / "spec.json").read_bytes()), {**original, "run": lab.name})
+        state = json.loads(first.stdout)
+        self.assertEqual([trial["run"] for trial in state["trials"]], [lab.name + ".1"])
+        db = self.db.read_bytes()
+        for args in (setup, ("status",), ("auto",)):
+            self.assertEqual(json.loads(execute(*args).stdout), state)
+        spec.write_text(json.dumps({**original, "max_trials": 2}))
+        self.assertIn("Different spec", execute(*setup).stderr)
+        self.assertEqual(self.db.read_bytes(), db)
+        self.send("Stop")
+        self.assertNotEqual(execute("status").returncode, 0)
+
     def test_one_automatic_request_cannot_open_a_second_lab_after_finalization(self):
         def assigned():
             hint = self.send("UserPromptSubmit", prompt="请自动优化落点预测。")["hookSpecificOutput"][
@@ -998,6 +1040,31 @@ class HeuristicHooks(unittest.TestCase):
         )
         return result
 
+    def test_observe_warns_once_on_a_missing_shell_editor_in_the_current_turn(self):
+        self.observe()
+        command = "apply_patch <<'EOF'\nPrivatePatch\nEOF"
+        failed = subprocess.run(
+            ["/bin/sh", "-c", command],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            env={"PATH": str(self.root / "empty"), "LC_ALL": "C"},
+            timeout=4,
+        )
+        self.assertEqual(failed.returncode, 127)
+
+        def report():
+            return self.send(
+                "PostToolUse", tool_name="Bash", tool_input={"command": command}, tool_response=failed.stderr
+            )
+
+        first = report()["hookSpecificOutput"]
+        self.assertEqual(first["hookEventName"], "PostToolUse")
+        self.assertIn("host editing tool", first["additionalContext"])
+        self.assertNotIn("PrivatePatch", str(first))
+        self.assertEqual(report(), {})
+        self.assertFalse(self.db.exists())
+
     def test_observe_recalls_a_missing_shell_editor_after_a_successful_fallback(self):
         self.observe()
         command = "cd . && apply_patch <<'EOF'\nPrivatePatch\nEOF\necho done"
@@ -1012,6 +1079,48 @@ class HeuristicHooks(unittest.TestCase):
         self.assertIn("editing tool", hint)
         self.assertNotIn(b"PrivatePatch", self.db.read_bytes())
         self.assertNotIn(b"not found:", self.db.read_bytes())
+
+    def test_editor_caution_survives_a_verified_edit_without_replaying_stale_code(self):
+        self.observe()
+        self.shell_without_tools("apply_patch --help")
+        self.change()
+        self.run_suite()
+        self.send("Stop")
+        for step in range(1, 11):
+            self.event.update(session_id=f"session-{step}")
+            hint = str(self.observe())
+            self.assertIn("host editing tool", hint)
+            if step > 1:
+                self.assertNotIn("shell editor unavailable", hint)
+                self.assertNotIn("test_items.py", hint)
+            (self.root / "service.py").write_text(f"def save_item(): return 1  # revision {step}\n")
+            self.run_suite()
+            self.send("Stop")
+        self.event.update(session_id="expired")
+        self.assertNotIn("host editing tool", str(self.observe()))
+        with sqlite3.connect(self.db) as db:
+            payloads = [json.loads(p) for (p,) in db.execute("select payload from observations order by id")]
+        db.close()
+        self.assertEqual(len(payloads), 11)
+        self.assertTrue(all(row["outcome"] == "verified" and not row["failures"] for row in payloads[1:]))
+
+    def test_editor_caution_does_not_follow_unrelated_or_untested_changes(self):
+        self.observe()
+        self.shell_without_tools("apply_patch --help")
+        self.change()
+        self.run_suite()
+        self.send("Stop")
+        self.event.update(session_id="second")
+        self.observe()
+        (self.root / "service.py").write_text("def save_item(): return 1  # untested\n")
+        self.send("Stop")
+        self.event.update(session_id="third")
+        self.assertNotIn("host editing tool", str(self.observe()))
+        (self.root / "unrelated.py").write_text("def size(): return 1\n")
+        self.run_suite()
+        self.send("Stop")
+        self.event.update(session_id="fourth")
+        self.assertNotIn("host editing tool", str(self.observe()))
 
     def test_missing_commands_are_not_test_results_and_do_not_leak_tool_names(self):
         self.observe()

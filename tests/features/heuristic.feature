@@ -38,6 +38,9 @@ Feature: Heuristic decision support
     And a new verified sibling test can preserve the warning from its unchanged neighbor
     But unrelated test directories and unverified edits cannot inherit it
     And a missing shell editor remains a precaution after a successful fallback and test run
+    And the first failed shell edit gives an immediate, private hint without another model request
+    And a verified revision of the same file can recall a recent editor problem without inheriting old results
+    But unrelated files and failures outside the ten most recent observations cannot supply that hint
     And a missing command alone cannot verify or fail the feature
     But private command names, printed diagnostics and failures outside the project are not learned
     But the new observation does not report that error as its own or reuse obsolete file references
@@ -103,6 +106,13 @@ Feature: Heuristic decision support
     And the agent can submit a fresh proposal through trial without replacing the frozen generator
     And the original measurements, guards, budget and single reserved comparison still apply
     But changed evaluation inputs cannot be bypassed by switching to trial
+
+  Scenario: Resolve the assigned lab and run without copying opaque identifiers through the model
+    Given an automatic request has a local assignment for its thread and working directory
+    When the runner uses --assigned and a spec with the reserved run name "assigned"
+    Then it freezes the assigned ID in exactly one lab without changing the input spec
+    And replaying setup with the original inputs cannot spend the budget again
+    But changed inputs, another directory, another thread and a consumed assignment cannot use that shortcut
 
   Scenario: Resume only the original experiment and charge each measured candidate once
     Given a request has one assigned lab and a fixed trial budget
