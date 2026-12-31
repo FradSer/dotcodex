@@ -338,11 +338,20 @@ def training_plan(spec, state, options):
     plan = {k: v for k, v in spec.items() if k in PLAN}
     if spec.get("repeats", 1) > 1:
         if state.get("measurement_rule") == PAIRED_RULE:
-            protocol.extend([PAIRED_RULE, spec["repeats"], state["effective_min_gain"]])
+            protocol.extend([PAIRED_RULE, spec["repeats"], policy.numeric_key(state["effective_min_gain"])])
         else:
             protocol.extend(["median-range-v1", spec["repeats"]])
             plan["min_gain"] = state["effective_min_gain"]
     return {**plan, "protocol": hashlib.sha256(encode(protocol).encode()).hexdigest(), "options": options}
+
+
+def trial_evidence(state: dict, fingerprint: str) -> str:
+    evidence = f"train sha256={fingerprint}"
+    if state.get("measurement_rule") == PAIRED_RULE:
+        # A scalar median alone cannot identify the original ordering or paired decision.
+        feedback = state["pending"].get("feedback", {})
+        evidence += " batch=" + hashlib.sha256(encode(feedback).encode()).hexdigest()
+    return evidence
 
 
 def remaining(spec: dict, state: dict) -> int:
@@ -396,7 +405,7 @@ def trial(args, spec, state, option, code):
         "baseline": best["value"],
         "baseline_evidence": evidence,
     }
-    opened = execute("start", plan, args.db)
+    opened = execute("start", plan, args.db, defer_keep=True)
     feedback = state.get("pending", {}).get("feedback", {})
     if opened["replayed"] and opened["state"]["status"] != "active":
         # SQLite may have committed just before the process stopped. Recover only
@@ -404,6 +413,10 @@ def trial(args, spec, state, option, code):
         if opened["state"]["status"] != "budget_spent":
             raise ValueError("Run ID already used. Inspect the run with resume.")
         event = execute("resume", identity, args.db, expected_baseline_evidence=evidence)["trials"][0]
+        if state.get("measurement_rule") == PAIRED_RULE and (
+            not feedback or event["evidence"] != trial_evidence(state, fingerprint)
+        ):
+            raise ValueError("Restore the matching training checkpoint before resuming this lab.")
         result = {"file": source.name, "sha256": fingerprint}
         result.update({k: v for k, v in event["input"].items() if k in ("value", "checks")})
         result.update({k: v for k, v in feedback.items() if k in ("trace", "error", "measurements", "samples")})
@@ -421,7 +434,7 @@ def trial(args, spec, state, option, code):
             "step": 1,
             "strategy": option["id"],
             "source": "measurement",
-            "evidence": f"train sha256={fingerprint}",
+            "evidence": trial_evidence(state, fingerprint),
         }
         if "error" in result:
             request.update(outcome="inconclusive", lesson=result["error"])
@@ -544,8 +557,14 @@ def compare(lab, spec, state, winner, split):
     # Draw only after sealing. Both programs face the same fresh randomized cases.
     repeats = spec.get("repeats", 1)
     seeds = [str(secrets.randbits(64)) for _ in range(repeats)] if split == "holdout" else None
-    before = measure(lab, spec, lab / state["baseline"]["file"], split, seeds)
-    after = measure(lab, spec, winner, split, seeds)
+    baseline = lab / state["baseline"]["file"]
+    if state.get("measurement_rule") == PAIRED_RULE:
+        # Reverse the training order so a first-batch penalty cannot favor the same program twice.
+        after = measure(lab, spec, winner, split, seeds)
+        before = measure(lab, spec, baseline, split, seeds)
+    else:
+        before = measure(lab, spec, baseline, split, seeds)
+        after = measure(lab, spec, winner, split, seeds)
     result = {"baseline": before, "candidate": after}
     gate = None
     if state.get("measurement_rule") == PAIRED_RULE:

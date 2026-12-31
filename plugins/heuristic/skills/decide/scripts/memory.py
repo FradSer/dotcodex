@@ -303,7 +303,11 @@ def execute(
             return score(db, request, now)
         row = lookup(db, (request["space"], request["run"]))
         if name == "start":
-            return start(db, request, row, now)
+            opened = start(db, request, row, now)
+            if defer_keep and opened["state"]["status"] == "active":
+                # Reserve the row before launching the judge, including on legacy retries.
+                save(db, opened["state"], now, exclusion=PENDING_HOLDOUT)
+            return opened
         if row is None:
             raise ValueError("Unknown run in this space")
         if (
@@ -315,6 +319,8 @@ def execute(
             return details(db, row)
         state = json.loads(row["state"])
         if name == "record":
+            if row["excluded"] == PENDING_HOLDOUT and (not defer_keep or expected_baseline_evidence is None):
+                raise ValueError("Resume this trial through Evolve to record its measurements.")
             return record(db, request, row, state, now, defer_keep=defer_keep, repeats=repeats)
         return finish(db, request, state, now)
 

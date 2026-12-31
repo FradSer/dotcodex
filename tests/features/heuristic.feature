@@ -275,6 +275,16 @@ Feature: Heuristic decision support
     And a compatible result ends the request without starting a new experiment
     But another target or a request without reuse does not receive this fallback
 
+  Scenario: Recover only comparable repeated measurements
+    Given Evolve has opened a trial and reserved its batch
+    Then unfinished measurements stay outside recall
+    And a scalar Decide record cannot complete that trial
+    But quoting its evidence in a separate Decide plan does not transfer ownership
+    And replay requires a saved batch consistent with the committed decision
+    And equivalent numeric minimums share ranking history
+    When paired validation compares the finalist to the original
+    Then the finalist runs first so a first-batch penalty alone cannot earn a promotion
+
   Scenario: Learn from approved improvements and retain training failures
     Given a code experiment with a frozen evaluation protocol and measured training trials
     When an edit improves training but the reserved evaluation fails or is interrupted

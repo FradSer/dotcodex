@@ -138,6 +138,11 @@ class HeuristicDecisions(unittest.TestCase):
         self.assertEqual(result["trial"]["status"], "discard")
         self.assertEqual(result["state"]["best"], 100)
 
+    def test_paired_evidence_copied_into_a_decision_does_not_grant_runner_ownership(self):
+        evidence = f"parent={'a' * 64} candidate={'b' * 64} lab={'c' * 32}"
+        self.call("start", run(baseline_evidence=evidence))
+        self.assertEqual(self.call("record", record(value=95))["trial"]["status"], "keep")
+
     def test_threshold_at_decimal_boundary(self):
         self.call("start", run(baseline=0.3, min_gain=0.1))
         self.assertEqual(self.call("record", record(value=0.2))["trial"]["status"], "keep")

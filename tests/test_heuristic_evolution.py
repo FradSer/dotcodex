@@ -464,6 +464,102 @@ print(json""",
         self.write("judge.py", REPEATED_JUDGE)
         self.write("baseline.py", "def score(split): return [1.1, 0.9, 1]")
 
+    def test_paired_rank_normalizes_equivalent_minimums(self):
+        self.repeated_setup(max_trials=3, min_gain=0)
+        self.write("baseline.py", "def score(split): return [1]*3")
+        self.init()
+        self.assertEqual(self.trial("fast", "def score(split): return [1.1]*3")["status"], "promoted")
+        self.write("options.json", [json.loads((self.root / "option.json").read_text())])
+        for label, floor, expected in (("same", 0.0, 1), ("stricter", 0.1, 0)):
+            self.lab = self.root / label
+            self.spec.update(run=label, min_gain=floor)
+            self.init()
+            ranking = self.command("rank", "options.json")["ranking"]
+            self.assertEqual(ranking[0]["memory"]["trials"], expected)
+
+    def test_paired_only_the_runner_can_record_training(self):
+        self.repeated_setup(max_trials=6)
+        self.init()
+        self.trial("slower", "def score(split): return [0.5]*3")
+        code = "def score(split): return [1.05, 1.2, 1.3]"
+        with closing(sqlite3.connect(self.db)) as db:
+            db.execute("CREATE TRIGGER offline BEFORE INSERT ON trials BEGIN SELECT RAISE(ABORT, 'offline'); END")
+            self.assertIn("offline", self.trial("mixed", code, success=False))
+            db.execute("DROP TRIGGER offline")
+        pending = self.command("status")["pending"]["feedback"]
+        identity = dict(space="store", run="experiment.2")
+        self.assertNotIn(identity["run"], [r["run"] for r in self.memory("recall", {"space": "store"})["recent"]])
+        request = dict(
+            **identity,
+            step=1,
+            strategy="mixed",
+            outcome="measured",
+            source="measurement",
+            value=pending["value"],
+            checks=pending["checks"],
+            evidence="Retry the measured median",
+        )
+        result = subprocess.run(
+            [sys.executable, "-B", str(DECIDE), "--db", str(self.db), "record"],
+            input=json.dumps(request),
+            text=True,
+            capture_output=True,
+            timeout=10,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Evolve", result.stderr)
+        self.assertEqual(self.memory("resume", identity)["trials"], [])
+        state = self.trial("mixed", code)
+        self.assertEqual(state["trials"][1]["reasons"], ["inconsistent_pairs"])
+        self.assertEqual(len((self.root / "calls").read_text().splitlines()), 9)
+        self.assertNotIn("holdout", state)
+
+    def test_paired_replay_needs_matching_readings_before_sealing(self):
+        self.repeated_setup(max_trials=6)
+        previous = self.init()
+        code = "def score(split): return [1.3, 1.1, 1.2]"
+        first = self.trial("fast", code)
+        row = first["trials"][0]
+        option = json.loads((self.root / "option.json").read_text())
+        previous["pending"] = dict(option=option, file=row["file"], sha256=row["sha256"])
+        saved = {k: row[k] for k in ("value", "checks", "samples", "trace", "measurements")}
+        for bad in (
+            {},
+            {"error": "InterruptedMeasurement", "measurements": 1},
+            dict(saved, samples=[1.1, 1.2, 1.3]),
+            dict(saved, value=1.3),
+        ):
+            previous["pending"]["feedback"] = bad
+            self.write("run/state.json", previous)
+            self.assertIn("checkpoint", self.trial("fast", code, success=False))
+            self.assertEqual(self.command("status")["status"], "active")
+        previous["pending"]["feedback"] = saved
+        self.write("run/state.json", previous)
+        self.assertEqual(self.trial("fast", code), first)
+        self.assertEqual(len((self.root / "calls").read_text().splitlines()), 6)
+        self.assertEqual(self.memory("recall", {"space": "store"})["recent"], [])
+
+    def test_paired_validation_reverses_first_batch_bias(self):
+        self.repeated_setup(max_trials=3, direction="min")
+        # Both implementations have the same underlying cost. Only the first batch is cold.
+        self.write(
+            "judge.py",
+            REPEATED_JUDGE.replace(
+                "print(json.dumps",
+                """if Path("calls").read_text().count(" " + split + " ") <= 3:
+    value += 0.05
+print(json.dumps""",
+            ),
+        )
+        self.init()
+        final = self.trial("unchanged", "def score(split): return [1.1, 0.9, 1]  # same work")
+        self.assertEqual(final["trials"][0]["status"], "keep")
+        self.assertEqual(final["status"], "rejected")
+        self.assertEqual(final["holdout"]["reasons"], ["no_improvement"])
+        self.assertEqual(len((self.root / "calls").read_text().splitlines()), 12)
+        self.assertEqual(self.memory("recall", {"space": "store"})["recent"], [])
+        self.assertFalse((self.lab / "winner.py").exists())
+
     def test_repeat_count_is_validated_before_setup(self):
         for count in (True, 0, 2, 4, 5, 3.0):
             with self.subTest(count=count):

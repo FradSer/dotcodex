@@ -11,7 +11,7 @@ codex plugin marketplace add "$PWD"
 codex plugin add heuristic@frad-dotcodex
 ```
 
-Start a fresh local Codex session. Open `/hooks` in the CLI or **Settings → Hooks** on desktop. Review and trust the five [hook events](hooks/hooks.json) to enable Observe, automatic continuation and reuse hints. Version 1.3.20 compares paired measurements in new repeated runs. Previously created labs retain their original rule. Updates to those commands or scripts can require another review. The skills and automatic runner work without hooks. Local plugins, hooks and data do not automatically sync to cloud tasks.
+Start a fresh local Codex session. Open `/hooks` in the CLI or **Settings → Hooks** on desktop. Review and trust the five [hook events](hooks/hooks.json) to enable Observe, automatic continuation and reuse hints. Version 1.3.21 compares paired measurements in new repeated runs. Previously created labs retain their original rule. Updates to those commands or scripts can require another review. The skills and automatic runner work without hooks. Local plugins, hooks and data do not automatically sync to cloud tasks.
 
 ## Observe ordinary development
 
@@ -87,6 +87,8 @@ For variable measurements such as elapsed time, set an odd `repeats` in the spec
 
 With repeats enabled, the judge receives a zero-based `HEURISTIC_REPEAT_INDEX`. Use the same training cases in the same order for all programs. New labs use `median-paired-v2`. Every guard must pass and every matching pair must improve. The difference between medians must meet the user's `min_gain`. Training compares against the current best. Holdout and recheck compare the finalist against the original program, including their original training readings.
 
+For timing, warm up each program outside the measured region. The baseline runs first in training. The finalist runs first in paired validation and recheck to expose first-batch effects. This reversal costs no extra measurements. It cannot rule out every form of drift or contention. Keep the workload and machine load comparable.
+
 For example, times of 9.9, 10.0 and 10.1 ms falling to 9.86, 9.95 and 10.055 ms save 0.04, 0.05 and 0.045 ms. The spread of those savings is 0.01 ms. When that spread is at most a quarter of the smallest saving, the noise threshold can fall to four times the spread. Validation checks this condition across **all** training and fresh pairs together. A repeatably small saving can then pass despite large differences between cases.
 
 For more variable gains the runner applies these checks.
@@ -96,7 +98,7 @@ For more variable gains the runner applies these checks.
 
 The top-level `effective_min_gain` retains the larger of the requested minimum and initial baseline range for compatibility. Read the per-trial and validation `effective_min_gain` for the applied thresholds. A failed pairing check can still block a gain above that threshold. Existing labs without a rule identifier keep their original full-range policy and separate ranking history. These rules are heuristics. Independent jitter can still hide a real gain or allow a false promotion.
 
-Inspect `budget.charged` for reserved training slots and `measurements` for attempts per batch. Each batch yields one decision. An incomplete batch is inconclusive and its slots stay spent. A retry uses the saved aggregate. If interrupted during measurement, the runner counts the pending attempt and discards the partial score. Training samples stay in the lab. The runner retains only aggregate validation results and excludes incompatible repeat policies from ranking.
+Inspect `budget.charged` for reserved training slots and `measurements` for attempts per batch. Each batch yields one decision. An incomplete batch is inconclusive and its slots stay spent. Retry through Evolve. A scalar Decide `record` cannot complete a lab trial. New paired runs match the saved batch to the ledger by digest before replaying a committed decision. If interrupted during measurement, the runner counts the pending attempt and discards the partial score. Training samples stay in the lab. The runner retains only aggregate validation results and excludes incompatible repeat policies from ranking. Equivalent numeric minimums such as `0` and `0.0` share history.
 
 ### How automatic continuation works
 
