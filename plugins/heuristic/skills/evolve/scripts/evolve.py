@@ -36,6 +36,8 @@ START = TOOLS["start"][1]["properties"]
 PREVIOUS_PAIRED_RULE = "median-paired-v2"
 PAIRED_RULE = "median-paired-v3"
 INDEPENDENT_RULE = "median-independent-v1"
+DISPERSION_RULE = "median-independent-v2"
+INDEPENDENT_RULES = (INDEPENDENT_RULE, DISPERSION_RULE)
 SPEC = obj(
     {
         **{k: v for k, v in PLAN.items() if k not in ("options", "limit", "weights")},
@@ -97,7 +99,7 @@ def verify(lab, state):
     if "measurement_rule" in state and state["measurement_rule"] not in (
         PREVIOUS_PAIRED_RULE,
         PAIRED_RULE,
-        INDEPENDENT_RULE,
+        *INDEPENDENT_RULES,
     ):
         raise ValueError("Unknown repeated measurement rule. Use the original runner.")
     if "lab" in state and state["lab"] != path_hash(lab):
@@ -248,6 +250,13 @@ def independent_gate(
         combined = sign * (sum(b) - sum(a)) / (2 * n)
         width = max(Decimal("0.75") * (max(a) - min(a)), Decimal("0.55") * (max(b) - min(b)))
         cutoff = width * (Decimal(3) / n).sqrt()
+        if state["measurement_rule"] == DISPERSION_RULE:
+            # Extra repetitions improve the precision of a mean. They do not
+            # reduce the dispersion of an individual workload. For m readings,
+            # (m - 1) * mean_variance is their population variance.
+            ref = (len(a) - 1) * mean_variance(a)
+            trial = (len(b) - 1) * mean_variance(b)
+            cutoff = max(cutoff, Decimal("2.5") * ref.sqrt(), Decimal("1.6") * (ref + trial).sqrt())
         if len(state["trials"]) > 1:
             cutoff *= Decimal("1.1")
         support.update(combined_gain=float(combined), combined_floor=float(cutoff))
@@ -259,7 +268,7 @@ def repeat_gate(spec: dict, state: dict, before: dict, after: dict, *, validatio
     """Apply the rule frozen at setup before removing the reserved samples."""
     sign = 1 if spec["direction"] == "max" else -1
     requested = Decimal(str(spec.get("min_gain", 0)))
-    if state["measurement_rule"] == INDEPENDENT_RULE:
+    if state["measurement_rule"] in INDEPENDENT_RULES:
         return independent_gate(state, before, after, sign, requested, validation)
     batch = paired_batch(before, after, sign)
     changes = batch.changes
@@ -331,7 +340,10 @@ def assigned_lab() -> Path:
 
 def measurement_rule(spec: dict) -> str:
     """Fix the comparison design before evaluating either program."""
-    return INDEPENDENT_RULE if spec.get("sampling") == "independent" else PAIRED_RULE
+    if spec.get("sampling") != "independent":
+        return PAIRED_RULE
+    # Three readings keep the existing rule and ranking cohort.
+    return DISPERSION_RULE if spec["repeats"] >= 5 else INDEPENDENT_RULE
 
 
 def initialize(args):
@@ -390,7 +402,7 @@ def initialize(args):
             rule = measurement_rule(spec)
             minimum = spec.get("min_gain", 0)
             state["measurement_rule"] = rule
-            state["effective_min_gain"] = minimum if rule == INDEPENDENT_RULE else noise_floor(minimum, result)
+            state["effective_min_gain"] = minimum if rule in INDEPENDENT_RULES else noise_floor(minimum, result)
             validate(PLAN["min_gain"], state["effective_min_gain"], "baseline noise floor")
         verify(stage, state)
         state.update(
@@ -784,8 +796,10 @@ def main():
         spec = json.loads((args.lab / "spec.json").read_bytes())
         rule = state.get("measurement_rule")
         # Unmarked specs predate independent sampling and may still use v1 or v2.
-        if ("sampling" in spec or rule == INDEPENDENT_RULE) and rule != measurement_rule(spec):
-            raise ValueError("Checkpoint does not match the frozen sampling method.")
+        if "sampling" in spec or rule in INDEPENDENT_RULES:
+            previous = spec.get("sampling") == "independent" and rule == INDEPENDENT_RULE
+            if not previous and rule != measurement_rule(spec):
+                raise ValueError("Checkpoint does not match the frozen sampling method.")
         if args.action == "auto":
             if args.spec is not None:
                 for path, field in ((args.spec, "spec"), (args.judge, "judge"), (args.proposer, "proposer")):

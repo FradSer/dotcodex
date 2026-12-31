@@ -189,6 +189,13 @@ Feature: Heuristic decision support
     And a conflicting checkpoint cannot switch the sampling method
     And two quiet batches on incompatible scales cannot confirm an independent gain
 
+  Scenario: More readings must corroborate an independent gain
+    Given an independent batch has a wide persistent spread in both programs
+    When more repetitions improve precision but the distributions still overlap heavily
+    Then the estimated uncertainty of the mean alone is insufficient for export
+    And a clear shift on both splits can pass without another evaluation
+    And all measurements still count toward the frozen budget
+
   Scenario: Account for selecting the best of several noisy edits
     Given a repeated experiment has tried several candidates
     When the finalist obtains some barely positive paired gains
@@ -205,6 +212,12 @@ Feature: Heuristic decision support
     But one unusually large win cannot veto an otherwise unanimous gain that clears the original thresholds
     And reserved samples and traces stay out of the search and the decision ledger
     And recheck applies the same rule on training data only
+
+  Scenario: Recommend structurally independent scored inputs
+    Given a new optimization request needs a generated evaluator
+    When the prompt hook explains how to prepare the scored splits
+    Then it calls for variation in input structure beyond offsets and relabeling
+    And it asks for unintended duplicates to be checked before search
 
   Scenario: Reserve randomized cases until the search is sealed
     Given a generated judge needs fresh random cases for acceptance

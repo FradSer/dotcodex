@@ -593,6 +593,69 @@ print(json""",
         self.assertNotIn("combined_gain", json.dumps(event))
         self.assertNotIn("samples", json.dumps(event))
 
+    def test_independent_noise_larger_batches_still_need_a_clear_shift(self):
+        for count in (5, 7, 11):
+            with self.subTest(repeats=count):
+                self.repeated_setup(sampling="independent", repeats=count, max_trials=count)
+                # Distinct symmetric readings on a common scale. The shifted
+                # medians improve but the two distributions overlap heavily.
+                values = [round(0.8 + 0.4 * i / (count - 1), 5) for i in range(count)]
+                self.write("baseline.py", f"def score(split): return {values}")
+                for gain, status in ((0.25, "rejected"), (0.5, "promoted")):
+                    self.spec["run"] = f"batch-{count}-{status}"
+                    self.lab = self.root / self.spec["run"]
+                    self.init()
+                    candidate = [round(x + gain, 5) for x in reversed(values)]
+                    state = self.trial("shift", f"def score(split): return {candidate}")
+                    self.assertEqual(state["budget"]["charged"], count)
+                    self.assertEqual(state["trials"][0]["status"], "keep")
+                    self.assertEqual(state["status"], status)
+                    self.assertEqual((self.lab / "winner.py").exists(), status == "promoted")
+                    if status == "rejected":
+                        self.assertEqual(state["holdout"]["reasons"], ["uncertain_gain"])
+                    else:
+                        self.assertTrue(self.command("recheck", "baseline.py")["reusable"])
+        self.assertEqual(len((self.root / "calls").read_text().splitlines()), 10 * (5 + 7 + 11))
+
+    def test_independent_noise_previous_batch_rechecks_with_its_original_rule_and_history(self):
+        self.repeated_setup(sampling="independent", repeats=5, max_trials=5)
+        self.write("baseline.py", "def score(split): return [0.8, 0.9, 1.0, 1.1, 1.2]")
+        old = self.init()
+        old["measurement_rule"] = "median-independent-v1"
+        self.write("run/state.json", old)
+        code = "def score(split): return [1.45, 1.35, 1.25, 1.15, 1.05]"
+        first = self.trial("shift", code)
+        self.assertEqual(first["status"], "promoted")
+        self.assertTrue(self.command("recheck", "baseline.py")["reusable"])
+        self.assertEqual(first, self.command("status"))
+        self.write("options.json", [json.loads((self.root / "option.json").read_text())])
+        self.spec["run"] = "another"
+        self.lab = self.root / "another"
+        self.init()
+        self.assertEqual(self.command("rank", "options.json")["ranking"][0]["memory"]["trials"], 0)
+        now = self.trial("shift", code)
+        self.assertEqual(now["status"], "rejected")
+        self.assertGreater(now["holdout"]["support"]["combined_floor"], 0.25)
+
+    def test_independent_noise_recheck_does_not_publish_or_reopen_a_larger_batch(self):
+        self.repeated_setup(sampling="independent", repeats=5, max_trials=5)
+        self.write("baseline.py", "def score(split): return [0.8, 0.9, 1.0, 1.1, 1.2]")
+        self.init()
+        code = (
+            "from pathlib import Path\ndef score(split): "
+            "return [1.25, 1.35, 1.45, 1.55, 1.65] if not Path('wide').exists() "
+            "else [0.99, 1.17, 1.35, 1.53, 1.71]"
+        )
+        initial = self.trial("sensitive", code)
+        self.assertEqual(initial["status"], "promoted")
+        self.assertTrue(self.command("recheck", "baseline.py")["reusable"])
+        saved = self.db.read_bytes()
+        self.write("wide", "")
+        self.assertFalse(self.command("recheck", "baseline.py")["reusable"])
+        self.assertEqual(initial, self.command("status"))
+        self.assertEqual(self.db.read_bytes(), saved)
+        self.assertEqual((self.root / "calls").read_text().count(" holdout "), 10)
+
     def test_independent_noise_exact_minimum_with_nonterminating_means(self):
         # Subtracting independently rounded means can lose the last digit across 10.
         self.repeated_setup(sampling="independent", max_trials=3, min_gain=0.4)

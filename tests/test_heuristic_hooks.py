@@ -130,6 +130,9 @@ class HeuristicHooks(unittest.TestCase):
         context = result["hookSpecificOutput"]["additionalContext"]
         self.assertIn("disjoint", context)
         self.assertIn("unscored", context)
+        self.assertIn("structure", context)
+        self.assertIn("offset", context)
+        self.assertIn("duplicates", context)
 
     def test_automated_budget_includes_correctness_probes_before_setup(self):
         context = self.send("UserPromptSubmit", prompt="请自动优化这个程序，最多三轮。")["hookSpecificOutput"][

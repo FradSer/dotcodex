@@ -11,7 +11,7 @@ codex plugin marketplace add "$PWD"
 codex plugin add heuristic@frad-dotcodex
 ```
 
-Start a fresh local Codex session. Open `/hooks` in the CLI or **Settings → Hooks** on desktop. Review and trust the five [hook events](hooks/hooks.json) to enable Observe, automatic continuation and reuse hints. Version 1.3.24 distinguishes matched cases from independent measurements and checks the strength of a win after multiple attempts. Previously created labs retain their original rule. Updates to those commands or scripts can require another review. The skills and automatic runner work without hooks. Local plugins, hooks and data do not automatically sync to cloud tasks.
+Start a fresh local Codex session. Open `/hooks` in the CLI or **Settings → Hooks** on desktop. Review and trust the five [hook events](hooks/hooks.json) to enable Observe, automatic continuation and reuse hints. Version 1.3.25 distinguishes matched cases from independent measurements and checks the strength of a win after multiple attempts. Previously created labs retain their original rule. Updates to those commands or scripts can require another review. The skills and automatic runner work without hooks. Local plugins, hooks and data do not automatically sync to cloud tasks.
 
 ## Observe ordinary development
 
@@ -79,7 +79,7 @@ If the proposal script fails before selecting an edit, the error reports the rem
 
 For randomized judges, fix the generator in advance and read `HEURISTIC_HOLDOUT_SEED` only on the reserved split. After sealing, the runner draws a fresh seed for each pair of original and export measurements. Training and recheck receive no reserved seed. The judge is responsible for keeping the splits disjoint.
 
-Keep scored inputs disjoint across training and validation, including boundary cases. Use shared regression fixtures only as pass/fail checks. Different random seeds alone cannot ensure separation. During setup the runner catches a common source of overlap in Python judges when a builder copies fixed input rows, adds cases and returns the combined list for averaging. Static checks cannot establish independence for arbitrary code. Verify the input partitions separately.
+Keep scored inputs disjoint across training and validation, including boundary cases. Use shared regression fixtures only as pass/fail checks. Different seeds alone cannot ensure separation. Check for unintended duplicates and vary input structure. A constant offset or a renamed identifier can leave the entire decision path unchanged. During setup the runner catches a common source of overlap in Python judges when a builder copies fixed input rows, adds cases and returns the combined list for averaging. Static checks cannot establish independence for arbitrary code. Verify the input partitions separately.
 
 ### Measure a noisy metric
 
@@ -109,17 +109,18 @@ The top-level `effective_min_gain` in paired mode is the larger of the requested
 
 #### Independent readings
 
-New independent labs use `median-independent-v1`. The positions of the readings carry no information. Each comparison estimates the standard error of the mean difference as `E = sqrt((variance_before + variance_after) / n)` with sample variances and `n` readings per program.
+Independent labs with three readings use `median-independent-v1`. New labs with five or more use `median-independent-v2`. The positions of the readings carry no information. Each comparison estimates the standard error of the mean difference as `E = sqrt((variance_before + variance_after) / n)` with sample variances and `n` readings per program.
 
 - The median gain must reach `E / 2`. The mean gain must be positive and reach `E`. Both must also meet the requested minimum. On fresh data the mean gain must additionally cover three standard errors of the reference mean.
-- Two individually quiet batches can hide a shift between them. As an extra veto only, combine the two batches for each program. The combined mean gain must cover `sqrt(3 / n) * max(0.75 * reference_range, 0.55 * candidate_range)`. Require 10% more after multiple attempts. A strong training score cannot offset a failed fresh comparison.
+- Two individually quiet batches can hide a shift between them. As an extra veto only, combine the two batches for each program. The combined mean gain must cover `sqrt(3 / n) * max(0.75 * reference_range, 0.55 * candidate_range)`. A strong training score cannot offset a failed fresh comparison.
+- Five or more readings give a better estimate of the mean, but individual workloads can still vary widely. The new rule also requires the combined gain to cover `max(2.5 * A, 1.6 * sqrt(A² + B²))`. Here `A` and `B` are the observed population standard deviations of all baseline and candidate readings, respectively. After multiple attempts, increase the larger combined threshold by 10% in both independent modes.
 - The top-level `effective_min_gain` is the requested minimum. Each trial and validation reports its own median threshold and `support` with the mean gain and threshold. Validation also reports the combined comparison. `uncertain_gain` means the median passed but the supporting checks failed.
 
-These margins are empirical heuristics. They do not establish statistical significance. They put more weight on fresh reference noise and penalize candidate variability. Three readings can miss small gains and accept lucky results, especially when the candidate is noisier. Budget more repeats in advance for small effects when possible. More repeats reduce the number of distinct candidates under the same cap.
+These margins are empirical heuristics. They do not establish statistical significance. They put more weight on fresh reference noise and penalize candidate variability. Three readings can miss small gains and accept lucky results, especially when the candidate is noisier. Budget repeats in advance. More repeats reduce the number of distinct candidates under the same cap. The dispersion check can reject a precise but small effect relative to ordinary variation. It does not guarantee higher retention with more repeats.
 
 #### Costs and compatibility
 
-Unmarked labs retain the original full-range policy. Existing `median-paired-v2` labs retain the original paired policy without the extra selection check. Each rule has separate ranking history.
+Unmarked labs retain the original full-range policy. Existing `median-paired-v2` labs retain the original paired policy without the extra selection check. Existing independent experiments retain their original rule at all repeat counts. Each rule has separate ranking history.
 
 Inspect `budget.charged` for reserved training slots and `measurements` for attempts per batch. Each batch yields one decision. An incomplete batch is inconclusive and its slots stay spent. Retry through Evolve. A scalar Decide `record` cannot complete a lab trial. New repeated runs match the saved batch to the ledger by digest before replaying a committed decision. Interrupted labs from the initial paired preview retain the exact ledger plan for that step. If a committed batch predates digests, the runner checks its saved readings and recomputes the decision before resuming. The earlier ranking cohort stays separate. If interrupted during measurement, the runner counts the pending attempt and discards the partial score. Training samples stay in the lab. The runner retains only aggregate validation results and excludes incompatible repeat policies from ranking. Equivalent numeric minimums such as `0` and `0.0` share history.
 
