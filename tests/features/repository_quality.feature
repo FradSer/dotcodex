@@ -29,6 +29,12 @@ Feature: Distributable Codex plugin marketplace
     When the repository quality checks run
     Then checkout and artifact upload use releases that support Node.js 24
 
+  Scenario: CI runs the full repository test suite
+    Given Bun and the Pi recorder from a pinned pi-packages revision
+    When the quality workflow runs repository checks
+    Then the mirrored SDLC engine and the real Pi recorder share the task lock
+    And any skipped test fails the job
+
   Scenario: Workspace SDLC paths are not presented as current
     Given the tracked documentation, workflow assets, tools and tests
     When the repository quality checks run

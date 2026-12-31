@@ -13,7 +13,18 @@ if ! command -v uv >/dev/null 2>&1; then
 fi
 
 echo "== Repository invariants =="
-uv run --locked python -m unittest discover -s tests -p 'test_*.py'
+uv run --locked python - <<'PY'
+import os
+import unittest
+
+ci = os.environ.get("CI") == "true"
+suite = unittest.defaultTestLoader.discover("tests", pattern="test_*.py")
+result = unittest.TextTestRunner(verbosity=2 if ci else 1).run(suite)
+if ci and result.skipped:
+    raise SystemExit(f"CI requires every test to run. Skipped {len(result.skipped)}.")
+if not result.testsRun or not result.wasSuccessful():
+    raise SystemExit(1)
+PY
 
 echo "== Plugin manifests =="
 uv run --locked python tools/validate_plugins.py

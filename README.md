@@ -153,10 +153,15 @@ After changing
 hook definitions, review their new trust hashes in Codex. Portable engine, template
 and reference updates are copied to Pi with
 `python3 plugins/sdlc/tools/sync-pi.py /path/to/pi-packages/packages/sdlc`;
-append `--check` to verify alignment without writing. The container also runs
-a mirrored engine against the Pi recorder. To run this check locally with Bun,
-set `SDLC_PI_RECORDS` to the absolute path of `packages/sdlc/src/records.ts`
-in the Pi checkout and run `uv run --locked python tests/test_sdlc_mirror.py`.
+append `--check` to verify alignment without writing. The container and the
+[quality workflow](.github/workflows/quality.yml) both test the mirrored engine
+with the Pi recorder. CI pins the Pi revision and Bun version and fails on any
+skipped test. Local runs can omit the Pi checkout and skip this integration test.
+To run the complete suite with Bun and Node.js 22+ installed, use:
+
+```bash
+CI=true SDLC_PI_RECORDS=/path/to/pi-packages/packages/sdlc/src/records.ts bash tools/check.sh
+```
 
 Run the source-only Linux Docker checks for both hosts with:
 
