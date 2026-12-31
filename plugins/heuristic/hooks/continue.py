@@ -177,7 +177,8 @@ def start(payload, root, marker, history, token, relative):
                 "For deterministic counts omit min_gain unless requested. For noisy metrics use repeats only "
                 "within budget and count every repeated training execution. "
                 "Use only auto or trial. No separate pilot runs, grid search, parameter sweeps or candidate "
-                "benchmarks. Inspect generated source statically without invoking it. During setup test only "
+                "benchmarks. Do not compare a prototype to a reference on sample inputs, even in scratch code. "
+                "Inspect generated source statically without invoking it. During setup test only "
                 "the baseline on train. Only the runner may evaluate holdout, even for the baseline. "
                 "Compute every guard on both splits. Keep correctness independent of training-only traces. "
                 "Respect the user's intent, permissions, budget and stop requests. "
@@ -247,7 +248,7 @@ def dispatch(payload, root, marker, scope, history, token):
                 payload.get("tool_input", {}).get("command", ""), state.get("status") == "promoted"
             ):
                 return deny(
-                    "Use auto or trial for every candidate execution, including correctness checks. "
+                    "Use auto or trial for every candidate execution, including comparisons with a reference. "
                     "Only the runner may evaluate holdout. Review proposals as text or check syntax without running them."
                 )
             # A delayed command can share CODEX_THREAD_ID with a different assignment.

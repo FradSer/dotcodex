@@ -170,6 +170,44 @@ class HeuristicHooks(unittest.TestCase):
         self.send("Stop")
         self.assertEqual({}, check(probe))
 
+    def test_ad_hoc_differential_checks_are_trials_even_before_setup(self):
+        def check(command):
+            return self.send("PreToolUse", tool_name="Bash", tool_input={"command": command})
+
+        common = (
+            "cases = [(3, 7), (5, 0)]\n"
+            "def reference(x, n):\n    return sum(x for _ in range(n))\n"
+            "def alternative(x, n):\n    return x * n\n"
+            "for x, count in cases:\n"
+        )
+        direct = common + "    if reference(x, count) != alternative(x, count): print(x)\n"
+        aliases = (
+            common + "    left = reference(x, count)\n    right = alternative(x, count)\n    assert left == right\n"
+        )
+        write = "mkdir -p scratch && cat > 'scratch/compare two.py' <<'PY'\n" + aliases + "PY\n"
+        inline = "cd scratch && python3 -B - <<'PY'\n" + direct + "PY"
+        batch = write + "python3 -B 'scratch/compare two.py'"
+        self.assertEqual({}, check(inline))
+        self.send("UserPromptSubmit", prompt="请自动优化这个程序，最多三轮。")
+        for cmd in (inline, batch, "python3 -c " + shlex.quote(aliases)):
+            with self.subTest(cmd=cmd):
+                self.assertIn("deny", str(check(cmd)))
+        for cmd in (
+            write,
+            write + "python3 -m py_compile 'scratch/compare two.py'",
+            write + "python3 scratch/other.py",
+            "python3 - <<'PY'\n" + common + "    assert reference(x, count) >= 0\nPY",
+            "python3 - <<'PY'\n" + common + "    print(reference(x, count), alternative(x, count))\nPY",
+            "python3 - <<'PY'\n" + common + "    assert reference(x, count) != alternative(x, count+1)\nPY",
+            "python3 -c " + shlex.quote("program = " + repr(direct) + "\ncompile(program, 'sample', 'exec')"),
+        ):
+            self.assertEqual({}, check(cmd), cmd)
+        self.begin()
+        self.assertIn("deny", str(check(batch)))
+        self.advance(1, "promoted")
+        self.assertEqual({}, check(batch))
+        self.assertEqual({}, check(inline))
+
     def test_reuse_hints_are_scoped_to_successful_local_goals(self):
         self.begin()
         self.advance(2, "promoted")

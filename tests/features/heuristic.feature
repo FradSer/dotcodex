@@ -213,6 +213,8 @@ Feature: Heuristic decision support
     And the runner refuses a second lab for that request even if the first one stopped early
     And the prompt preserves the requested metric and counts correctness probes against the budget
     And before acceptance the host blocks inline Python execution of generated proposals outside the runner
+    And comparing two local Python implementations on the same inputs outside the runner is a trial
+    And this includes an inline check or a here-document written and run in one shell call
     And a direct Python judge invocation on reserved data stays blocked after the run closes
     But writing the judge, checking syntax, running the baseline or reviewing an accepted export remains possible
     And a new request or an interrupt releases the restriction for that thread

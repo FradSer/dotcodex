@@ -19,7 +19,7 @@ Resolve `runner` to the absolute path of [scripts/evolve.py](scripts/evolve.py) 
 
 Keep the requested unit, aggregation and denominator. A count includes every occurrence, even a repeat, unless the user asks for distinct events. Before freezing the judge, check its instrumentation against an input with a known count. If the requested quantity cannot be measured, report the limitation before searching.
 
-Every candidate execution counts against the budget, including a correctness check or a smoke test. During setup inspect proposed source as text or parse its syntax. Do not import, execute or probe proposals. Run them only through `auto` or `trial`. After acceptance, check the exported program against independent project tests.
+Every candidate execution counts against the budget, including a correctness check or a smoke test. A scratch implementation compared to a reference on generated inputs is a trial, even before setup. Inspect proposed source as text or parse its syntax. Do not import, execute or probe proposals. Run them only through `auto` or `trial`. After acceptance, check the exported program against independent project tests.
 
 Create these inputs yourself. The user only supplies a goal and any constraints. The interface below is sufficient to run the experiment. Read implementation files only when needed to resolve a problem.
 
