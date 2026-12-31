@@ -248,14 +248,14 @@ def dispatch(payload, root, marker, scope, history, token):
                     "Only the runner may evaluate holdout. Review proposals as text or check syntax without running them."
                 )
         if "before" in active:
-            warned = "shell editor unavailable" in active["failures"]
-            if observe.tested(payload, root, active):
+            hints = []
+            if observe.tested(payload, root, active, hints):
                 marker.write_text(json.dumps(active))
-                if not warned and "shell editor unavailable" in active["failures"]:
+                if hints:
                     return {
                         "hookSpecificOutput": {
                             "hookEventName": "PostToolUse",
-                            "additionalContext": observe.EDITOR_HINT,
+                            "additionalContext": " ".join(hints),
                         }
                     }
         return {}

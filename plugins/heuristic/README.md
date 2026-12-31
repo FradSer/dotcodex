@@ -11,7 +11,7 @@ codex plugin marketplace add "$PWD"
 codex plugin add heuristic@frad-dotcodex
 ```
 
-Start a fresh local Codex session. Open `/hooks` in the CLI or **Settings → Hooks** on desktop. Review and trust the five [hook events](hooks/hooks.json) to enable Observe, automatic continuation and reuse hints. Version 1.3.11 resolves the assigned experiment locally and reports missing shell editors during the current turn. Updates to those commands or scripts can require another review. The skills and automatic runner work without hooks. Local plugins, hooks and data do not automatically sync to cloud tasks.
+Start a fresh local Codex session. Open `/hooks` in the CLI or **Settings → Hooks** on desktop. Review and trust the five [hook events](hooks/hooks.json) to enable Observe, automatic continuation and reuse hints. Version 1.3.12 resolves the assigned experiment locally and gives timely reminders about test discovery and missing shell editors. Updates to those commands or scripts can require another review. The skills and automatic runner work without hooks. Local plugins, hooks and data do not automatically sync to cloud tasks.
 
 ## Observe ordinary development
 
@@ -34,6 +34,8 @@ A failure reported through `grep`, `rg` or `head` remains useful evidence. Selec
 A verbose rerun can cover a previous passing subset if both runs list every test and the new list includes all the earlier names. The hook compares temporary hashes of up to 256 names per suite and 512 per turn. A module that failed to load needs a successful retry or a complete verbose discovery run that lists tests from that module. A loader traceback can reveal a discovery failure even when the header was clipped. A plain import error only prompts a dependency check.
 
 Stop handles persistence. During Observe, `PreToolUse` denies the Heuristic MCP tools `start`, `record` and `finish`. Explicit Heuristic Decide requests bypass Observe. This guard applies to matching host tool calls. It cannot block a separate process from modifying the ledger.
+
+If a previous test module failed to load, the first passing root `unittest discover` run on the unchanged project can remind Codex to keep new imports inside individual tests until the implementation exists. This once-per-turn reminder neither runs checks nor blocks edits.
 
 When a verified edit updates a matching test file, its record can retain a discovery warning linked to the original failure fingerprint. A passing root `unittest discover` run can also carry the warning from an unchanged `test_*.py` file to a changed `test_*.py` file in the same directory. This preserves a precaution across sessions without reporting a new failure. If the referenced files subsequently change outside that history, the record no longer matches. Positive feedback cannot override a failed or uncertain result.
 

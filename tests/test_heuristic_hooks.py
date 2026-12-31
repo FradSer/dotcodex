@@ -361,7 +361,7 @@ class HeuristicHooks(unittest.TestCase):
             timeout=5,
         )
         self.assertIn("OK" if passed else "FAILED", result.stdout + result.stderr)
-        self.send(
+        return self.send(
             "PostToolUse",
             tool_name="Bash",
             tool_input={"command": command},
@@ -881,6 +881,36 @@ class HeuristicHooks(unittest.TestCase):
         self.assertIn("regression tests", hint)
         self.assertNotIn("new_behavior", hint)
         self.assertNotIn(b"new_behavior", self.db.read_bytes())
+
+    def test_discovery_reminder_follows_the_first_clean_check_before_editing(self):
+        self.observe()
+        self.change()
+        suite = self.root / "test_items.py"
+        suite.write_text("from service import private_unimplemented\n" + suite.read_text())
+        self.run_suite(False)
+        self.change()
+        self.assertEqual(self.run_suite(), {})
+        self.send("Stop")
+        self.event.update(session_id="next")
+        self.assertIn("Earlier test discovery failed", str(self.observe()))
+        self.assertEqual(self.run_suite(True, "python3 -m unittest test_items"), {})
+        response = self.run_suite(True, "python3 -m unittest discover -v 2>&1 | tail -25")
+        hint = response["hookSpecificOutput"]
+        self.assertEqual(hint["hookEventName"], "PostToolUse")
+        self.assertIn("inside the new test", hint["additionalContext"])
+        self.assertNotIn("private_unimplemented", str(hint))
+        self.assertEqual(self.run_suite(), {})
+        self.send("Stop")
+        self.event.update(session_id="after-edit")
+        self.assertIn("Earlier test discovery failed", str(self.observe()))
+        suite.write_text(suite.read_text() + "\n# new revision\n")
+        self.assertEqual(self.run_suite(), {})
+        self.send("Stop")
+        with sqlite3.connect(self.db) as db:
+            rows = db.execute("SELECT payload FROM observations ORDER BY id").fetchall()
+        db.close()
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(json.loads(rows[1][0])["failures"], [])
 
     def test_observe_recognizes_a_truncated_test_loader_traceback(self):
         self.observe()

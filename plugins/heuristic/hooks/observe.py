@@ -179,8 +179,8 @@ def recall(root, prompt, files, active):
         if "discovery" in active or any("discovery failed" in row["earlier_errors"] for _, row, _ in matches):
             context += (
                 "Earlier test discovery failed. Keep existing regression tests runnable while adding coverage. "
-                "Avoid module-level imports of symbols that do not exist yet. If writing tests first, check that "
-                "new failures exercise the missing behavior and the old tests still run. "
+                "If writing tests first, keep module-level imports unchanged until new symbols exist. "
+                "Put new imports inside individual test methods so failures exercise the missing behavior. "
             )
         elif any(set(row["earlier_errors"]) & {"ImportError", "ModuleNotFoundError"} for _, row, _ in matches):
             context += (
@@ -330,7 +330,7 @@ def same_batch(root: Path, cwd: Path, runner: str, parts: list[str], suites: lis
     return True
 
 
-def tested(payload, root, active):
+def tested(payload, root, active, hints: list[str]):
     command = payload.get("tool_input", {}).get("command", "").strip()
     # Require the suite's summary even if the shell reports a successful tail.
     parts = [line for line, _ in commands.statements(command)]
@@ -340,6 +340,8 @@ def tested(payload, root, active):
     if payload["hook_event_name"] == "PostToolUse" and isinstance(output, str) and "not found" in output:
         missing = missing_commands(root, workdir, parts, output)
         if missing:
+            if "shell editor unavailable" in missing.values() and "shell editor unavailable" not in active["failures"]:
+                hints.append(EDITOR_HINT)
             active["failures"] = sorted(set(active["failures"]).union(missing.values()))[:16]
     # Earlier failures remain informative, but later edits might invalidate a pass.
     suites = [(i, m) for i, part in enumerate(parts) if (m := TEST.fullmatch(part.strip()))]
@@ -401,7 +403,8 @@ def tested(payload, root, active):
         locations = re.findall(r"(?m)^(?:FAIL|ERROR): (test_\w{1,60})\b", output)
         categories.update(name for name in locations[:4] if not SENSITIVE.search(name))
         active["failures"] = sorted(set(active["failures"]) | categories)[:16]
-    tested = before if before and (passed or failed) and before == revision(snapshot(root)) else None
+    files = snapshot(root) if before and (passed or failed) else None
+    tested = before if before and before == revision(files) else None
     state = "unknown" if not tested else "failed" if failed else "passed"
     previous = active["checks"].get(scope)
     if state == "unknown" and previous and previous[1] == "failed":
@@ -410,6 +413,18 @@ def tested(payload, root, active):
     active.get("unloaded", {}).pop(scope, None)
     if runner == "unittest" and passed and tested and state == "passed":
         covered_tests(active, cwd, scope, output, int(passed[1]))
+        if (
+            active.get("discovery")
+            and not active.get("reminded")
+            and scope == scope_key(root, "unittest", ["discover"])
+            and fingerprints(files) == active["before"]
+        ):
+            active["reminded"] = True
+            hints.append(
+                "Earlier test discovery failed. Preserve the tests that just passed. When adding tests first, "
+                "leave module-level imports unchanged. Import any new symbol inside the new test method "
+                "until it exists. Check that the old tests still run while the new behavior is missing."
+            )
     active["checks"][scope] = [runner, state, tested]
     if runner == "unittest" and failed and tested and not batch:
         # A short tail on a module run may omit the loader banner. A full run

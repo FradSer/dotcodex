@@ -30,6 +30,8 @@ Feature: Heuristic decision support
     And mixing tests from another directory cannot attribute its failure to a local suite
     And a test summary containing errors cannot prove success
     And a suite that could not load during development supplies a discovery warning on reuse
+    And the first passing discovery run on unchanged sources reminds the agent how to keep earlier tests runnable
+    But later passes, changed sources and unrelated observations produce no such reminder
     And a truncated unittest loader traceback still identifies a discovery failure
     But an import error inside a running test only suggests checking the import
     And a failed module import can be resolved by a complete discovery rerun listing that module
