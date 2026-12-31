@@ -12,6 +12,8 @@ Feature: Heuristic decision support
     But changed references, other projects, discussions and canceled work cannot authorize reuse
     And tests missing or preceding the last change leave the outcome uncertain
     And a test command at the end of a shell script can report a failing then passing suite through tail
+    And a failure visible through grep or head survives the next successful full run
+    But a filtered success alone cannot verify a suite or erase its earlier failure
     But writing commands as quoted data or a here-document cannot supply a test result or shadow a real test
     And a trailing command cannot conceal a failed suite or verify edits after a passing suite
     And checks followed by arbitrary diagnostics require matching source fingerprints before and after the same tool call
@@ -19,6 +21,8 @@ Feature: Heuristic decision support
     And printing the exit code, showing Git status or checking Python syntax preserves the test summary
     And a verbose passing suite can renew an earlier passing subset when it lists all of its tests
     But a passing summary from an earlier suite cannot verify an empty final test run
+    And several passing summaries together can preserve an independent pass but cannot verify changes on their own
+    And a failed full run in a batch cannot be cleared by retrying only its passing subset
     And a test summary containing errors cannot prove success
     And a suite that could not load during development supplies a discovery warning on reuse
     And after a clean rerun updates that test file the next request still gets the warning

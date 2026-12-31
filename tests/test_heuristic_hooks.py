@@ -477,6 +477,48 @@ class HeuristicHooks(unittest.TestCase):
         self.assertIn("AssertionError", hint)
         self.assertNotIn("test discovery", hint)
 
+    def test_observe_keeps_filtered_errors_after_a_successful_rerun(self):
+        self.observe()
+        self.change()
+        suite = self.root / "test_items.py"
+        suite.write_text(suite.read_text() + "    def test_extra(self): from service import extra\n")
+        self.run_suite(False, "python3 -m unittest discover -v 2>&1 | grep -E 'ImportError|Ran |FAILED' | head -40")
+        (self.root / "service.py").write_text("def save_item(): return 1\nextra = 42\n")
+        self.run_suite()
+        self.send("Stop")
+        self.event.update(session_id="fresh")
+        hint = str(self.observe())
+        self.assertIn('"outcome": "verified"', hint)
+        self.assertIn("ImportError", hint)
+        self.assertNotIn("test discovery", hint)
+
+    def test_observe_filtered_pass_cannot_clear_failure_or_verify_the_next_edit(self):
+        self.observe()
+        self.change()
+        (self.root / "service.py").write_text("def save_item(): return 0\n")
+        self.run_suite(False, "python3 -m unittest discover 2>&1 | head -40")
+        self.send("Stop")
+        self.event.update(session_id="fresh")
+        self.assertIn('"outcome": "failed"', str(self.observe()))
+        self.change()
+        self.run_suite(True, "python3 -m unittest discover 2>&1 | grep -E 'Ran |OK'")
+        self.send("Stop")
+        self.event.update(session_id="next")
+        self.assertIn('"outcome": "uncertain"', str(self.observe()))
+
+    def test_observe_incomplete_diagnostics_do_not_hide_a_known_failure(self):
+        self.observe()
+        self.change()
+        (self.root / "service.py").write_text("def save_item(): return 0\n")
+        self.run_suite(False)
+        command = "python3 -m unittest discover -v 2>&1 | tail -0"
+        result = subprocess.run(["/bin/sh", "-c", command], cwd=self.root, capture_output=True, text=True, check=True)
+        self.assertFalse(result.stdout)
+        self.send("PostToolUse", tool_name="Bash", tool_input={"command": command}, tool_response=result.stdout)
+        self.send("Stop")
+        self.event.update(session_id="next")
+        self.assertIn('"outcome": "failed"', str(self.observe()))
+
     def test_observe_does_not_clear_a_failing_suite_with_a_passing_subset(self):
         self.observe()
         self.change()
@@ -586,6 +628,37 @@ class HeuristicHooks(unittest.TestCase):
         self.send("Stop")
         self.event.update(session_id="next")
         self.assertIn('"outcome": "uncertain"', str(self.observe()))
+
+    def test_batch_preserves_independent_verification_without_granting_it(self):
+        self.observe()
+        self.change()
+        batch = (
+            "python3 -m unittest discover -v 2>&1 | tail -6 && echo 'targeted' && "
+            "python3 -m unittest test_items 2>&1 | tail -4"
+        )
+        self.run_suite()
+        self.run_suite(True, batch)
+        self.send("Stop")
+        self.event.update(session_id="next")
+        self.assertIn('"outcome": "verified"', str(self.observe()))
+        (self.root / "service.py").write_text("def save_item(): return 1  # changed\n")
+        self.run_suite(True, batch)
+        self.send("Stop")
+        self.event.update(session_id="third")
+        self.assertIn('"outcome": "uncertain"', str(self.observe()))
+
+    def test_subset_cannot_clear_the_failed_full_suite_in_an_earlier_batch(self):
+        self.observe()
+        self.change()
+        regression = self.root / "test_regression.py"
+        regression.write_text(
+            "import unittest\nclass Regression(unittest.TestCase):\n    def test_regression(self): self.fail()\n"
+        )
+        self.run_suite(False, "python3 -m unittest discover -v; python3 -m unittest test_items -v")
+        self.run_suite(True, "python3 -m unittest test_items -v")
+        self.send("Stop")
+        self.event.update(session_id="next")
+        self.assertIn('"outcome": "failed"', str(self.observe()))
 
     def test_observe_keeps_a_stale_failure_as_history_only(self):
         self.observe()

@@ -11,7 +11,7 @@ codex plugin marketplace add "$PWD"
 codex plugin add heuristic@frad-dotcodex
 ```
 
-Start a fresh local Codex session. Open `/hooks` in the CLI or **Settings → Hooks** on desktop. Review and trust the five [hook events](hooks/hooks.json) to enable Observe, automatic continuation and reuse hints. Version 1.3.3 updates shell handling in the Bash hooks. Updates to those commands or scripts can require another review. The skills and automatic runner work without hooks. Local plugins, hooks and data do not automatically sync to cloud tasks.
+Start a fresh local Codex session. Open `/hooks` in the CLI or **Settings → Hooks** on desktop. Review and trust the five [hook events](hooks/hooks.json) to enable Observe, automatic continuation and reuse hints. Version 1.3.4 distinguishes failure evidence from filtered test output in the Bash hooks. Updates to those commands or scripts can require another review. The skills and automatic runner work without hooks. Local plugins, hooks and data do not automatically sync to cloud tasks.
 
 ## Observe ordinary development
 
@@ -24,6 +24,8 @@ Ask for a feature or fix as usual. No metric, baseline or explicit skill invocat
 3. `Stop` records changed source and test references once in the ledger. Each reference includes up to 12 symbol names. The hook compares up to 2,000 initial symbol fingerprints to prioritize new names. It reports `verified` only when the recorded suites passed on the final source snapshot. A current failure yields `failed`. Missing, ambiguous or stale evidence yields `uncertain`. Rerun the same checks after edits. These labels describe observed results only. Dynamic scripts, different test selectors, truncated output and uncovered code limit what can be inferred. Interrupts and unchanged turns add no observations. An immediate reply such as “确认有效” or “确认有回归” in the same session can qualify that result.
 
 Use a separate command for each suite. Observe skips test commands inside quoted text and simple here-documents. A single unittest summary can be followed by simple diagnostics such as an exit code, `git status --short` or `python3 -m py_compile`. For other trailing commands, `PreToolUse` and `PostToolUse` compare the recognized sources before and after the same Bash call. A missing or changed fingerprint cannot verify the result. This check cannot detect an edit reverted within one call. Multiple unittest summaries in the same output cannot verify a suite.
+
+A failure reported through `grep`, `rg` or `head` remains useful evidence. Selected lines cannot prove success. An empty result cannot clear a known failure. A clean batch of unittest summaries preserves earlier independent checks on the same revision. A failing batch stays separate from the last command in it, so rerunning a subset cannot erase that failure. Run suites individually to keep failures attributable.
 
 A verbose rerun can cover a previous passing subset if both runs list every test and the new list includes all the earlier names. The hook compares temporary hashes of up to 256 names per suite and 512 per turn.
 

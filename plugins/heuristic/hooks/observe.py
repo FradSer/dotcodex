@@ -34,8 +34,10 @@ SYMBOL = re.compile(
 TEST = re.compile(
     r"^(?:uv run (?:--locked )?)?"
     r"(?:(?:python(?:3(?:\.\d+)?)? +(?:-(?:[BIS]+|X +dev|W +[\w.:]+) +)*-m +)?(unittest|pytest)|"
-    r"(swift|cargo|go|npm|pnpm) +test)(?=\s|$)[^;|\n&`]*?(?:2>&1)?\s*(?:\|\s*tail(?: +-n)? +-?\d+)?$"
+    r"(swift|cargo|go|npm|pnpm) +test)(?=\s|$)[^;|\n&`]*?(?:2>&1)?\s*"
+    r"(?:\|\s*(?:tail(?: +-n)? +-?\d+|(?P<filter>(?:grep|rg|head)\b[^\n]*)))?$"
 )
+UNIT_OK = re.compile(r"(?m)^Ran ([1-9]\d*) tests? in [^\n]+\s+OK[ \t]*(?:\[exit=0\])?[ \t]*$")
 DIAGNOSTIC = re.compile(
     r"git (?:status(?: --short| --porcelain| -s)?|diff --(?:stat|check|name-only))|"
     r"python(?:3(?:\.\d+)?)? (?:-B )?-m py_compile(?: +[\w./-]+\.py)+|"
@@ -225,12 +227,10 @@ def tested(payload, root, active):
     # the suite's summary even if the shell reports a successful tail.
     parts = [line for line, _ in commands.statements(command)]
     # Earlier failures remain informative, but later edits might invalidate a pass.
-    for index in reversed(range(len(parts))):
-        match = TEST.fullmatch(parts[index].strip())
-        if match:
-            break
-    else:
+    suites = [(i, m) for i, part in enumerate(parts) if (m := TEST.fullmatch(part.strip()))]
+    if not suites:
         return
+    index, match = suites[-1]
     final = all(DIAGNOSTIC.fullmatch(part.strip()) for part in parts[index + 1 :] if part.strip())
     workdir = payload["tool_input"].get("workdir") or "."
     local = test_scope(root, workdir, parts[:index], match)
@@ -257,18 +257,31 @@ def tested(payload, root, active):
         r"\b[1-9]\d* (?:failed|failures?|errors?)\b|\[exit=[1-9]",
         output,
     )
-    unit = re.search(r"(?m)^Ran ([1-9]\d*) tests? in [^\n]+\s+OK[ \t]*(?:\[exit=0\])?[ \t]*$", output)
-    if unit and len(re.findall(r"(?m)^Ran \d+ tests? in ", output)) != 1:
-        unit = None
-    passed = (
-        unit
-        if runner == "unittest"
-        else re.search(
+    # A filter can reveal a real failure while hiding the rest of a suite.
+    # Never use a selected excerpt to verify the result or clear a failure.
+    if match["filter"] and not failed:
+        return True
+    summaries = len(re.findall(r"(?m)^Ran \d+ tests? in ", output))
+    batch = len(suites) > 1 or summaries > 1
+    if batch:
+        # A clean batch adds no evidence of its own. Keep any independent checks
+        # on this revision. Never attribute a batch failure to just the last suite.
+        if (
+            not failed
+            and all(test[1] == "unittest" for _, test in suites)
+            and len(suites) == summaries == len(UNIT_OK.findall(output))
+        ):
+            return True
+        scope = digest(json.dumps(["batch", workdir, command]).encode())
+        passed = None
+    elif runner == "unittest":
+        passed = UNIT_OK.search(output)
+    else:
+        passed = re.search(
             r"(?m)\b[1-9]\d* (?:tests? )?passed\b|test result: ok\. [1-9]\d* passed|"
             r"Executed [1-9]\d* tests?, with 0 failures|^ok\s+\S+\s+[0-9.]+s$",
             output,
         )
-    )
     if not final and not before and not failed:
         return
     if failed:
@@ -282,9 +295,12 @@ def tested(payload, root, active):
     if not final and before != tested:
         tested = None
     state = "failed" if failed else "passed" if passed else "unknown"
+    previous = active["checks"].get(scope)
+    if state == "unknown" and previous and previous[1] == "failed":
+        return True
     active.get("passed_tests", {}).pop(scope, None)
-    if runner == "unittest" and unit and tested and state == "passed":
-        covered_tests(active, cwd, scope, output, int(unit[1]))
+    if runner == "unittest" and passed and tested and state == "passed":
+        covered_tests(active, cwd, scope, output, int(passed[1]))
     active["checks"][scope] = [runner, state, tested]
     return True
 
