@@ -193,6 +193,10 @@ Feature: Heuristic decision support
     Given fresh readings can make an unusually quiet candidate appear to win
     When the reference still varies substantially across both batches
     Then a narrower candidate alone cannot justify lowering the reference guard
+    And the runner compares an exact range boundary without rounding away a gain
+    And a modest reduction in the spread of the candidate still requires a clear gain against that reference
+    And a run of favorable readings cannot conceal a large downside in one tail
+    And gains with comparable spread can still pass even if one independent reading is worse
     And a noisy confirmation that only just meets the requested gain can block promotion
     But a reproducible gain at the minimum with little variation is sufficient
     And earlier independent labs retain their original rules on resume and recheck

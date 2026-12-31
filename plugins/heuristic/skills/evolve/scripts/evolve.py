@@ -38,7 +38,8 @@ PAIRED_RULE = "median-paired-v3"
 INDEPENDENT_RULE = "median-independent-v1"
 DISPERSION_RULE = "median-independent-v2"
 CONFIRMATION_RULE = "median-independent-v3"
-INDEPENDENT_RULES = (INDEPENDENT_RULE, DISPERSION_RULE, CONFIRMATION_RULE)
+BALANCED_RULE = "median-independent-v4"
+INDEPENDENT_RULES = (INDEPENDENT_RULE, DISPERSION_RULE, CONFIRMATION_RULE, BALANCED_RULE)
 SPEC = obj(
     {
         **{k: v for k, v in PLAN.items() if k not in ("options", "limit", "weights")},
@@ -220,6 +221,52 @@ def mean_variance(values: list[Decimal]) -> Decimal:
     return sum((v - center) ** 2 for v in values) / (n * (n - 1))
 
 
+def independent_range_floor(rule: str, a: list[Decimal], b: list[Decimal], selected: bool) -> Decimal:
+    """Preserve the dispersion check for longer batches and the earlier comparison rules."""
+    n = len(a) // 2
+    reference_span, candidate_span = max(a) - min(a), max(b) - min(b)
+    if rule == CONFIRMATION_RULE and n == 3:
+        # When the candidate is unusually quiet, retain more of the
+        # reference range. A wide candidate must cover its own noise.
+        width = max(reference_span - Decimal("0.275") * candidate_span, Decimal("0.56") * candidate_span)
+    else:
+        width = max(Decimal("0.75") * reference_span, Decimal("0.55") * candidate_span)
+    cutoff = width * (Decimal(3) / n).sqrt()
+    if rule != INDEPENDENT_RULE and n >= 5:
+        # Extra repetitions improve the precision of a mean. They do not
+        # reduce the dispersion of an individual workload. For m readings,
+        # (m - 1) * mean_variance is their population variance.
+        ref = (len(a) - 1) * mean_variance(a)
+        trial = (len(b) - 1) * mean_variance(b)
+        cutoff = max(cutoff, Decimal("2.5") * ref.sqrt(), Decimal("1.6") * (ref + trial).sqrt())
+    if selected:
+        cutoff *= Decimal("1.1")
+    return cutoff
+
+
+def small_batch_floor(a: list[Decimal], b: list[Decimal], sign: int, selected: bool) -> Decimal:
+    """A veto for the six readings per program in a three-repeat comparison."""
+    low, high = min(b), max(b)
+    reference, candidate = max(a) - min(a), high - low
+    # A quieter candidate still needs to clear most of the reference range.
+    # As its range grows, shift the guard toward its own dispersion.
+    excess = max(Decimal(0), candidate - reference)
+    # Work in thirds so a recurring range discount cannot tip an exact tie.
+    scaled_width = max(
+        3 * reference - candidate,
+        3 * (Decimal("0.8") * reference - Decimal("0.75") * excess),
+        3 * Decimal("0.52") * candidate,
+    )
+    if selected:
+        scaled_width *= Decimal("1.2")
+    # Weight the candidate mean three parts and each endpoint one part.
+    # Express this as a correction to the floor so the reported gain stays
+    # the actual mean difference. Divide once to preserve exact boundaries.
+    n = len(b)
+    correction = sign * (2 * sum(b) - n * (low + high))
+    return (5 * n * scaled_width + 3 * correction) / (15 * n)
+
+
 def independent_gate(
     state: dict, before: dict, after: dict, sign: int, requested: Decimal, validation: bool
 ) -> policy.RepeatGate:
@@ -237,7 +284,7 @@ def independent_gate(
     rule = state["measurement_rule"]
     if validation:
         floor = max(floor, 3 * left.sqrt())
-        if rule == CONFIRMATION_RULE:
+        if rule in (CONFIRMATION_RULE, BALANCED_RULE):
             # A gain exactly at the user's minimum can pass when the error
             # is small relative to it. Avoid counting it as a noise margin too.
             floor = max(floor, error + requested / 2)
@@ -254,23 +301,11 @@ def independent_gate(
         a = independent_values(original) + reference
         b = independent_values(selected) + candidate
         combined = sign * (sum(b) - sum(a)) / (2 * n)
-        reference_span, candidate_span = max(a) - min(a), max(b) - min(b)
-        if rule == CONFIRMATION_RULE and n == 3:
-            # When the candidate is unusually quiet, retain more of the
-            # reference range. A wide candidate must cover its own noise.
-            width = max(reference_span - Decimal("0.275") * candidate_span, Decimal("0.56") * candidate_span)
+        multiple = len(state["trials"]) > 1
+        if rule == BALANCED_RULE:
+            cutoff = small_batch_floor(a, b, sign, multiple)
         else:
-            width = max(Decimal("0.75") * reference_span, Decimal("0.55") * candidate_span)
-        cutoff = width * (Decimal(3) / n).sqrt()
-        if rule != INDEPENDENT_RULE and n >= 5:
-            # Extra repetitions improve the precision of a mean. They do not
-            # reduce the dispersion of an individual workload. For m readings,
-            # (m - 1) * mean_variance is their population variance.
-            ref = (len(a) - 1) * mean_variance(a)
-            trial = (len(b) - 1) * mean_variance(b)
-            cutoff = max(cutoff, Decimal("2.5") * ref.sqrt(), Decimal("1.6") * (ref + trial).sqrt())
-        if len(state["trials"]) > 1:
-            cutoff *= Decimal("1.1")
+            cutoff = independent_range_floor(rule, a, b, multiple)
         support.update(combined_gain=float(combined), combined_floor=float(cutoff))
         confirmed = confirmed and combined >= cutoff
     return policy.RepeatGate(minimum, confirmed, support)
@@ -354,7 +389,7 @@ def measurement_rule(spec: dict) -> str:
     """Fix the comparison design before evaluating either program."""
     if spec.get("sampling") != "independent":
         return PAIRED_RULE
-    return CONFIRMATION_RULE
+    return BALANCED_RULE if spec["repeats"] == 3 else CONFIRMATION_RULE
 
 
 def initialize(args):
@@ -809,7 +844,7 @@ def main():
         # Unmarked specs predate independent sampling and may still use v1 or v2.
         if "sampling" in spec or rule in INDEPENDENT_RULES:
             previous = spec.get("sampling") == "independent" and (
-                rule == INDEPENDENT_RULE or (rule == DISPERSION_RULE and spec["repeats"] >= 5)
+                rule in (INDEPENDENT_RULE, CONFIRMATION_RULE) or (rule == DISPERSION_RULE and spec["repeats"] >= 5)
             )
             if not previous and rule != measurement_rule(spec):
                 raise ValueError("Checkpoint does not match the frozen sampling method.")

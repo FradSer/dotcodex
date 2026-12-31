@@ -604,6 +604,41 @@ print(json""",
         self.assertGreater(state["holdout"]["support"]["combined_floor"], 0.25)
         self.assertFalse((self.lab / "winner.py").exists())
 
+    def test_independent_noise_requires_a_margin_even_when_the_candidate_is_only_slightly_quieter(self):
+        self.repeated_setup(sampling="independent", max_trials=3)
+        self.write("baseline.py", "def score(split): return [0.85, 1, 1.15] if split == 'train' else [0.98, 1, 1.02]")
+        self.init()
+        state = self.trial("near", "def score(split): return [1.11, 1.235, 1.36]")
+        self.assertEqual(state["trials"][0]["status"], "keep")
+        self.assertEqual(state["status"], "rejected")
+        self.assertEqual(state["holdout"]["reasons"], ["uncertain_gain"])
+        self.assertGreater(state["holdout"]["support"]["combined_floor"], 0.235)
+        self.assertFalse((self.lab / "winner.py").exists())
+
+    def test_independent_noise_checks_both_ends_of_a_lopsided_candidate(self):
+        for direction, readings in (("max", [0.95, 1.45, 1.45]), ("min", [1.05, 0.55, 0.55])):
+            with self.subTest(direction=direction):
+                self.repeated_setup(sampling="independent", max_trials=3, run=direction, direction=direction)
+                self.write("baseline.py", "def score(split): return [1]*3")
+                self.lab = self.root / direction
+                self.init()
+                state = self.trial("tilted", f"def score(split): return {readings}")
+                self.assertEqual(state["trials"][0]["status"], "keep")
+                self.assertEqual(state["status"], "rejected")
+                self.assertEqual(state["holdout"]["reasons"], ["uncertain_gain"])
+                support = state["holdout"]["support"]
+                self.assertGreater(support["combined_floor"], support["combined_gain"])
+                self.assertFalse((self.lab / "winner.py").exists())
+
+    def test_independent_noise_keeps_a_balanced_shift_below_the_previous_range_cutoff(self):
+        self.repeated_setup(sampling="independent", max_trials=3)
+        self.write("baseline.py", "def score(split): return [1.09, 1, 0.91] if split == 'train' else [0.95, 1, 1.05]")
+        self.init()
+        state = self.trial("balanced", "def score(split): return [1.01, 1.18, 1.35]")
+        self.assertLess(state["trials"][0]["samples"][0], state["baseline"]["samples"][0])
+        self.assertEqual(state["status"], "promoted")
+        self.assertTrue(self.command("recheck", "baseline.py")["reusable"])
+
     def test_independent_noise_recheck_applies_the_frozen_reference_guard(self):
         body = "def score(split): return [1.25, 1.27, 1.29]"
         reference = (
@@ -626,6 +661,17 @@ print(json""",
                 self.assertEqual(self.db.read_bytes(), before)
                 self.assertEqual(self.command("status"), result)
                 (self.root / "changed").unlink()
+
+    def test_independent_noise_exact_confirmation_at_a_recurring_range_boundary(self):
+        self.repeated_setup(sampling="independent", max_trials=3)
+        self.write("baseline.py", "def score(split): return [0, 0, 1.4] if split == 'train' else [0.6]*3")
+        self.init()
+        # The mean gain and the endpoint-adjusted threshold are both 17/15.
+        state = self.trial("exact", "def score(split): return [1.4, 1.5, 2.1]")
+        self.assertEqual(state["status"], "promoted")
+        support = state["holdout"]["support"]
+        self.assertEqual(support["combined_gain"], 17 / 15)
+        self.assertEqual(support["combined_floor"], 17 / 15)
 
     def test_independent_noise_near_the_requested_gain_needs_precise_confirmation(self):
         for direction, sign in (("max", 1), ("min", -1)):
@@ -739,7 +785,7 @@ print(json""",
                 self.init()
                 if budget == 6:
                     self.trial("slower", "def score(split): return [0]*3")
-                # The 0.225 gain clears 0.56 * 0.39 before the selection adjustment.
+                # The gain clears the single-attempt guard but not the selection adjustment.
                 state = self.trial("narrow", "def score(split): return [1.035, 1.215, 1.425]")
                 self.assertEqual(state["trials"][-1]["status"], "keep")
                 self.assertEqual(state["status"], "promoted" if budget == 3 else "rejected")
