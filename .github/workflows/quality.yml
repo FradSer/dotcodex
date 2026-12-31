@@ -14,10 +14,28 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          path: dotcodex
+          persist-credentials: false
+      - name: Check out the Pi recorder
+        uses: actions/checkout@v7
+        with:
+          repository: FradSer/pi-packages
+          ref: 5893d6623c0c32e09fec4ff09f3d5ad70b84eb37
+          path: pi-packages
+          sparse-checkout: packages/sdlc/src/records.ts
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Install Bun for the Pi recorder
+        run: npm install --global bun@1.4.1
       - name: Install uv
         uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
+          working-directory: dotcodex
           version: "0.11.18"
           python-version: "3.11"
       - name: Run repository checks
+        working-directory: dotcodex
+        env:
+          SDLC_PI_RECORDS: ${{ github.workspace }}/pi-packages/packages/sdlc/src/records.ts
         run: bash tools/check.sh
