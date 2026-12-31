@@ -10,8 +10,8 @@ Feature: Current Codex plugin compatibility
     Given every discoverable skill in the marketplace
     When its Codex metadata is validated
     Then its display name, description and invocation prompt are present
-    And both sdlc and design-engineering support implicit invocation
-    And heuristic:decide and heuristic:evolve require explicit invocation
+    And sdlc, design-engineering and heuristic:evolve support implicit invocation
+    And heuristic:decide requires explicit invocation
 
   Scenario: Independently packaged plugins contain their resources
     Given a registered plugin and its manifest

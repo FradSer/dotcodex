@@ -47,6 +47,11 @@ class PluginValidationTests(unittest.TestCase):
     def test_current_plugins_are_valid(self) -> None:
         self.assertEqual([], validate_repository(ROOT))
 
+    def test_heuristic_can_evolve_from_a_natural_language_goal(self) -> None:
+        for skill in ("evolve", "decide"):
+            metadata = ROOT / "plugins/heuristic/skills" / skill / "agents/openai.yaml"
+            self.assertIs(load_yaml(metadata.read_text())["policy"]["allow_implicit_invocation"], skill == "evolve")
+
     def test_default_prompts_invoke_the_namespaced_installed_skill(self) -> None:
         for plugin in (ROOT / "plugins").iterdir():
             for skill in plugin.glob("skills/*/SKILL.md"):

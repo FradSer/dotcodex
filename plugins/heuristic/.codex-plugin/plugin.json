@@ -1,7 +1,7 @@
 {
   "name": "heuristic",
-  "version": "1.1.0",
-  "description": "Rank strategies with local evidence and evolve reusable code against a fixed evaluation protocol.",
+  "version": "1.2.0",
+  "description": "Automate recurring tasks from one goal and improve programs with measured feedback and local memory.",
   "author": {
     "name": "Frad LEE"
   },
@@ -16,8 +16,8 @@
   "mcpServers": "./.mcp.json",
   "interface": {
     "displayName": "Heuristic",
-    "shortDescription": "Compare strategies and learn from verified outcomes.",
-    "longDescription": "Compare alternatives using local decision history or improve one source file using training traces, regression checks and a final holdout evaluation.",
+    "shortDescription": "Turn recurring tasks into tested, reusable programs.",
+    "longDescription": "Describe a goal in plain language. Codex prepares the experiment and Heuristic ranks edits, measures progress and tests the exported program on reserved cases. Compare decisions using the same local history.",
     "developerName": "Frad LEE",
     "category": "Development",
     "capabilities": [

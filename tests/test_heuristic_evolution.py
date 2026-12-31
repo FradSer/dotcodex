@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 PLUGIN = Path(__file__).resolve().parents[1] / "plugins/heuristic"
 CLI = PLUGIN / "skills/evolve/scripts/evolve.py"
@@ -14,6 +15,19 @@ JUDGE = """
 import json, sys, runpy
 value = runpy.run_path(sys.argv[1])["score"](sys.argv[2])
 print(json.dumps({"value":value, "checks":{"bounds":value <= 10}, "trace":"check bounds"}))
+"""
+PROPOSER = """
+import json, sys
+data = json.load(sys.stdin)
+assert "holdout" not in data and "db" not in data
+assert data["best"]["trace"] == "check bounds"
+score = data["best"]["value"]
+assert data["source"].endswith("return " + str(score))
+assert data["remaining"] + len(data["trials"]) == 3
+def edit(name, value, success, **options):
+    scores = dict(success=success, fit=80, efficiency=70, maintainability=80, safety=90)
+    return dict(option=dict(id=name, plan="Try " + name, scores=scores, **options),
+                source="def score(split): return " + str(value))
 """
 
 
@@ -59,6 +73,124 @@ class EvolutionTests(unittest.TestCase):
     def init(self):
         self.write("spec.json", self.spec)
         return self.command("init", "spec.json", "baseline.py", "judge.py")
+
+    def auto(self, body, success=True):
+        self.write("spec.json", self.spec)
+        self.write("propose.py", PROPOSER + body)
+        return self.command("auto", "spec.json", "baseline.py", "judge.py", "propose.py", success=success)
+
+    def test_automatic_search_reacts_to_feedback_and_checks_the_export(self):
+        self.spec["target"] = 6
+        result = self.auto("""
+last = data["trials"][-1] if data["trials"] else None
+delta = 3 if last and last["status"] == "keep" else 2
+print(json.dumps([edit("too-risky", 10, 100, blocked="risk"), edit("repeat", score, 99),
+                  edit("slow", score + 1, 15), edit("adjust", score + delta, 80)]))
+""")
+        self.assertEqual([t["value"] for t in result["trials"]], [3, 6])
+        self.assertEqual(result["status"], "promoted")
+        self.assertEqual(result["holdout"]["candidate"]["file"], "winner.py")
+        self.assertEqual(result, self.command("auto"))
+        self.assertEqual((self.lab / "winner.py").read_text(), "def score(split): return 6")
+        self.write("run/winner.py", "raise RuntimeError()")
+        self.assertIn("changed", self.command("auto", success=False))
+
+    def test_automatic_search_uses_past_outcomes_and_stops_on_exhaustion(self):
+        self.init()
+        self.trial("risky", "def score(split): return 0")
+        self.command("finalize")
+        self.spec["run"] = "second"
+        self.lab = self.root / "another"
+        result = self.auto("""
+options = [edit("risky", 2, 68), edit("steady", 4, 65)] if not data["trials"] else [edit("same", score, 80)]
+print(json.dumps(options))
+""")
+        self.assertEqual(result["status"], "promoted")
+        self.assertEqual([t["strategy"] for t in result["trials"]], ["steady"])
+
+    def test_automatic_runner_resumes_after_proposal_failure_under_original_budget(self):
+        body = """
+from pathlib import Path
+if data["trials"] and not Path("ready").exists():
+    print("not valid JSON")
+else:
+    print(json.dumps([edit("increment", score + 1, 80)]))
+"""
+        self.assertIn("propos", self.auto(body, success=False).lower())
+        self.assertEqual(len(self.command("status")["trials"]), 1)
+        self.write("ready", "ok")
+        self.write("run/propose.py", "raise RuntimeError()")
+        self.assertIn("changed", self.command("auto", success=False))
+        self.write("run/propose.py", PROPOSER + body)
+        state = self.command("auto")
+        self.assertEqual([t["value"] for t in state["trials"]], [2, 3, 4])
+        self.assertEqual(state["status"], "promoted")
+
+    def test_automatic_runner_rejects_failure_under_the_exported_name(self):
+        self.write(
+            "judge.py", JUDGE.replace("print(json", 'if sys.argv[1].endswith("winner.py"): value = 0\nprint(json')
+        )
+        result = self.auto('print(json.dumps([edit("good", 6, 80)]))')
+        self.assertEqual(result["status"], "rejected")
+        self.assertFalse((self.lab / "winner.py").exists())
+        self.assertEqual(result, self.command("auto"))
+
+    def test_automatic_recovery_keeps_the_trace_after_database_commit(self):
+        self.spec["target"] = 3
+        self.write("spec.json", self.spec)
+        self.write("propose.py", PROPOSER + 'print(json.dumps([edit("advance", score + 1, 80)]))')
+        files = [str(self.root / name) for name in ("spec.json", "baseline.py", "judge.py", "propose.py")]
+        argv = [str(CLI), "--lab", str(self.lab), "--db", str(self.db), "auto", *files]
+        with patch.object(sys, "path", list(sys.path)), patch.dict(sys.modules), patch.object(sys, "argv", argv):
+            from plugins.heuristic.skills.evolve.scripts import evolve
+
+            save = evolve.save
+
+            def interrupt(lab, state):
+                if state["trials"]:
+                    raise InterruptedError
+                save(lab, state)
+
+            with patch.object(evolve, "save", interrupt), self.assertRaises(InterruptedError):
+                evolve.main()
+        state = self.command("auto")
+        self.assertEqual([t["value"] for t in state["trials"]], [2, 3])
+        self.assertEqual(state["trials"][0]["trace"], "check bounds")
+        self.assertEqual(state["status"], "promoted")
+
+    def test_automatic_example_runs_from_baseline_to_standalone_winner(self):
+        fixture = PLUGIN / "examples/intercept"
+        files = ("spec.json", "baseline.py", "judge.py", "propose.py")
+        result = self.command("auto", *(str(fixture / f) for f in files))
+        self.assertEqual([t["value"] for t in result["trials"]], [24.75, 75.25, 100])
+        self.assertEqual(result["holdout"]["baseline"]["value"], 1.7)
+        self.assertEqual(result["holdout"]["candidate"]["value"], 100)
+        self.assertEqual((self.lab / "winner.py").read_bytes(), (fixture / "predict.py").read_bytes())
+
+    def test_recheck_requires_matching_baseline_and_respects_current_regressions(self):
+        self.write(
+            "judge.py",
+            JUDGE.replace(
+                "print(json",
+                """from pathlib import Path
+if Path("changed").exists():
+    assert sys.argv[2] == "train"
+    value = 12
+print(json""",
+            ),
+        )
+        self.spec["target"] = 4
+        initial = self.auto('print(json.dumps([edit("faster", 4, 80)]))')
+        ledger = self.db.read_bytes()
+        self.assertTrue(self.command("recheck", "baseline.py")["reusable"])
+        self.write("changed", "new environment")
+        result = self.command("recheck", "baseline.py")
+        self.assertFalse(result["reusable"])
+        self.assertEqual(result["candidate"]["value"], 12)
+        self.assertEqual(self.command("status"), initial)
+        self.assertEqual(self.db.read_bytes(), ledger)
+        self.write("baseline.py", "def score(split): return 3")
+        self.assertIn("baseline", self.command("recheck", "baseline.py", success=False))
 
     def trial(self, name, code, success=True):
         self.write("candidate.py", code)

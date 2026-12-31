@@ -14,7 +14,7 @@ The marketplace definition is [`.agents/plugins/marketplace.json`](.agents/plugi
 
 The validated compatibility baseline is **Codex CLI 0.162.0** (released 2026-10-08, validated 2026-10-09), checked against the [official changelog](https://learn.chatgpt.com/docs/changelog), [plugin documentation](https://developers.openai.com/plugins/build/plugins) and [skill metadata reference](https://learn.chatgpt.com/docs/build-skills). The SDLC intent checks below ran on the newer Codex CLI 0.163.0 (2026-10-15).
 
-SDLC and Interfaces support implicit invocation. Invoke Heuristic explicitly. Each skill's `agents/openai.yaml` defines its display metadata, default prompt and invocation policy. Request specialized interface modes explicitly. Interface reviews and preparation leave source files unchanged.
+SDLC, Interfaces and Heuristic's `evolve` workflow support implicit invocation. Invoke `$heuristic:decide` explicitly for decision support. Each skill's `agents/openai.yaml` defines its display metadata, default prompt and invocation policy. Request specialized interface modes explicitly. Interface reviews and preparation leave source files unchanged.
 
 ## Install locally
 
@@ -31,13 +31,14 @@ Start a new Codex task after installing or updating a plugin so the task loads t
 
 ### Heuristic
 
-Use `$heuristic:decide` to rank alternatives or check how previous outcomes
-affected predictions. Start a prompt with `$heuristic:evolve` to turn a repeatable
-task into a tested program. Specify a metric, edit scope and budget in the request.
+Describe a recurring task or an optimization goal in ordinary language. You can
+also start with `$heuristic:evolve`. Codex prepares the experiment and the runner
+uses training feedback and local decision history to test improvements. A
+separate set of reserved cases gates export. Repeated requests can reuse a
+verified solution after checking it against current conditions.
 
-> $heuristic:evolve Improve the local data formatter. Change only the implementation,
-> preserve the existing checks and try at most three edits. Compare the best result
-> on reserved cases and export it without replacing the original.
+> Automatically optimize the local data formatter. Preserve all existing checks,
+> try at most three edits and leave the original in place.
 
 Heuristic requires Python 3.11+ with SQLite on macOS or Linux. Review the bundled
 hooks in `/hooks` and trust them to enable automatic continuation. Decision history
