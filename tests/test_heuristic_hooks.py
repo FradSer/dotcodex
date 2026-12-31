@@ -367,6 +367,27 @@ class HeuristicHooks(unittest.TestCase):
         self.event.update(turn_id="third")
         self.assertNotIn("verified", str(self.observe()))
 
+    def test_observe_ignores_tests_in_a_different_working_copy(self):
+        with tempfile.TemporaryDirectory() as copy:
+            other = Path(copy)
+            suite = other / "test_other.py"
+            self.observe()
+            self.change()
+            suite.write_text("import unittest\nclass Tests(unittest.TestCase):\n    def test_other(self): pass\n")
+            self.run_suite(True, f"cd '{other}' && python3 -m unittest discover")
+            self.send("Stop")
+            self.event.update(turn_id="second")
+            self.assertIn('"outcome": "uncertain"', str(self.observe()))
+            (self.root / "service.py").write_text("def save_item(): return 1")
+            self.run_suite(True, "cd . && python3 -X dev -W error::ResourceWarning -m unittest discover 2>&1 | tail -8")
+            suite.write_text(suite.read_text().replace("pass", "self.fail()"))
+            self.run_suite(False, f"cd '{other.parent}' && cd {other.name} && python3 -m unittest discover")
+            self.send("Stop")
+            self.event.update(turn_id="third")
+            hint = str(self.observe())
+            self.assertIn('"outcome": "verified"', hint)
+            self.assertNotIn("test_other", hint)
+
     def test_observe_feedback_only_qualifies_the_last_observed_turn(self):
         self.observe()
         self.change()

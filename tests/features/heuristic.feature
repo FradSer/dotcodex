@@ -13,6 +13,7 @@ Feature: Heuristic decision support
     And a trailing command cannot conceal a failed suite or verify edits after a passing suite
     And a test summary containing errors cannot prove success
     And a suite that could not load during development supplies a discovery warning on reuse
+    And Python diagnostic runs count but a separate working copy cannot verify or fail the project
     And explicit feedback can qualify the previous observation in that session
     And no prompt, source body, raw test output or guessed score is stored
 

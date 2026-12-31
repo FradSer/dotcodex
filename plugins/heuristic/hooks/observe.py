@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 from pathlib import Path
 
 from observations import DEFAULT_DB, observation_key, project_key, recent_observations, record_observation, set_feedback
@@ -31,7 +32,7 @@ SYMBOL = re.compile(
 )
 TEST = re.compile(
     r"^(?:uv run (?:--locked )?)?"
-    r"(?:(?:python(?:3(?:\.\d+)?)? +(?:-[BIS] +)*-m +)?(unittest|pytest)|"
+    r"(?:(?:python(?:3(?:\.\d+)?)? +(?:-(?:[BIS]+|X +dev|W +[\w.:]+) +)*-m +)?(unittest|pytest)|"
     r"(swift|cargo|go|npm|pnpm) +test)\b[^;|\n&`]*?(?:2>&1)?\s*(?:\|\s*tail(?: +-n)? +-?\d+)?$"
 )
 ERROR = re.compile(
@@ -133,18 +134,35 @@ def start(root, marker, token, prompt, previous):
     return recall(root, prompt, files)
 
 
+def project_test(root: Path, workdir: str, preceding: list[str]) -> bool:
+    """Ignore checks in scratch copies. Never expand shell variables or execute a command."""
+    cwd = root / workdir
+    for part in preceding:
+        if not re.match(r"^\s*cd(?:\s|$)", part):
+            continue
+        args = shlex.split(part)
+        if len(args) != 2 or args[1] == "-" or any(ch in args[1] for ch in "$~`*?"):
+            return False
+        cwd /= args[1]
+    return cwd.resolve().is_relative_to(root)
+
+
 def tested(payload, root, active):
     command = payload.get("tool_input", {}).get("command", "").strip()
     # A combined edit and test often ends with a piped test command. Require
     # the suite's summary even if the shell reports a successful tail.
     parts = re.split(r"\n|&&|;", command)
-    match = TEST.fullmatch(parts[-1].strip())
-    final = match is not None
-    if not final:
-        # Earlier failures remain informative, but later edits might invalidate a pass.
-        match = next((m for part in reversed(parts[:-1]) if (m := TEST.fullmatch(part.strip()))), None)
+    # Earlier failures remain informative, but later edits might invalidate a pass.
+    for index in reversed(range(len(parts))):
+        match = TEST.fullmatch(parts[index].strip())
+        if match:
+            break
+    else:
+        return
+    final = index == len(parts) - 1
     output = payload.get("tool_response")
-    if not match or not isinstance(output, str):
+    workdir = payload["tool_input"].get("workdir") or "."
+    if not isinstance(output, str) or not project_test(root, workdir, parts[:index]):
         return
     runner = match[1] or match[2]
     failed = re.search(
