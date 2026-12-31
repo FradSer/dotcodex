@@ -1,0 +1,186 @@
+Feature: Heuristic decision support
+  Heuristic compares options and learns from measured trials within a project.
+
+  Scenario: Observe ordinary development without asking for a metric
+    Given a user requests a feature in a local project
+    And a feature can include cancel or pause actions without canceling development
+    And asking to run checks separately in Chinese does not mean "do not run"
+    And a request to implement a change without running tests remains passive and unverified
+    But a ban on execution still prevents training, rechecks and advice-only observations
+    And the initial context recommends separate checks and exact retries when testing is allowed
+    When the developer changes code and tests and the host reports test results
+    Then Stop records changed file references, checks and failure categories once
+    And a later feature request gets applicable evidence before the first edit
+    And new symbols in a large test file take priority over unrelated existing names
+    But changed references, other projects, discussions and canceled work cannot authorize reuse
+    And tests missing or preceding the last change leave the outcome uncertain
+    And a test command at the end of a shell script can report a failing then passing suite through tail
+    And a failure visible through grep or head survives the next successful full run
+    But a filtered success alone cannot verify a suite or erase its earlier failure
+    But writing commands as quoted data or a here-document cannot supply a test result or shadow a real test
+    And a trailing command cannot conceal a failed suite or verify edits after a passing suite
+    And checks followed by arbitrary diagnostics require matching source fingerprints before and after the same tool call
+    And a fingerprint cannot be reused for a different command or turn
+    And printing the exit code, showing Git status or checking Python syntax preserves the test summary
+    And a verbose passing suite can renew an earlier passing subset when it lists all of its tests
+    But a passing summary from an earlier suite cannot verify an empty final test run
+    And several passing summaries together can preserve an independent pass but cannot verify changes on their own
+    And a failed full run in a batch cannot be cleared by retrying only its passing subset
+    And a test summary containing errors cannot prove success
+    And a suite that could not load during development supplies a discovery warning on reuse
+    And a truncated unittest loader traceback still identifies a discovery failure
+    But an import error inside a running test only suggests checking the import
+    And a failed module import can be resolved by a complete discovery rerun listing that module
+    But dropping or omitting the failed module cannot verify the fix
+    And after a clean rerun updates that test file the next request still gets the warning
+    And a new verified sibling test can preserve the warning from its unchanged neighbor
+    But unrelated test directories and unverified edits cannot inherit it
+    And a missing shell editor remains a precaution after a successful fallback and test run
+    And a missing command alone cannot verify or fail the feature
+    But private command names, printed diagnostics and failures outside the project are not learned
+    But the new observation does not report that error as its own or reuse obsolete file references
+    And Python diagnostic runs count but a separate working copy cannot verify or fail the project
+    And an explicit test path outside the project cannot supply a passing check
+    And a passing subset cannot clear a failing suite even if both use the same runner
+    And a failure before a later untested edit remains a warning without grading the final code
+    And explicit feedback can qualify the previous observation in that session
+    But positive feedback cannot overwrite a failing or unverified check
+    And the host rejects manual Heuristic trial writes during a passive development turn
+    But an explicit Decide request, a read-only tool or another plugin is unaffected
+    And no prompt, source body, raw test output or guessed score is stored
+
+  Scenario: Compare options without starting an experiment
+    Given an explicit request for $heuristic:decide with a set of proposed strategies
+    When the user only wants a recommendation
+    Then the engine excludes blocked or over-budget strategies before scoring
+    And it can return a ranking without creating a database
+
+  Scenario: Reuse comparable observations after a restart
+    Given a frozen evaluation protocol, baseline, checks and trial budget
+    When one strategy regresses and a second improves the metric and passes every check
+    Then only the second strategy advances the baseline
+    And a new process can rank the same options using both measured outcomes
+    And a different project or protocol cannot contribute evidence to that ranking
+
+  Scenario: Protect the quality of feedback
+    Given a previously submitted observation
+    When the same step is submitted again
+    Then an identical retry is counted once and conflicting evidence is rejected
+    And inconclusive observations and invalidated runs are excluded from learning
+    And review compares the stored forecasts against the observed outcomes
+
+  Scenario: Install the local decision tools
+    Given Heuristic is installed from frad-dotcodex
+    When Codex launches the packaged stdio server
+    Then recall, rank, start, record, resume, finish and review are available
+    And the CLI can resume the same run
+    But permanent deletion is only available on the CLI with explicit project confirmation
+
+  Scenario: Evolve a program using feedback without changing its judge
+    Given a trusted evaluator, baseline source, regression checks and fixed trial budget
+    When Codex proposes a new source file using the previous training trace
+    Then only a strict improvement with passing checks replaces the current best
+    And the run preserves the baseline, candidate snapshots and measured outcomes
+    And edits to the judge or current best block further trials
+
+  Scenario: Recover when an automatic proposal script remains broken
+    Given an authorized experiment has remaining trials and its generator crashes before selecting a candidate
+    When the same frozen generator still fails after a restart
+    Then the CLI reports the remaining budget and a same-lab trial command without copying the generator log
+    And the Stop continuation describes the same recovery path without an open-ended retry loop
+    And the agent can submit a fresh proposal through trial without replacing the frozen generator
+    And the original measurements, guards, budget and single reserved comparison still apply
+    But changed evaluation inputs cannot be bypassed by switching to trial
+
+  Scenario: Promote a reusable program only after fresh evaluation
+    Given the training phase has produced a better program
+    When the user finalizes the run
+    Then the original and best program are evaluated on the reserved split
+    And only a verified improvement produces a standalone file
+    And no further training can use this run's reserved feedback
+    And the MCP service cannot execute candidate code
+
+  Scenario: Reserve randomized cases until the search is sealed
+    Given a generated judge needs fresh random cases for acceptance
+    When an experiment measures training or the user rechecks an export
+    Then the judge receives no reserved seed
+    And only after sealing do the original and the staged export receive the same fresh seed
+    And fixed project judges still work without using that seed
+
+  Scenario: Codex keeps a requested experiment moving
+    Given the user explicitly starts $heuristic:evolve and has trusted the bundled hooks
+    When Codex tries to finish with a valid active run and a remaining trial budget
+    Then Stop requests continuation only for that session, working directory and turn
+    And the CLI automatically performs the holdout check at the target or trial limit
+    And lack of progress, a new request, completion or interruption ends the continuation
+    And ordinary prompts and advice-only decisions never start a loop
+
+  Scenario: Automate from a single goal
+    Given the user asks in ordinary Chinese or English to automate a repeated task or optimize a measurable program
+    When the trusted prompt hook recognizes the request outside plan mode
+    Then Codex receives the installed evolution workflow and a private lab identifier
+    And one premature stop before setup can prompt Codex to complete setup
+    And the runner refuses a second lab for that request even if the first one stopped early
+    And the prompt preserves the requested metric and counts correctness probes against the budget
+    And before acceptance the host blocks inline Python execution of generated proposals outside the runner
+    And a direct Python judge invocation on reserved data stays blocked after the run closes
+    But writing the judge, checking syntax, running the baseline or reviewing an accepted export remains possible
+    And a new request or an interrupt releases the restriction for that thread
+    But a discussion, a blocker, no progress or cancellation cannot cause repeated reminders
+    And hooks never run project code or persist the prompt
+
+  Scenario: Distinguish a trial limit from a request to stop
+    Given a request to optimize a program and stop after a fixed number of trials
+    When the prompt hook selects the workflow
+    Then the stated stopping condition or a reference to the Stop hook permits the requested experiment
+    But a question without punctuation, casual conversation or an immediate stop does not
+
+  Scenario: Run the complete feedback loop in one local command
+    Given Codex has prepared a trusted baseline, judge, specification and proposal script
+    When the automatic runner measures the baseline
+    Then the proposer receives the best source and training feedback without reserved results
+    And the engine ranks fresh feasible edits using comparable history and measures the leader
+    And it repeats until the target, budget or exhaustion of feasible edits
+    And only a passing standalone artifact tested under its export name is published
+    And a failed proposer can resume with the same frozen inputs and remaining budget
+    And a restart before or after the ledger commits reuses a saved training result without measuring the edit twice
+    And replaying a completed run checks integrity without rerunning training or the holdout
+
+  Scenario: Reuse a solution on a repeated goal
+    Given a successful local experiment in the same working directory
+    When a new session receives the same goal with optional polite or equivalent introductory wording
+    Then the prompt hook points Codex to the previous solution for inspection and verification
+    And a changed goal, missing lab or failed validation does not suggest that solution
+    And a local recheck compares the verified export with the matching baseline on training cases
+    And it cannot reopen the reserved evaluation or change decision history
+    And a direct request to run Heuristic recheck gives the read-only runner command without enabling training
+
+  Scenario: Discover a possible export when a reuse request is rephrased
+    Given an earlier successful optimization requested reuse for a specific file and symbol
+    When the user again requests reuse for that target with different wording
+    Then Codex must check current constraints and recheck the candidate before deciding
+    And a compatible result ends the request without starting a new experiment
+    But another target or a request without reuse does not receive this fallback
+
+  Scenario: Learn from approved improvements and retain training failures
+    Given a code experiment with a frozen evaluation protocol and measured training trials
+    When an edit improves training but the reserved evaluation fails or is interrupted
+    Then its provisional improvement cannot influence ranking or recall
+    And separately measured training failures still inform comparable future trials
+    And the SQLite audit preserves all training observations
+    And the reserved evaluation reports aggregate measurements and checks without diagnostic traces
+    And only the training improvement corresponding to the passing export becomes available
+
+  Scenario: Keep local development observations for each project
+    Given a project has a structured outcome from ordinary development work
+    When equivalent observations are submitted again
+    Then the memory stores the first observation once and retrieves it ahead of older entries
+    And other projects cannot retrieve or delete that observation
+    And reading returns an empty history without creating a database on first use
+    And observations do not contribute to experiment trials or their rankings
+
+  Scenario: Attach structured feedback to an existing observation
+    Given a structured development observation is already stored for a project
+    When the user confirms the result or identifies a regression
+    Then the matching observation gains a feedback label without a new entry
+    And a missing observation or another project's record cannot receive that feedback

@@ -1,0 +1,14 @@
+{
+  "space": "intercept",
+  "topic": "landing-position",
+  "run": "intercept-v1",
+  "goal": "Predict the exact landing position within a corridor whose walls reflect the moving object.",
+  "metric": "accuracy-percent",
+  "direction": "max",
+  "protocol": "discrete-reflections-v1",
+  "guards": ["inside-corridor"],
+  "min_gain": 0.1,
+  "target": 100,
+  "max_trials": 5,
+  "timeout": 5
+}

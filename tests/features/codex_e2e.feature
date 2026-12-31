@@ -32,12 +32,12 @@ Feature: Independent Codex plugin end-to-end verification
   Scenario: Installed namespaced skills and cache contents are verified
     Given the frozen repository snapshot and an isolated Codex home
     When the marketplace plugins are installed and app-server skills are listed
-    Then both expected namespaced skills have matching cached SKILL.md files
+    Then all four expected namespaced skills have matching cached SKILL.md files
     And each entry is enabled and exposes its Codex interface metadata
     And manifests, sidecars and reference files match the repository snapshot
     And the metadata has no loading errors
     And non-target user skills cannot satisfy discovery
-    And all 20 live cases exercise Interfaces while SDLC has its own acceptance suite
+    And all 20 live cases exercise Interfaces with SDLC and Heuristic disabled
 
   Scenario: Interfaces workflows preserve the local fixture
     Given a successful review with observed router, reference and source reads

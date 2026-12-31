@@ -40,12 +40,17 @@ class PluginValidationTests(unittest.TestCase):
 
     def test_marketplace_contains_only_supported_plugins(self) -> None:
         catalog = load_json((ROOT / ".agents/plugins/marketplace.json").read_text())
-        expected = ["sdlc", "interfaces"]
+        expected = ["sdlc", "interfaces", "heuristic"]
         self.assertEqual(expected, [entry["name"] for entry in catalog["plugins"]])
         self.assertEqual(set(expected), {path.name for path in (ROOT / "plugins").iterdir() if path.is_dir()})
 
     def test_current_plugins_are_valid(self) -> None:
         self.assertEqual([], validate_repository(ROOT))
+
+    def test_heuristic_can_evolve_from_a_natural_language_goal(self) -> None:
+        for skill in ("evolve", "decide"):
+            metadata = ROOT / "plugins/heuristic/skills" / skill / "agents/openai.yaml"
+            self.assertIs(load_yaml(metadata.read_text())["policy"]["allow_implicit_invocation"], skill == "evolve")
 
     def test_default_prompts_invoke_the_namespaced_installed_skill(self) -> None:
         for plugin in (ROOT / "plugins").iterdir():

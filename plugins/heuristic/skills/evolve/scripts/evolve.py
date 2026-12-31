@@ -1,0 +1,435 @@
+"""Bounded, single-file program search. Only the explicit CLI runs a trusted judge."""
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import secrets
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import NamedTemporaryFile, TemporaryDirectory
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "decide/scripts"))
+import policy
+from contract import OPTION, PLAN, RUN, TOOLS, array, number, obj, string, validate
+from memory import DEFAULT_DB, active_experiment, encode, execute, set_training_visibility
+
+START = TOOLS["start"][1]["properties"]
+SPEC = obj(
+    {
+        **{k: v for k, v in PLAN.items() if k not in ("options", "limit", "weights")},
+        **RUN,
+        "target": START["target"],
+        "max_trials": START["max_trials"],
+        "timeout": {"type": "integer", "minimum": 1, "maximum": 3600},
+    },
+    *RUN,
+    "topic",
+    "goal",
+    "metric",
+    "direction",
+    "protocol",
+    "max_trials",
+    "timeout",
+)
+RESULT = obj(
+    {
+        "value": number("Observed metric"),
+        "checks": {"type": "object", "additionalProperties": {"type": "boolean"}},
+        "trace": {"type": "string", "minLength": 1, "maxLength": 600},
+    },
+    "value",
+    "checks",
+)
+PROPOSALS = array(
+    obj({"option": OPTION, "source": string(1_000_000, "Complete UTF-8 candidate")}, "option", "source"), 0, 32
+)
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def save(lab, state):
+    with NamedTemporaryFile(mode="w", dir=lab, encoding="utf-8", delete=False) as handle:
+        handle.write(encode(state))
+    Path(handle.name).replace(lab / "state.json")
+
+
+def verify(lab, state):
+    if digest(lab / "judge.py") != state["judge"] or digest(lab / "spec.json") != state["spec"]:
+        raise ValueError("Evaluation protocol changed. Start a new run.")
+    for item in [state["baseline"], state["best"]]:
+        if digest(lab / item["file"]) != item["sha256"]:
+            raise ValueError("Retained source changed. Restore it before proceeding.")
+    if "proposer" in state and digest(lab / "propose.py") != state["proposer"]:
+        raise ValueError("Proposal script changed. Restore it before proceeding.")
+    if "winner" in state and digest(lab / state["winner"]) != state["best"]["sha256"]:
+        raise ValueError("Exported winner changed. Do not reuse it.")
+
+
+def measure(lab, spec, source, split, holdout_seed=None):
+    """A broken judge or missing result cannot be attributed to the proposed edit."""
+    fingerprint = digest(source)
+    env = os.environ.copy()
+    env.pop("HEURISTIC_HOLDOUT_SEED", None)
+    if holdout_seed is not None:
+        env["HEURISTIC_HOLDOUT_SEED"] = holdout_seed
+    try:
+        reply = subprocess.run(
+            [sys.executable, "-I", "-B", str(lab / "judge.py"), str(source), split],
+            env=env,
+            timeout=spec["timeout"],
+            capture_output=True,
+            check=True,
+        )
+        result = json.loads(reply.stdout)
+        validate(RESULT, result)
+        if set(result["checks"]) != set(spec.get("guards", [])):
+            raise ValueError("Expected the frozen checks")
+    except (subprocess.SubprocessError, ValueError, RecursionError) as exc:
+        result = {"error": type(exc).__name__}
+    if digest(source) != fingerprint:
+        raise ValueError("The evaluated source changed during measurement.")
+    return {"file": source.name, "sha256": fingerprint, **result}
+
+
+def initialize(args):
+    lab = args.lab
+    session = os.environ.get("CODEX_THREAD_ID")
+    if session and (marker := active_experiment(session)).is_file():
+        if json.loads(marker.read_bytes())["lab"] != hashlib.sha256(str(lab).encode()).hexdigest():
+            raise ValueError("Use only the assigned lab for this request. Stop if it already finished.")
+    raw = args.spec.read_bytes()
+    spec = json.loads(raw)
+    validate(SPEC, spec)
+    if len(spec["run"]) > 76:
+        raise ValueError("Leave room for a step suffix in the run ID")
+    for key in ("guards", "tags"):
+        if len(set(spec.get(key, []))) != len(spec.get(key, [])):
+            raise ValueError(f"Duplicate {key}")
+    lab.mkdir(mode=0o700, parents=True, exist_ok=False)
+    (lab / ".gitignore").write_text("*\n")
+    (lab / "spec.json").write_bytes(raw)
+    (lab / "judge.py").write_bytes(args.judge.read_bytes())
+    baseline = lab / ("baseline" + args.source.suffix)
+    baseline.write_bytes(args.source.read_bytes())
+    state = {
+        "spec": digest(lab / "spec.json"),
+        "judge": digest(lab / "judge.py"),
+        "db": str(args.db),
+        "status": "active",
+        "trials": [],
+    }
+    if args.action == "auto":
+        (lab / "propose.py").write_bytes(args.proposer.read_bytes())
+        state["proposer"] = digest(lab / "propose.py")
+    result = measure(lab, spec, baseline, "train")
+    if "error" in result or not all(result["checks"].values()):
+        raise ValueError("No valid passing baseline. Check the judge in a fresh lab.")
+    state.update(baseline=result, best=result)
+    verify(lab, state)
+    if policy.reached(spec, result["value"]):
+        state["status"] = "baseline_met"
+    save(lab, state)
+    return state
+
+
+def training_plan(spec, state, options):
+    # A change of evaluator or time limit starts a separate training cohort.
+    protocol = hashlib.sha256(encode([spec["protocol"], state["judge"], spec["timeout"]]).encode()).hexdigest()
+    return {**{k: v for k, v in spec.items() if k in PLAN}, "protocol": protocol, "options": options}
+
+
+def trial(args, spec, state, option, code):
+    if state["status"] != "active":
+        raise ValueError("Training closed. Finalize or start a new run.")
+    validate(OPTION, option)
+    if "blocked" in option:
+        raise ValueError("Cannot execute a blocked option")
+    lab = args.lab
+    step = len(state["trials"]) + 1
+    best = state["best"]
+    extension = Path(best["file"]).suffix
+    fingerprint = hashlib.sha256(code).hexdigest()
+    if any(r["sha256"] == fingerprint for r in [state["baseline"], *state["trials"]]):
+        raise ValueError("This source has already been evaluated")
+    source = lab / f"trial-{step}{extension}"
+    interrupted = source.exists()
+    if interrupted and digest(source) != fingerprint:
+        raise ValueError("An interrupted step exists. Retry that candidate.")
+    if not interrupted:
+        source.write_bytes(code)
+    if args.action == "auto" and "pending" not in state:
+        # Pin the choice before committing a prediction or running the judge.
+        # Re-ranking after a partially committed step can pick a different edit.
+        state["pending"] = {"option": option, "sha256": fingerprint, "file": source.name}
+        save(lab, state)
+
+    # Each new hypothesis gets a pre-outcome prediction in the shared decision ledger.
+    identity = {"space": spec["space"], "run": f"{spec['run']}.{step}"}
+    plan = {
+        **training_plan(spec, state, [option]),
+        **identity,
+        "max_trials": 1,
+        "baseline": best["value"],
+        "baseline_evidence": f"parent={best['sha256']} candidate={fingerprint}",
+    }
+    opened = execute("start", plan, args.db)
+    feedback = state.get("pending", {}).get("feedback", {})
+    if opened["replayed"] and opened["state"]["status"] != "active":
+        # SQLite may have committed just before the process stopped. Recover only
+        # a matching snapshot and plan, without running the judge a second time.
+        if not interrupted or opened["state"]["status"] != "budget_spent":
+            raise ValueError("Run ID already used. Inspect the run with resume.")
+        event = execute("resume", identity, args.db)["trials"][0]
+        result = {"file": source.name, "sha256": fingerprint}
+        result.update({k: v for k, v in event["input"].items() if k in ("value", "checks")})
+        result.update({k: v for k, v in feedback.items() if k in ("trace", "error")})
+    else:
+        if opened["replayed"] and ("value" in feedback or "error" in feedback):
+            result = {**feedback, "file": source.name, "sha256": fingerprint}
+        else:
+            result = measure(lab, spec, source, "train")
+            verify(lab, state)
+            if "pending" in state:
+                # Checkpoint the measurement before SQLite commits. Traces stay local.
+                state["pending"]["feedback"] = {k: v for k, v in result.items() if k not in ("file", "sha256")}
+                save(lab, state)
+        request = {
+            **identity,
+            "step": 1,
+            "strategy": option["id"],
+            "source": "measurement",
+            "evidence": f"train sha256={fingerprint}",
+        }
+        if "error" in result:
+            request.update(outcome="inconclusive", lesson=result["error"])
+        else:
+            request.update(
+                outcome="measured",
+                value=result["value"],
+                checks=result["checks"],
+                lesson=f"Training {best['value']} -> {result['value']}. {option['plan']}"[:240],
+            )
+        event = execute("record", request, args.db, defer_keep=True)["trial"]
+    state.pop("pending", None)
+    state["trials"].append(
+        {
+            **result,
+            **identity,
+            "strategy": option["id"],
+            "parent": best["sha256"],
+            "status": event["status"],
+            "reasons": event["reasons"],
+        }
+    )
+    if event["status"] == "keep":
+        state["best"] = result
+    if policy.reached(spec, state["best"]["value"]):
+        state["status"] = "target_reached"
+    elif step >= spec["max_trials"]:
+        state["status"] = "budget_spent"
+    save(lab, state)
+    if state["status"] != "active":
+        finalize(lab, spec, state)
+
+
+def proposal_error(exc: Exception) -> str:
+    """Identify a failed generator without relaying its stderr or command arguments."""
+    if not isinstance(exc, subprocess.CalledProcessError):
+        return type(exc).__name__
+    status = f"signal {-exc.returncode}" if exc.returncode < 0 else f"exit {exc.returncode}"
+    name = (exc.stderr or b"").rstrip().rsplit(b"\n", 1)[-1].partition(b":")[0]
+    if name in {b"KeyError", b"IndexError", b"NameError", b"SyntaxError", b"TypeError", b"ValueError"}:
+        return f"{status}, {name.decode()}"
+    return status
+
+
+def propose(args, spec, state):
+    """Give the reviewed local generator only the current training context."""
+    lab = args.lab
+    best = state["best"]
+    context = {
+        "source": (lab / best["file"]).read_text(encoding="utf-8"),
+        "best": best,
+        "trials": state["trials"],
+        "remaining": spec["max_trials"] - len(state["trials"]),
+    }
+    try:
+        reply = subprocess.run(
+            [sys.executable, "-I", "-B", str(lab / "propose.py")],
+            input=encode(context).encode(),
+            timeout=spec["timeout"],
+            capture_output=True,
+            check=True,
+        )
+        candidates = json.loads(reply.stdout)
+        validate(PROPOSALS, candidates)
+    except (subprocess.SubprocessError, ValueError, RecursionError) as exc:
+        verify(lab, state)
+        remaining = context["remaining"]
+        raise ValueError(
+            f"Proposal failed ({proposal_error(exc)}). No candidate selected. "
+            f"{remaining} trial{'s' if remaining != 1 else ''} remaining. Check status. "
+            "For a transient failure resume with auto once. If the generator remains broken and work is authorized, "
+            "use trial OPTION SOURCE in this active lab for the remaining attempts. Prepare inputs outside the lab. "
+            "Keep the generator and evaluation files unchanged."
+        ) from exc
+    verify(lab, state)
+    seen = {item["sha256"] for item in (state["baseline"], *state["trials"])}
+    fresh = [c for c in candidates if hashlib.sha256(c["source"].encode()).hexdigest() not in seen]
+    if not fresh:
+        return None
+    plan = training_plan(spec, state, [c["option"] for c in fresh])
+    choice = execute("rank", plan, args.db)["recommended"]
+    return next((c for c in fresh if c["option"]["id"] == choice), None)
+
+
+def automate(args, spec, state):
+    if "proposer" not in state:
+        raise ValueError("This lab has no frozen proposal script.")
+    validate(SPEC, spec)
+    while state["status"] == "active" and len(state["trials"]) < spec["max_trials"]:
+        pending = state.get("pending")
+        if pending:
+            code = (args.lab / pending["file"]).read_bytes()
+            if hashlib.sha256(code).hexdigest() != pending["sha256"]:
+                raise ValueError("Pending source changed. Restore it before resuming.")
+            trial(args, spec, state, pending["option"], code)
+        else:
+            candidate = propose(args, spec, state)
+            if not candidate:
+                break
+            trial(args, spec, state, candidate["option"], candidate["source"].encode())
+    finalize(args.lab, spec, state)
+
+
+def compare(lab, spec, state, winner, split):
+    # Draw only after sealing. Both programs face the same fresh randomized cases.
+    seed = str(secrets.randbits(64)) if split == "holdout" else None
+    before = measure(lab, spec, lab / state["baseline"]["file"], split, seed)
+    after = measure(lab, spec, winner, split, seed)
+    if split == "holdout":
+        before.pop("trace", None)
+        after.pop("trace", None)
+    verify(lab, state)
+    if after["sha256"] != state["best"]["sha256"]:
+        raise ValueError("Winner changed during validation.")
+    result = {"baseline": before, "candidate": after}
+    if "error" in before or "error" in after or not all(before["checks"].values()):
+        return False, result
+    status, reasons, _ = policy.evaluate(spec, before["value"], {**after, "outcome": "measured"})
+    return status == "keep", {**result, "reasons": reasons}
+
+
+def check_baseline(path, state):
+    baseline = state["baseline"]
+    if path.suffix != Path(baseline["file"]).suffix or digest(path) != baseline["sha256"]:
+        raise ValueError("Different baseline. Start a new run.")
+
+
+def finalize(lab, spec, state):
+    if state["status"] == "promoted":
+        # A retry can finish publishing memory after the verified export was saved.
+        set_training_visibility(state["db"], state["trials"], accepted_sha256=state["best"]["sha256"])
+        return
+    if state["status"] == "baseline_met":
+        return
+    if state.get("pending"):
+        raise ValueError("Resume the interrupted automatic step before finalizing.")
+    # Reconcile training decisions from older labs when they are finalized again.
+    set_training_visibility(state["db"], state["trials"])
+    if state["status"] in ("rejected", "sealed"):
+        return
+    # Seal before disclosing any holdout feedback, even when evaluation fails.
+    state["status"] = "sealed"
+    save(lab, state)
+    original = lab / state["baseline"]["file"]
+    best = lab / state["best"]["file"]
+    if best != original:
+        # Validate the exact deliverable, under its exported name and apart from
+        # the trial files. Publish those bytes atomically without overwriting.
+        with TemporaryDirectory(dir=lab) as stage:
+            winner = Path(stage) / ("winner" + best.suffix)
+            winner.write_bytes(best.read_bytes())
+            accepted, state["holdout"] = compare(lab, spec, state, winner, "holdout")
+            if accepted:
+                (lab / winner.name).hardlink_to(winner)
+                state["winner"] = winner.name
+    state["status"] = "promoted" if "winner" in state else "rejected"
+    save(lab, state)
+    if state["status"] == "promoted":
+        set_training_visibility(state["db"], state["trials"], accepted_sha256=state["best"]["sha256"])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--lab", type=Path, required=True)
+    parser.add_argument("--db", type=Path, default=DEFAULT_DB)
+    commands = parser.add_subparsers(dest="action", required=True)
+    init = commands.add_parser("init")
+    for field in ("spec", "source", "judge"):
+        init.add_argument(field, type=Path)
+    auto = commands.add_parser("auto", help="Run a reviewed experiment to completion. Omit all files to resume.")
+    for field in ("spec", "source", "judge", "proposer"):
+        auto.add_argument(field, type=Path, nargs="?")
+    commands.add_parser("rank").add_argument("options", type=Path)
+    commands.add_parser("recheck", help="Test an existing export on training cases.").add_argument("source", type=Path)
+    step = commands.add_parser("trial")
+    step.add_argument("option", type=Path)
+    step.add_argument("source", type=Path)
+    commands.add_parser("status")
+    commands.add_parser("finalize")
+    args = parser.parse_args()
+    args.lab = args.lab.resolve()
+    args.db = args.db.expanduser().resolve()
+    if args.action == "init":
+        return initialize(args)
+    if args.action == "auto" and args.spec is not None:
+        if args.proposer is None:
+            parser.error("auto requires spec, source, judge and proposer together")
+        if not args.lab.exists():
+            initialize(args)
+    with (args.lab / "state.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = json.loads((args.lab / "state.json").read_bytes())
+        verify(args.lab, state)
+        if str(args.db) != state["db"]:
+            raise ValueError("Resume with the original --db path")
+        spec = json.loads((args.lab / "spec.json").read_bytes())
+        if args.action == "auto":
+            if args.spec is not None:
+                for path, field in ((args.spec, "spec"), (args.judge, "judge"), (args.proposer, "proposer")):
+                    if digest(path) != state.get(field):
+                        raise ValueError(f"Different {field}. Start a new run.")
+                check_baseline(args.source, state)
+            automate(args, spec, state)
+        if args.action == "recheck":
+            if state["status"] != "promoted":
+                raise ValueError("No verified export to recheck.")
+            check_baseline(args.source, state)
+            accepted, comparison = compare(args.lab, spec, state, args.lab / state["winner"], "train")
+            return {"reusable": accepted, **comparison}
+        if args.action == "rank":
+            options = json.loads(args.options.read_bytes())
+            return execute("rank", training_plan(spec, state, options), args.db)
+        if args.action == "trial":
+            if state.get("pending"):
+                raise ValueError("Resume the interrupted step with auto.")
+            if args.source.suffix != Path(state["best"]["file"]).suffix:
+                raise ValueError("Keep the source file extension fixed")
+            trial(args, spec, state, json.loads(args.option.read_bytes()), args.source.read_bytes())
+        if args.action == "finalize":
+            finalize(args.lab, spec, state)
+        return state
+
+
+if __name__ == "__main__":
+    try:
+        print(encode(main()))
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        sys.exit(str(exc))

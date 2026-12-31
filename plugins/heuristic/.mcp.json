@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "heuristic": {
+      "command": "python3",
+      "cwd": "./",
+      "args": ["-B", "skills/decide/scripts/heuristic.py", "serve"]
+    }
+  }
+}
