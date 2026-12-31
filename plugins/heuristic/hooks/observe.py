@@ -26,6 +26,7 @@ FEEDBACK = re.compile(
 )
 SKIP = {"node_modules", "__pycache__", "build", "dist", "vendor", "target", "Pods", "DerivedData", "venv"}
 SOURCE = re.compile(r"^[\w./-]{1,180}\.(?:py|[cm]?[jt]sx?|swift|go|rs|sql|rb|php|kt|java|cpp|cc|c|h|cs|vue|svelte)$")
+CONFIG = re.compile(r"\.(?:jsonc?|ya?ml|toml|ini|cfg|conf|properties|lock)$", re.I)
 SENSITIVE = re.compile(r"secret|credential|password|passwd|private[_-]?key|token|api[_-]?key", re.I)
 SYMBOL = re.compile(
     r"^[ \t]*(?:(?:public|private|async|export|pub|final|open|static)\s+)*(?:def|func|fn|function|class|struct|interface|enum)\s+([a-zA-Z_]\w{1,63})\b",
@@ -38,6 +39,16 @@ TEST = re.compile(
     r"(?:\|\s*(?:tail(?: +-n)? +-?\d+|(?P<filter>(?:grep|rg|head)\b[^\n]*)))?$"
 )
 UNIT_OK = re.compile(r"(?m)^Ran ([1-9]\d*) tests? in [^\n]+\s+OK[ \t]*(?:\[exit=0\])?[ \t]*$")
+TEST_FAILURE = re.compile(
+    r"(?m)^(?:FAILED\b|FAIL(?:[ \t]|$)|error: test failed|(?i:exit|status|rc)[=: ]+[1-9])|"
+    r"^(?:FAIL|ERROR): \S+ \([\w.]+\)[ \t]*$|"
+    r"^\w+ \([\w.]+\) \.\.\. (?:FAIL|ERROR)[ \t]*$|"
+    r"^ERROR (?:collecting\b|\S+\.py(?=::|[ \t]|$))|"
+    r"^test result: FAILED\b|^Executed \d+ tests?, with [1-9]\d* failures?\b|"
+    r"^[= \t]*(?:(?:Tests:?|Test Files|Test Suites:)[ \t]+)?"
+    r"(?:\d+ \w+(?:,|[ \t]+\|)[ \t]*)*[1-9]\d* (?:failed|failures?|errors?)\b|"
+    r"\[exit=[1-9]"
+)
 DISCOVERY_ERROR = re.compile(
     r"unittest\.loader\._FailedTest|Failed to import test module:|ERROR collecting |"
     r'unittest[/\\]loader\.py", line \d+, in (?:_find_test_path|_get_module_from_name|loadTestsFromName)\b|'
@@ -78,6 +89,9 @@ def snapshot(root, known: list[str] | None = None):
     files = {}
     size = visited = 0
     for folder, dirs, names in os.walk(root):
+        if Path(folder) != root and (".git" in names or ".git" in dirs):
+            dirs.clear()
+            continue
         dirs[:] = [d for d in dirs if d not in SKIP and not d.startswith(".") and not SENSITIVE.search(d)]
         visited += len(names) + len(dirs)
         if visited > 10000:
@@ -85,7 +99,11 @@ def snapshot(root, known: list[str] | None = None):
         for name in names:
             path = Path(folder) / name
             rel = path.relative_to(root).as_posix()
-            if name.startswith(".") or not SOURCE.fullmatch(rel) or SENSITIVE.search(rel) or path.is_symlink():
+            # Configs affect test validity but never become stored source references or symbols.
+            source = SOURCE.fullmatch(rel)
+            if not source and (known is not None or not CONFIG.search(name)):
+                continue
+            if name.startswith(".") or SENSITIVE.search(rel) or path.is_symlink():
                 continue
             if not path.is_file() or path.stat().st_size > 512_000:
                 continue
@@ -204,6 +222,20 @@ def scope_key(cwd: Path, runner: str, targets: list[str]) -> str:
     return digest(json.dumps([str(cwd), runner, targets]).encode())
 
 
+def project_path(root: Path, path: Path) -> Path | None:
+    resolved = path.resolve()
+    if not resolved.is_relative_to(root):
+        return None
+    # A Git directory or worktree file marks a separate checkout within root.
+    for parent in (resolved, *resolved.parents):
+        if parent == root:
+            break
+        git_marker = parent / ".git"
+        if git_marker.exists() or git_marker.is_symlink():
+            return None
+    return resolved
+
+
 def local_directory(root: Path, workdir: str, preceding: list[str]) -> Path | None:
     cwd = root / workdir
     for part in preceding:
@@ -213,8 +245,7 @@ def local_directory(root: Path, workdir: str, preceding: list[str]) -> Path | No
         if len(args) != 2 or args[1] == "-" or any(ch in args[1] for ch in "$~`*?"):
             return None
         cwd /= args[1]
-    cwd = cwd.resolve()
-    return cwd if cwd.is_relative_to(root) else None
+    return project_path(root, cwd)
 
 
 def test_scope(root: Path, workdir: str, preceding: list[str], match: re.Match) -> tuple[Path, str] | None:
@@ -229,8 +260,10 @@ def test_scope(root: Path, workdir: str, preceding: list[str], match: re.Match) 
     for arg in args:
         if arg in ("-v", "-q", "--verbose", "--quiet"):
             continue
-        path = re.sub(r"^-[st](?=[./])", "", arg.partition("::")[0].split("=", 1)[-1])
-        if "$" in path or path.startswith("~") or not (cwd / path).resolve().is_relative_to(root):
+        path = arg.partition("::")[0].split("=", 1)[-1]
+        if runner == "unittest":
+            path = re.sub(r"^-[st](?=.)", "", path)
+        if "$" in path or path.startswith("~") or project_path(root, cwd / path) is None:
             return None
         targets.append(arg)
     if runner == "unittest" and not targets:
@@ -284,8 +317,7 @@ def same_batch(root: Path, cwd: Path, runner: str, parts: list[str], suites: lis
 
 def tested(payload, root, active):
     command = payload.get("tool_input", {}).get("command", "").strip()
-    # A combined edit and test often ends with a piped test command. Require
-    # the suite's summary even if the shell reports a successful tail.
+    # Require the suite's summary even if the shell reports a successful tail.
     parts = [line for line, _ in commands.statements(command)]
     workdir = payload["tool_input"].get("workdir") or "."
     output = payload.get("tool_response")
@@ -299,15 +331,12 @@ def tested(payload, root, active):
     if not suites:
         return bool(missing)
     index, match = suites[-1]
-    final = all(DIAGNOSTIC.fullmatch(part.strip()) for part in parts[index + 1 :] if part.strip())
     local = test_scope(root, workdir, parts[:index], match)
     if not local:
         return bool(missing)
-    # Pair compound commands by call, directory and command digest. Never save shell text.
+    # Even a standalone suite can load a module before another tool changes it.
     call = digest(json.dumps([payload.get("tool_use_id"), workdir, command]).encode())
     if payload["hook_event_name"] == "PreToolUse":
-        if final:
-            return
         pending = active.setdefault("pending", {})
         if len(pending) >= 8:
             pending.pop(next(iter(pending)))
@@ -318,11 +347,7 @@ def tested(payload, root, active):
         return True
     cwd, scope = local
     runner = match[1] or match[2]
-    failed = re.search(
-        r"(?m)^(?:FAILED\b|FAIL\b|ERROR\b|error: test failed|(?i:exit|status|rc)[=: ]+[1-9])|"
-        r"\b[1-9]\d* (?:failed|failures?|errors?)\b|\[exit=[1-9]",
-        output,
-    )
+    failed = TEST_FAILURE.search(output)
     # A filter can reveal a real failure while hiding the rest of a suite.
     # Never use a selected excerpt to verify the result or clear a failure.
     if match["filter"] and not failed:
@@ -354,8 +379,6 @@ def tested(payload, root, active):
             r"Executed [1-9]\d* tests?, with 0 failures|^ok\s+\S+\s+[0-9.]+s$",
             output,
         )
-    if not final and not before and not failed:
-        return bool(missing)
     if failed:
         categories = set(ERROR.findall(output)) or {runner + " failed"}
         if DISCOVERY_ERROR.search(output):
@@ -363,10 +386,8 @@ def tested(payload, root, active):
         locations = re.findall(r"(?m)^(?:FAIL|ERROR): (test_\w{1,60})\b", output)
         categories.update(name for name in locations[:4] if not SENSITIVE.search(name))
         active["failures"] = sorted(set(active["failures"]) | categories)[:16]
-    tested = revision(snapshot(root)) if (final or before) and (passed or failed) else None
-    if not final and before != tested:
-        tested = None
-    state = "failed" if failed else "passed" if passed else "unknown"
+    tested = before if before and (passed or failed) and before == revision(snapshot(root)) else None
+    state = "unknown" if not tested else "failed" if failed else "passed"
     previous = active["checks"].get(scope)
     if state == "unknown" and previous and previous[1] == "failed":
         return True
@@ -389,7 +410,11 @@ def finish(root, active, last):
     files = snapshot(root)
     if files is None:
         return
-    changed = [name for name, h in files.items() if active["before"].get(digest(name.encode())[:24]) != h]
+    changed = [
+        name
+        for name, h in files.items()
+        if SOURCE.fullmatch(name) and active["before"].get(digest(name.encode())[:24]) != h
+    ]
     if not changed or len(changed) > 24:
         return
     refs = []
@@ -409,7 +434,7 @@ def finish(root, active, last):
     outcome = "uncertain"
     if "failed" in states:
         outcome = "failed"
-    elif states == {"passed"}:
+    elif states == {"passed"} and not active.get("pending"):
         outcome = "verified"
     row = {
         "changes": refs,
