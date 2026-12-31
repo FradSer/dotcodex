@@ -161,7 +161,8 @@ class SdlcPluginTests(unittest.TestCase):
         snapshots = set((self.record / "snapshots").iterdir())
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
             outputs = list(pool.map(lambda i: self.hook(turn_id=f"turn-{i}", prompt=f"request-{i}"), range(4)))
-        self.assertTrue(all("hookSpecificOutput" in output and "systemMessage" not in output for output in outputs))
+        self.assertEqual([], [output["systemMessage"] for output in outputs if "systemMessage" in output])
+        self.assertFalse((self.record / "engine.lock").exists())
         contexts = [output["hookSpecificOutput"]["additionalContext"] for output in outputs]
         self.assertEqual(1, sum("Required INTENT.md template" in context for context in contexts))
         intent = (self.record / "INTENT.md").read_text()

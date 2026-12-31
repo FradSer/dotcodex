@@ -128,6 +128,12 @@ Feature: Capture intent and task context in the global task record
     And a killed engine releases its lock for the next engine run
     And a live writer makes a hook wait for a bounded time and report contention
 
+  Scenario: Concurrent writers open the task lock for the first time on macOS
+    Given a writer gets a file-not-found error while creating the lock
+    When another writer has already created the lock file
+    Then the first writer retries on that same file and respects the current holder
+    And the retry cannot create a replacement lock or follow a symbolic link
+
   Scenario: A task is aborted before it can advance
     Given an active task with missing or invalid project configuration
     When the user aborts with a one-line reason
