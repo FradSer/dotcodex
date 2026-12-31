@@ -35,6 +35,13 @@ Feature: Distributable Codex plugin marketplace
     Then the mirrored SDLC engine and the real Pi recorder share the task lock
     And any skipped test fails the job
 
+  Scenario: Native SDLC acceptance runs after every merge to main
+    Given a pull request that changes only documentation
+    When it is merged into main
+    Then the push to main triggers native SDLC acceptance
+    And pull request runs keep their SDLC path filters
+    And the workflow can still be started manually
+
   Scenario: Workspace SDLC paths are not presented as current
     Given the tracked documentation, workflow assets, tools and tests
     When the repository quality checks run
