@@ -330,6 +330,13 @@ def training_evidence(parent, candidate, lab_id=None):
     return evidence if lab_id is None else f"{evidence} lab={lab_id}"
 
 
+def training_protocol(path: Path, identity: dict) -> str | None:
+    """Look up a pending trial's frozen protocol. Start still checks its entire plan."""
+    with connection(path, False) as db:
+        row = lookup(db, (identity["space"], identity["run"]))
+        return json.loads(row["plan"])["protocol"] if row else None
+
+
 def training_invalidated(path: Path, trial: dict) -> bool:
     """Honor explicit withdrawals for this lab, independently of the original holdout result."""
     with connection(path, False) as db:

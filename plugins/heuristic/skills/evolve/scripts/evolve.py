@@ -29,6 +29,7 @@ from memory import (
     set_training_visibility,
     training_evidence,
     training_invalidated,
+    training_protocol,
 )
 
 START = TOOLS["start"][1]["properties"]
@@ -332,13 +333,14 @@ def initialize(args):
     return state
 
 
-def training_plan(spec, state, options):
+def training_plan(spec, state, options, *, numeric_floor=False):
     # Preserve existing single-measurement cohorts exactly.
     protocol = [spec["protocol"], state["judge"], spec["timeout"]]
     plan = {k: v for k, v in spec.items() if k in PLAN}
     if spec.get("repeats", 1) > 1:
         if state.get("measurement_rule") == PAIRED_RULE:
-            protocol.extend([PAIRED_RULE, spec["repeats"], policy.numeric_key(state["effective_min_gain"])])
+            floor = state["effective_min_gain"]
+            protocol.extend([PAIRED_RULE, spec["repeats"], floor if numeric_floor else policy.numeric_key(floor)])
         else:
             protocol.extend(["median-range-v1", spec["repeats"]])
             plan["min_gain"] = state["effective_min_gain"]
@@ -352,6 +354,34 @@ def trial_evidence(state: dict, fingerprint: str) -> str:
         feedback = state["pending"].get("feedback", {})
         evidence += " batch=" + hashlib.sha256(encode(feedback).encode()).hexdigest()
     return evidence
+
+
+def training_gate(spec: dict, state: dict, result: dict) -> policy.RepeatGate | None:
+    if state.get("measurement_rule") == PAIRED_RULE and "error" not in result and all(result["checks"].values()):
+        return repeat_gate(spec, state, state["best"], result)
+    return None
+
+
+def matches_early_batch(spec: dict, state: dict, event: dict, feedback: dict, fingerprint: str) -> bool:
+    """The first paired format had no digest. Recompute its decision from local readings."""
+    if event["evidence"] != f"train sha256={fingerprint}":
+        return False
+    request = event["input"]
+    if "error" in feedback:
+        return event["status"] == "inconclusive" and request.get("lesson") == feedback["error"]
+    samples = feedback.get("samples", [])
+    if not isinstance(samples, list) or len(samples) != spec["repeats"] or feedback.get("measurements") != len(samples):
+        return False
+    if median(samples) != feedback.get("value") or any(feedback.get(k) != request.get(k) for k in ("value", "checks")):
+        return False
+    gate = training_gate(spec, state, feedback)
+    status, reasons, _ = policy.evaluate(spec, state["best"]["value"], request, repeats=gate)
+    threshold = float(gate.minimum) if gate else None
+    return (
+        status == event["status"]
+        and set(reasons) == set(event["reasons"])
+        and threshold == event.get("effective_min_gain")
+    )
 
 
 def remaining(spec: dict, state: dict) -> int:
@@ -405,6 +435,13 @@ def trial(args, spec, state, option, code):
         "baseline": best["value"],
         "baseline_evidence": evidence,
     }
+    early_batch = False
+    if pending is not None and state.get("measurement_rule") == PAIRED_RULE:
+        # Only retry a numeric-floor plan if this exact ledger row already used it.
+        old_protocol = training_plan(spec, state, [option], numeric_floor=True)["protocol"]
+        if training_protocol(args.db, identity) == old_protocol:
+            plan["protocol"] = old_protocol
+            early_batch = True
     opened = execute("start", plan, args.db, defer_keep=True)
     feedback = state.get("pending", {}).get("feedback", {})
     if opened["replayed"] and opened["state"]["status"] != "active":
@@ -413,10 +450,10 @@ def trial(args, spec, state, option, code):
         if opened["state"]["status"] != "budget_spent":
             raise ValueError("Run ID already used. Inspect the run with resume.")
         event = execute("resume", identity, args.db, expected_baseline_evidence=evidence)["trials"][0]
-        if state.get("measurement_rule") == PAIRED_RULE and (
-            not feedback or event["evidence"] != trial_evidence(state, fingerprint)
-        ):
-            raise ValueError("Restore the matching training checkpoint before resuming this lab.")
+        if state.get("measurement_rule") == PAIRED_RULE:
+            matches = bool(feedback) and event["evidence"] == trial_evidence(state, fingerprint)
+            if not matches and not (early_batch and matches_early_batch(spec, state, event, feedback, fingerprint)):
+                raise ValueError("Restore the matching training checkpoint before resuming this lab.")
         result = {"file": source.name, "sha256": fingerprint}
         result.update({k: v for k, v in event["input"].items() if k in ("value", "checks")})
         result.update({k: v for k, v in feedback.items() if k in ("trace", "error", "measurements", "samples")})
@@ -445,9 +482,7 @@ def trial(args, spec, state, option, code):
                 checks=result["checks"],
                 lesson=f"Training {best['value']} -> {result['value']}. {option['plan']}"[:240],
             )
-        gate = None
-        if state.get("measurement_rule") == PAIRED_RULE and "error" not in result and all(result["checks"].values()):
-            gate = repeat_gate(spec, state, best, result)
+        gate = training_gate(spec, state, result)
         recorded = execute(
             "record", request, args.db, defer_keep=True, expected_baseline_evidence=evidence, repeats=gate
         )

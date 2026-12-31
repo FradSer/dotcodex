@@ -11,7 +11,7 @@ codex plugin marketplace add "$PWD"
 codex plugin add heuristic@frad-dotcodex
 ```
 
-Start a fresh local Codex session. Open `/hooks` in the CLI or **Settings → Hooks** on desktop. Review and trust the five [hook events](hooks/hooks.json) to enable Observe, automatic continuation and reuse hints. Version 1.3.21 compares paired measurements in new repeated runs. Previously created labs retain their original rule. Updates to those commands or scripts can require another review. The skills and automatic runner work without hooks. Local plugins, hooks and data do not automatically sync to cloud tasks.
+Start a fresh local Codex session. Open `/hooks` in the CLI or **Settings → Hooks** on desktop. Review and trust the five [hook events](hooks/hooks.json) to enable Observe, automatic continuation and reuse hints. Version 1.3.22 compares paired measurements in new repeated runs. Previously created labs retain their original rule. Updates to those commands or scripts can require another review. The skills and automatic runner work without hooks. Local plugins, hooks and data do not automatically sync to cloud tasks.
 
 ## Observe ordinary development
 
@@ -98,7 +98,7 @@ For more variable gains the runner applies these checks.
 
 The top-level `effective_min_gain` retains the larger of the requested minimum and initial baseline range for compatibility. Read the per-trial and validation `effective_min_gain` for the applied thresholds. A failed pairing check can still block a gain above that threshold. Existing labs without a rule identifier keep their original full-range policy and separate ranking history. These rules are heuristics. Independent jitter can still hide a real gain or allow a false promotion.
 
-Inspect `budget.charged` for reserved training slots and `measurements` for attempts per batch. Each batch yields one decision. An incomplete batch is inconclusive and its slots stay spent. Retry through Evolve. A scalar Decide `record` cannot complete a lab trial. New paired runs match the saved batch to the ledger by digest before replaying a committed decision. If interrupted during measurement, the runner counts the pending attempt and discards the partial score. Training samples stay in the lab. The runner retains only aggregate validation results and excludes incompatible repeat policies from ranking. Equivalent numeric minimums such as `0` and `0.0` share history.
+Inspect `budget.charged` for reserved training slots and `measurements` for attempts per batch. Each batch yields one decision. An incomplete batch is inconclusive and its slots stay spent. Retry through Evolve. A scalar Decide `record` cannot complete a lab trial. New paired runs match the saved batch to the ledger by digest before replaying a committed decision. Interrupted labs from the initial paired preview retain the exact ledger plan for that step. If a committed batch predates digests, the runner checks its saved readings and recomputes the decision before resuming. The earlier ranking cohort stays separate. If interrupted during measurement, the runner counts the pending attempt and discards the partial score. Training samples stay in the lab. The runner retains only aggregate validation results and excludes incompatible repeat policies from ranking. Equivalent numeric minimums such as `0` and `0.0` share history.
 
 ### How automatic continuation works
 

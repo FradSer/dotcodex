@@ -281,6 +281,7 @@ Feature: Heuristic decision support
     And a scalar Decide record cannot complete that trial
     But quoting its evidence in a separate Decide plan does not transfer ownership
     And replay requires a saved batch consistent with the committed decision
+    And pending batches from the first paired format resume without a second measurement
     And equivalent numeric minimums share ranking history
     When paired validation compares the finalist to the original
     Then the finalist runs first so a first-batch penalty alone cannot earn a promotion

@@ -539,6 +539,56 @@ print(json""",
         self.assertEqual(len((self.root / "calls").read_text().splitlines()), 6)
         self.assertEqual(self.memory("recall", {"space": "store"})["recent"], [])
 
+    def test_paired_preview_resume_preserves_committed_and_pending_batches(self):
+        for phase in ("before", "after", "inconsistent"):
+            with self.subTest(phase=phase):
+                self.repeated_setup(max_trials=6, run=phase)
+                self.lab = self.root / phase
+                snapshot = self.init()
+                code = "def score(split): return [1.3, 1.1, 1.2]"
+                row = self.trial("fast", code)["trials"][0]
+                option = json.loads((self.root / "option.json").read_text())
+                feedback = {k: row[k] for k in ("value", "checks", "samples", "trace", "measurements")}
+                snapshot["pending"] = dict(option=option, file=row["file"], sha256=row["sha256"], feedback=feedback)
+
+                # Restore the initial paired format with a numeric protocol floor and no batch digest.
+                bits = [
+                    self.spec["protocol"],
+                    snapshot["judge"],
+                    3,
+                    "median-paired-v2",
+                    3,
+                    snapshot["effective_min_gain"],
+                ]
+                previous = hashlib.sha256(json.dumps(bits, separators=(",", ":")).encode()).hexdigest()
+                with closing(sqlite3.connect(self.db)) as db, db:
+                    plan = json.loads(db.execute("SELECT plan FROM runs WHERE run=?", (row["run"],)).fetchone()[0])
+                    plan["protocol"] = previous
+                    db.execute("UPDATE runs SET plan=? WHERE run=?", (json.dumps(plan), row["run"]))
+                    if phase == "before":
+                        db.execute("DELETE FROM trials WHERE run=?", (row["run"],))
+                        db.execute("UPDATE runs SET state=initial,excluded=0 WHERE run=?", (row["run"],))
+                        snapshot["pending"]["feedback"] = {"error": "InterruptedMeasurement", "measurements": 1}
+                    else:
+                        record = db.execute("SELECT observation FROM trials WHERE run=?", (row["run"],)).fetchone()[0]
+                        event = json.loads(record)
+                        event["input"]["evidence"] = event["evidence"] = "train sha256=" + row["sha256"]
+                        db.execute("UPDATE trials SET observation=? WHERE run=?", (json.dumps(event), row["run"]))
+                        if phase == "inconsistent":
+                            feedback["samples"] = [1.1, 1.2, 1.3]
+                (self.lab / "state.json").write_text(json.dumps(snapshot))
+                calls = (self.root / "calls").read_bytes()
+                if phase == "inconsistent":
+                    self.assertIn("checkpoint", self.trial("fast", code, success=False))
+                    self.assertIn("pending", self.command("status"))
+                else:
+                    recovered = self.trial("fast", code)
+                    self.assertEqual(len(recovered["trials"]), 1)
+                    self.assertEqual(recovered["trials"][0]["status"], "inconclusive" if phase == "before" else "keep")
+                    self.assertEqual(recovered["budget"]["charged"], 3)
+                    self.assertNotIn("holdout", recovered)
+                self.assertEqual((self.root / "calls").read_bytes(), calls)
+
     def test_paired_validation_reverses_first_batch_bias(self):
         self.repeated_setup(max_trials=3, direction="min")
         # Both implementations have the same underlying cost. Only the first batch is cold.
