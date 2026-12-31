@@ -14,6 +14,7 @@ from decimal import Decimal
 from pathlib import Path
 from statistics import median
 from tempfile import NamedTemporaryFile, TemporaryDirectory
+from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "decide/scripts"))
@@ -31,6 +32,7 @@ from memory import (
 )
 
 START = TOOLS["start"][1]["properties"]
+PAIRED_RULE = "median-paired-v2"
 SPEC = obj(
     {
         **{k: v for k, v in PLAN.items() if k not in ("options", "limit", "weights")},
@@ -88,6 +90,8 @@ def path_hash(lab):
 
 
 def verify(lab, state):
+    if "measurement_rule" in state and state["measurement_rule"] != PAIRED_RULE:
+        raise ValueError("Unknown repeated measurement rule. Use the original runner.")
     if "lab" in state and state["lab"] != path_hash(lab):
         raise ValueError("Use the original lab directory for this experiment.")
     if digest(lab / "judge.py") != state["judge"] or digest(lab / "spec.json") != state["spec"]:
@@ -170,6 +174,68 @@ def noise_floor(minimum: float, baseline: dict) -> float:
     return max(minimum, float(spread))
 
 
+class PairedBatch(NamedTuple):
+    reference: Decimal
+    shared: Decimal
+    changes: list[Decimal]
+
+    @property
+    def floor(self) -> Decimal:
+        # Variation beyond the reference range earns no additional credit.
+        return self.reference - self.shared / 2
+
+    @property
+    def variation(self) -> Decimal:
+        return max(self.changes) - min(self.changes)
+
+
+def paired_batch(before: dict, after: dict, sign: int) -> PairedBatch:
+    a = [Decimal(str(v)) for v in before["samples"]]
+    b = [Decimal(str(v)) for v in after["samples"]]
+    changes = [sign * (y - x) for x, y in zip(a, b, strict=True)]
+    reference = max(a) - min(a)
+    return PairedBatch(reference, min(reference, max(b) - min(b)), changes)
+
+
+def repeat_gate(spec: dict, state: dict, before: dict, after: dict, *, validation: bool = False) -> policy.RepeatGate:
+    """Compare like-indexed readings before removing the reserved samples."""
+    sign = 1 if spec["direction"] == "max" else -1
+    requested = Decimal(str(spec.get("min_gain", 0)))
+    batch = paired_batch(before, after, sign)
+    changes = batch.changes
+    confirmed = True
+    full = Decimal(str(state["effective_min_gain"]))
+    floor = max(batch.floor, full / 2)
+    if validation:
+        # The finalist may be several edits away from the original program.
+        original, selected = state["baseline"], state["best"]
+        training = paired_batch(original, selected, sign)
+        changes = training.changes + changes
+        floor = max(floor, training.floor)
+        full = max(training.reference, batch.reference)
+        gain = sign * (Decimal(str(selected["value"])) - Decimal(str(original["value"])))
+        # Extra variation in one split cannot make up for missing variation in
+        # the other. Discount the full ranges only with enough shared spread.
+        quieter = 4 * (training.shared + batch.shared) < 3 * (training.reference + batch.reference)
+        confirmed = gain >= training.floor and (not quieter or gain >= training.reference)
+        # Both gains must cover their own paired variation or one must cover
+        # the widest baseline range.
+        if quieter or (gain < full and gain < training.variation):
+            floor = max(floor, full)
+        elif gain < full:
+            floor = max(floor, min(full, batch.variation))
+    # Stable paired changes cancel case variation. Check the entire set of
+    # gains again at validation, including the training pairs.
+    weakest = min(changes)
+    margin = 4 * (max(changes) - weakest)
+    if weakest <= 0:
+        return policy.RepeatGate(max(requested, full), False)
+    if weakest >= margin:
+        floor = min(floor, margin)
+        confirmed = True
+    return policy.RepeatGate(max(requested, floor), confirmed)
+
+
 def assignment() -> dict | None:
     session = os.environ.get("CODEX_THREAD_ID")
     if session and (marker := active_experiment(session)).is_file():
@@ -250,6 +316,7 @@ def initialize(args):
         state.update(baseline=result, best=result)
         if repeats > 1:
             state["budget"] = {"limit": spec["max_trials"], "repeats": repeats, "charged": 0}
+            state["measurement_rule"] = PAIRED_RULE
             state["effective_min_gain"] = noise_floor(spec.get("min_gain", 0), result)
             validate(PLAN["min_gain"], state["effective_min_gain"], "baseline noise floor")
         verify(stage, state)
@@ -270,8 +337,11 @@ def training_plan(spec, state, options):
     protocol = [spec["protocol"], state["judge"], spec["timeout"]]
     plan = {k: v for k, v in spec.items() if k in PLAN}
     if spec.get("repeats", 1) > 1:
-        protocol.extend(["median-range-v1", spec["repeats"]])
-        plan["min_gain"] = state["effective_min_gain"]
+        if state.get("measurement_rule") == PAIRED_RULE:
+            protocol.extend([PAIRED_RULE, spec["repeats"], state["effective_min_gain"]])
+        else:
+            protocol.extend(["median-range-v1", spec["repeats"]])
+            plan["min_gain"] = state["effective_min_gain"]
     return {**plan, "protocol": hashlib.sha256(encode(protocol).encode()).hexdigest(), "options": options}
 
 
@@ -362,7 +432,15 @@ def trial(args, spec, state, option, code):
                 checks=result["checks"],
                 lesson=f"Training {best['value']} -> {result['value']}. {option['plan']}"[:240],
             )
-        event = execute("record", request, args.db, defer_keep=True, expected_baseline_evidence=evidence)["trial"]
+        gate = None
+        if state.get("measurement_rule") == PAIRED_RULE and "error" not in result and all(result["checks"].values()):
+            gate = repeat_gate(spec, state, best, result)
+        recorded = execute(
+            "record", request, args.db, defer_keep=True, expected_baseline_evidence=evidence, repeats=gate
+        )
+        event = recorded["trial"]
+    if "effective_min_gain" in event:
+        result["effective_min_gain"] = event["effective_min_gain"]
     state.pop("pending", None)
     state["trials"].append(
         {
@@ -410,6 +488,8 @@ def propose(args, spec, state):
     }
     if repeats > 1:
         context.update(repeats=repeats, effective_min_gain=state["effective_min_gain"])
+        if state.get("measurement_rule") == PAIRED_RULE:
+            context.update(measurement_rule=PAIRED_RULE, min_gain=spec.get("min_gain", 0))
     try:
         reply = subprocess.run(
             [sys.executable, "-I", "-B", str(lab / "propose.py")],
@@ -467,7 +547,12 @@ def compare(lab, spec, state, winner, split):
     before = measure(lab, spec, lab / state["baseline"]["file"], split, seeds)
     after = measure(lab, spec, winner, split, seeds)
     result = {"baseline": before, "candidate": after}
-    if repeats > 1 and "error" not in before:
+    gate = None
+    if state.get("measurement_rule") == PAIRED_RULE:
+        if all("error" not in item and all(item["checks"].values()) for item in (before, after)):
+            gate = repeat_gate(spec, state, before, after, validation=True)
+            result["effective_min_gain"] = float(gate.minimum)
+    elif repeats > 1 and "error" not in before:
         floor = noise_floor(state["effective_min_gain"], before)
         spec = {**spec, "min_gain": floor}
         result["effective_min_gain"] = floor
@@ -480,7 +565,7 @@ def compare(lab, spec, state, winner, split):
         raise ValueError("Winner changed during validation.")
     if "error" in before or "error" in after or not all(before["checks"].values()):
         return False, result
-    status, reasons, _ = policy.evaluate(spec, before["value"], {**after, "outcome": "measured"})
+    status, reasons, _ = policy.evaluate(spec, before["value"], {**after, "outcome": "measured"}, repeats=gate)
     return status == "keep", {**result, "reasons": reasons}
 
 

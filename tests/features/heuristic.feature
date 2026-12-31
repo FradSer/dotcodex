@@ -164,17 +164,26 @@ Feature: Heuristic decision support
     Given a frozen odd repeat count and a budget of candidate training executions
     When Evolve measures the baseline and each proposed program
     Then it compares medians and requires every guard on every measurement
-    And the minimum gain is at least the original baseline range and the requested minimum
+    And every matched reading must improve and the median must meet the requested minimum
     And each proposal reserves a full batch against the budget but creates one ledger entry
     And a missing measurement is inconclusive and a retry cannot spend that batch twice
     And only compatible measurement protocols contribute to strategy ranking
     But single measurements still accept any strict gain unless a minimum was specified
 
+  Scenario: Preserve a small repeatable change across varied cases
+    Given every case becomes cheaper by the same amount below the original range
+    When the same gain repeats on fresh paired cases
+    Then the gain can pass without more measurements or a lower user minimum
+    But a tie or reversal at any index blocks the change even if the median improves
+    And labs created with the original range rule keep that rule and separate history
+
   Scenario: Validate repeated measurements without tuning on the reserved split
     Given repeated training produced a provisional winner
     When training closes with less than one batch remaining or reaches its target
     Then one sealed comparison pairs the original and export on matching fresh seeds
-    And a noisier comparison baseline can raise the required gain but cannot lower it
+    And variable gains must clear the noise threshold and cover paired variation on both splits or the widest baseline range on one
+    And a large drop in candidate variation preserves both original range thresholds
+    But one unusually large win cannot veto an otherwise unanimous gain that clears the original thresholds
     And reserved samples and traces stay out of the search and the decision ledger
     And recheck applies the same rule on training data only
 

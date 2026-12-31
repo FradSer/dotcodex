@@ -2,6 +2,7 @@
 
 from decimal import Decimal
 from math import fsum
+from typing import NamedTuple
 
 from contract import WEIGHTS
 
@@ -102,7 +103,14 @@ def reached(plan, value):
     return value <= plan["target"] if plan["direction"] == "min" else value >= plan["target"]
 
 
-def evaluate(plan, best, request):
+class RepeatGate(NamedTuple):
+    """Additional requirements from the local runner. Never supplied by an MCP caller."""
+
+    minimum: Decimal
+    consistent: bool
+
+
+def evaluate(plan, best, request, *, repeats: RepeatGate | None = None):
     """Compute status internally. An agent cannot directly declare a keep."""
     kind = request["outcome"]
     if kind != "measured":
@@ -122,8 +130,13 @@ def evaluate(plan, best, request):
     reasons = [f"failed:{g}" for g, passed in checks.items() if not passed]
     if "limit" in plan and request["cost"] > plan["limit"]:
         reasons.append("actual_cost_exceeds_limit")
+    minimum = Decimal(str(plan.get("min_gain", 0)))
+    if repeats is not None:
+        minimum = max(minimum, repeats.minimum)
     if gain <= 0:
         reasons.append("no_improvement")
-    elif gain < Decimal(str(plan.get("min_gain", 0))):
+    elif gain < minimum:
         reasons.append("below_min_gain")
+    elif repeats is not None and not repeats.consistent:
+        reasons.append("inconsistent_pairs")
     return ("discard" if reasons else "keep"), reasons, float(gain)

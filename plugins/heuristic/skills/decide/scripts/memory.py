@@ -224,7 +224,7 @@ def start(db, plan, row, now):
     return {"state": state, "replayed": False}
 
 
-def record(db, request, row, state, now, *, defer_keep=False):
+def record(db, request, row, state, now, *, defer_keep=False, repeats=None):
     identity = (state["space"], state["run"], request["step"])
     old = db.execute("SELECT observation FROM trials WHERE space=? AND run=? AND step=?", identity).fetchone()
     if old:
@@ -241,7 +241,7 @@ def record(db, request, row, state, now, *, defer_keep=False):
     if strategy != state["recommended"] and not request.get("override"):
         raise ValueError("Give an override reason to try a different strategy")
     plan = json.loads(row["plan"])
-    status, reasons, gain = policy.evaluate(plan, state["best"], request)
+    status, reasons, gain = policy.evaluate(plan, state["best"], request, repeats=repeats)
     event = {
         "input": request,
         "strategy": strategy,
@@ -255,6 +255,8 @@ def record(db, request, row, state, now, *, defer_keep=False):
         "recommendation": state["recommended"],
         "prediction": prediction,
     }
+    if repeats is not None:
+        event["effective_min_gain"] = float(repeats.minimum)
     if "lesson" in request:
         event["lesson"] = request["lesson"]
     db.execute(
@@ -287,7 +289,9 @@ def finish(db, request, state, now):
     return {"state": state}
 
 
-def execute(name, request, path=DEFAULT_DB, clock=time.time, *, defer_keep=False, expected_baseline_evidence=None):
+def execute(
+    name, request, path=DEFAULT_DB, clock=time.time, *, defer_keep=False, expected_baseline_evidence=None, repeats=None
+):
     check_request(name, request)
     with connection(path, name not in READ_ONLY) as db:
         now = clock()
@@ -311,7 +315,7 @@ def execute(name, request, path=DEFAULT_DB, clock=time.time, *, defer_keep=False
             return details(db, row)
         state = json.loads(row["state"])
         if name == "record":
-            return record(db, request, row, state, now, defer_keep=defer_keep)
+            return record(db, request, row, state, now, defer_keep=defer_keep, repeats=repeats)
         return finish(db, request, state, now)
 
 
