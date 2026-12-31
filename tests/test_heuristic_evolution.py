@@ -20,6 +20,33 @@ import json, sys, runpy
 value = runpy.run_path(sys.argv[1])["score"](sys.argv[2])
 print(json.dumps({"value":value, "checks":{"bounds":value <= 10}, "trace":"check bounds"}))
 """
+SHARED_FIXTURES_JUDGE = """
+import json, runpy, sys
+from pathlib import Path
+
+REGRESSIONS = ((1, 2), (2, 5))
+
+def build(phase):
+    rows = list(REGRESSIONS)
+    if phase == "train":
+        seed = 7
+    else:
+        seed = 11
+    for n in range(2):
+        rows.append((seed, n))
+    return rows
+
+def measure(score, phase):
+    batch = build(phase)
+    total = 0
+    for row in batch:
+        total += score(phase)
+    mean = total / float(len(batch))
+    return {"value": round(mean, 6), "checks": {"bounds": all(x < y for x, y in REGRESSIONS)}}
+
+Path("ran").touch()
+print(json.dumps(measure(runpy.run_path(sys.argv[1])["score"], sys.argv[2])))
+"""
 REPEATED_JUDGE = """
 import json, os, runpy, sys
 from pathlib import Path
@@ -1188,6 +1215,49 @@ value = runpy""",
         judge = SELECT_CASES_JUDGE.replace("cases = train_cases", "cases = train_cases\n        case = 3")
         self.write("judge.py", judge)
         self.init()
+
+    def test_score_shared_fixtures_cannot_enter_both_averages(self):
+        self.write("spec.json", self.spec)
+        self.write("judge.py", SHARED_FIXTURES_JUDGE)
+        error = self.command("init", "spec.json", "baseline.py", "judge.py", success=False)
+        self.assertIn("shared", error)
+        self.assertIn("unscored", error)
+        self.assertFalse(self.lab.exists())
+        self.assertFalse((self.root / "ran").exists())
+
+    def test_score_shared_guards_and_filtered_inputs_remain_valid(self):
+        for index, source in enumerate(
+            (
+                SHARED_FIXTURES_JUDGE.replace("return rows", "return rows[len(REGRESSIONS):]"),
+                SHARED_FIXTURES_JUDGE.replace("rows = list(REGRESSIONS)", "rows = []"),
+                SHARED_FIXTURES_JUDGE.replace("return rows", "del rows[:len(REGRESSIONS)]\n    return rows"),
+                SHARED_FIXTURES_JUDGE.replace("total / float(len(batch))", "score(phase)"),
+                SHARED_FIXTURES_JUDGE.replace("batch = build(phase)", "batch = build(phase)[len(REGRESSIONS):]"),
+                SHARED_FIXTURES_JUDGE.replace("seed = 11", "return [(9, 12)]"),
+                SHARED_FIXTURES_JUDGE.replace(
+                    "total += score(phase)",
+                    "if row in REGRESSIONS:\n            continue\n        total += score(phase)",
+                ).replace("float(len(batch))", "(len(batch) - len(REGRESSIONS))"),
+                SHARED_FIXTURES_JUDGE.replace(
+                    "batch = build(phase)", "build = lambda split: [(split, 7)]\n    batch = build(phase)"
+                ),
+                SHARED_FIXTURES_JUDGE.replace(
+                    "def build(phase):",
+                    'if sys.argv[2] == "holdout":\n    REGRESSIONS = ((3, 8),)\n\ndef build(phase):',
+                ),
+            )
+        ):
+            with self.subTest(index=index):
+                self.lab = self.root / f"valid-{index}"
+                self.write("judge.py", source)
+                self.assertEqual(self.init()["status"], "active")
+
+    def test_score_protocol_diagnostic_states_the_limit_before_setup(self):
+        self.write("spec.json", dict(self.spec, protocol="x" * 81))
+        error = self.command("init", "spec.json", "baseline.py", "judge.py", success=False)
+        self.assertIn("protocol", error)
+        self.assertIn("80 characters", error)
+        self.assertFalse(self.lab.exists())
 
     def test_nested_trace_targets_cannot_overwrite_guard_names(self):
         judge = SELECT_CASES_JUDGE.replace(

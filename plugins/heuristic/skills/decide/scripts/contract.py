@@ -163,8 +163,9 @@ def validate(schema, data, path="input"):
         for i, value in enumerate(data):
             validate(schema["items"], value, f"{path}[{i}]")
     elif kind == "string":
-        if not isinstance(data, str) or not data.strip() or len(data) > schema.get("maxLength", 100):
-            raise ValueError(f"{path} must be a nonblank, short string")
+        limit = schema.get("maxLength", 100)
+        if not isinstance(data, str) or not data.strip() or len(data) > limit:
+            raise ValueError(f"{path} must be a nonblank string of at most {limit} characters")
         if "enum" in schema and data not in schema["enum"]:
             raise ValueError(f"{path} must be one of {schema['enum']}")
         if "pattern" in schema and not re.fullmatch(schema["pattern"], data):

@@ -11,7 +11,7 @@ codex plugin marketplace add "$PWD"
 codex plugin add heuristic@frad-dotcodex
 ```
 
-Start a fresh local Codex session. Open `/hooks` in the CLI or **Settings → Hooks** on desktop. Review and trust the five [hook events](hooks/hooks.json) to enable Observe, automatic continuation and reuse hints. Version 1.3.22 compares paired measurements in new repeated runs. Previously created labs retain their original rule. Updates to those commands or scripts can require another review. The skills and automatic runner work without hooks. Local plugins, hooks and data do not automatically sync to cloud tasks.
+Start a fresh local Codex session. Open `/hooks` in the CLI or **Settings → Hooks** on desktop. Review and trust the five [hook events](hooks/hooks.json) to enable Observe, automatic continuation and reuse hints. Version 1.3.23 compares paired measurements in new repeated runs. Previously created labs retain their original rule. Updates to those commands or scripts can require another review. The skills and automatic runner work without hooks. Local plugins, hooks and data do not automatically sync to cloud tasks.
 
 ## Observe ordinary development
 
@@ -78,6 +78,8 @@ Both `auto` and `trial` save the selected edit and its measurement before record
 If the proposal script fails before selecting an edit, the error reports the remaining budget. Check `status` and retry a transient interruption with `auto` once. For a persistent failure in an active lab with no pending step, Codex can continue with `trial OPTION SOURCE` in that lab. The generator stays frozen. The existing ledger, guards, trial limit and single reserved comparison still apply.
 
 For randomized judges, fix the generator in advance and read `HEURISTIC_HOLDOUT_SEED` only on the reserved split. After sealing, the runner draws a fresh seed for each pair of original and export measurements. Training and recheck receive no reserved seed. The judge is responsible for keeping the splits disjoint.
+
+Keep scored inputs disjoint across training and validation, including boundary cases. Use shared regression fixtures only as pass/fail checks. Different random seeds alone cannot ensure separation. During setup the runner catches a common source of overlap in Python judges when a builder copies fixed input rows, adds cases and returns the combined list for averaging. Static checks cannot establish independence for arbitrary code. Verify the input partitions separately.
 
 ### Measure a noisy metric
 

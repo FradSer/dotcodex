@@ -182,6 +182,8 @@ def start(payload, root, marker, history, token, relative):
                 "benchmarks. Do not compare a prototype to a reference on sample inputs, even in scratch code. "
                 "Inspect generated source statically without invoking it. During setup test only "
                 "the baseline on train. Only the runner may evaluate holdout, even for the baseline. "
+                "For new judges use disjoint scored inputs for train and holdout, including boundary cases. "
+                "Keep shared regression fixtures in unscored checks. Different seeds alone do not ensure disjoint inputs. "
                 "Compute every guard on both splits. Keep correctness independent of training-only traces. "
                 "Respect the user's intent, permissions, budget and stop requests. "
                 "For advice, missing prerequisites or a blocker, skip execution and include 'Heuristic paused' in the reply."

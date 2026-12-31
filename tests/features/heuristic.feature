@@ -194,6 +194,13 @@ Feature: Heuristic decision support
     And only after sealing do the original and the staged export receive the same fresh seed
     And fixed project judges still work without using that seed
 
+  Scenario: Keep repeated regression fixtures out of measured averages
+    Given a judge copies the same fixed cases before appending split-specific inputs
+    When that mixed batch supplies the denominator of the reported average
+    Then setup fails before execution and explains how to separate the scored inputs
+    But independent unscored regression checks on both splits remain valid
+    And validation reports the actual length limit for an oversized protocol ID
+
   Scenario: Apply correctness checks on both splits even when traces are private
     Given a Python judge builds a guard from failures collected only on training data
     When Codex tries to initialize or reuse that protocol

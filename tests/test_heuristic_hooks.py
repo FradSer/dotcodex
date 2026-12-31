@@ -125,6 +125,12 @@ class HeuristicHooks(unittest.TestCase):
         self.send("UserPromptSubmit", prompt="自动优化排序函数")
         self.assertEqual({}, self.send("Stop", last_assistant_message="Heuristic paused — missing fixture"))
 
+    def test_score_setup_requires_separate_scored_inputs(self):
+        result = self.send("UserPromptSubmit", prompt="Automatically optimize the parser and stop after three trials.")
+        context = result["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("disjoint", context)
+        self.assertIn("unscored", context)
+
     def test_automated_budget_includes_correctness_probes_before_setup(self):
         context = self.send("UserPromptSubmit", prompt="请自动优化这个程序，最多三轮。")["hookSpecificOutput"][
             "additionalContext"
