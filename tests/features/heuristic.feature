@@ -19,7 +19,7 @@ Feature: Heuristic decision support
     But a filtered success alone cannot verify a suite or erase its earlier failure
     But writing commands as quoted data or a here-document cannot supply a test result or shadow a real test
     And a trailing command cannot conceal a failed suite or verify edits after a passing suite
-    And checks followed by arbitrary diagnostics require matching source fingerprints before and after the same tool call
+    And every suite needs matching source and configuration fingerprints before and after the same tool call and at Stop
     And a fingerprint cannot be reused for a different command or turn
     And printing the exit code, showing Git status or checking Python syntax preserves the test summary
     And a verbose passing suite can renew an earlier passing subset when it lists all of its tests
@@ -50,6 +50,16 @@ Feature: Heuristic decision support
     And the host rejects manual Heuristic trial writes during a passive development turn
     But an explicit Decide request, a read-only tool or another plugin is unaffected
     And no prompt, source body, raw test output or guessed score is stored
+
+  Scenario: Keep test results tied to the code that ran
+    Given two suites run in parallel on the same revision
+    When one passes and the other fails
+    Then both results survive and Stop reports the failure once
+    And a late result cannot reopen a stopped or replaced turn
+    But a pass from an unpaired hook or a test that loaded old code cannot verify the new code
+    And editing a test input such as settings.json invalidates the pass without recording the configuration
+    And a nested Git working copy cannot grade the enclosing project through a command, working directory or test path
+    And a passing unittest summary with handled error logs remains a pass
 
   Scenario: Compare options without starting an experiment
     Given an explicit request for $heuristic:decide with a set of proposed strategies

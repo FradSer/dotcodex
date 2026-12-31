@@ -1,11 +1,13 @@
 """Route development and evolution turns without executing code or storing prompts."""
 
+import fcntl
 import hashlib
 import json
 import os
 import re
 import sqlite3
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -187,7 +189,6 @@ def deny(reason: str) -> dict:
 
 
 def handle(payload):
-    event = payload.get("hook_event_name")
     session, turn, cwd = (payload.get(k) for k in ("session_id", "turn_id", "cwd"))
     data = os.environ.get("PLUGIN_DATA")
     if not all(isinstance(v, str) and v for v in (session, turn, cwd, data)):
@@ -197,6 +198,16 @@ def handle(payload):
     scope = active_experiment(session)
     history = Path(data) / "exports"
     token = key(session, turn, str(root))
+    # Observe updates the same inode in place until the turn is consumed.
+    # Serialize read, token check and write with Stop and replacement prompts.
+    with marker.open("rb") if marker.is_file() and not marker.is_symlink() else nullcontext() as lock:
+        if lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        return dispatch(payload, root, marker, scope, history, token)
+
+
+def dispatch(payload, root, marker, scope, history, token):
+    event = payload.get("hook_event_name")
     relative = f".heuristic/runs/{token}"
     if event == "UserPromptSubmit":
         if scope.is_file():

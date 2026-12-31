@@ -8,6 +8,7 @@ import sqlite3
 import subprocess
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parents[1] / "plugins/heuristic"
@@ -306,7 +307,9 @@ class HeuristicHooks(unittest.TestCase):
         self.assertEqual({}, self.send("UserPromptSubmit", prompt="stop this run", turn_id="later"))
         self.assertEqual({}, self.send("Stop"))
 
-    def run_suite(self, passed=True, command="python3 -m unittest discover"):
+    def run_suite(self, passed=True, command="python3 -m unittest discover", *, pre=True):
+        if pre:
+            self.send("PreToolUse", tool_name="Bash", tool_input={"command": command})
         result = subprocess.run(
             ["/bin/sh", "-c", command],
             cwd=self.root,
@@ -417,6 +420,85 @@ class HeuristicHooks(unittest.TestCase):
         self.send("Stop")
         self.event.update(turn_id="third")
         self.assertNotIn("verified", str(self.observe()))
+
+    def test_parallel_suites_keep_independent_results_until_stop(self):
+        for index in range(300):
+            (self.root / f"source_{index}.py").write_text("value = 1\n")
+        self.observe()
+        self.change()
+        cases = {}
+        for name in ("failing", "passing", "other"):
+            command = f"python3 -m unittest test_{name}"
+            body = "self.fail()" if name == "failing" else "pass"
+            (self.root / f"test_{name}.py").write_text(
+                f"import unittest\nclass Tests(unittest.TestCase):\n    def test_{name}(self): {body}\n"
+            )
+            cases[name] = dict(tool_name="Bash", tool_use_id=name, tool_input={"command": command})
+        with ThreadPoolExecutor(max_workers=len(cases)) as pool:
+            list(pool.map(lambda call: self.send("PreToolUse", **call), cases.values()))
+        for name, call in cases.items():
+            result = subprocess.run(
+                shlex.split(call["tool_input"]["command"]), cwd=self.root, capture_output=True, text=True, timeout=5
+            )
+            self.assertEqual(result.returncode, int(name == "failing"))
+            call["tool_response"] = result.stderr
+        with ThreadPoolExecutor(max_workers=len(cases)) as pool:
+            list(pool.map(lambda call: self.send("PostToolUse", **call), cases.values()))
+        marker = next(self.data.rglob("*.json"))
+        state = json.loads(marker.read_text())
+        self.assertCountEqual([item[1] for item in state["checks"].values()], ["failed", "passed", "passed"])
+        self.send("Stop")
+        self.send("PostToolUse", **cases["passing"])
+        self.assertFalse(marker.exists())
+        self.event.update(turn_id="next")
+        self.assertIn('"outcome": "failed"', str(self.observe()))
+        self.send("PostToolUse", turn_id="turn", **cases["passing"])
+        self.assertFalse(json.loads(marker.read_text())["checks"])
+
+    def test_standalone_suite_cannot_verify_edits_after_import(self):
+        self.observe()
+        self.change()
+        test = self.root / "test_items.py"
+        test.write_text(
+            test.read_text()
+            + "\nfrom pathlib import Path\nPath('service.py').write_text('def save_item(): return 0')\n"
+        )
+        self.run_suite()
+        self.send("Stop")
+        self.event.update(turn_id="second")
+        self.assertIn('"outcome": "uncertain"', str(self.observe()))
+        self.run_suite(False)
+
+    def test_unpaired_or_pending_suites_cannot_verify_the_turn(self):
+        self.observe()
+        self.change()
+        self.run_suite(pre=False)
+        self.send("Stop")
+        self.event.update(turn_id="second")
+        self.assertIn('"outcome": "uncertain"', str(self.observe()))
+        (self.root / "service.py").write_text("def save_item(): return 1\n")
+        self.run_suite()
+        self.send("PreToolUse", tool_name="Bash", tool_input={"command": "python3 -m unittest test_items"})
+        self.send("Stop")
+        self.event.update(turn_id="third")
+        self.assertIn('"outcome": "uncertain"', str(self.observe()))
+
+    def test_changed_configuration_invalidates_pass_without_storing_input(self):
+        self.observe()
+        self.change()
+        config = self.root / "settings.json"
+        config.write_text('{"value": 1, "label": "PrivateSetting"}')
+        (self.root / "service.py").write_text(
+            "import json, pathlib\ndef save_item(): return json.loads(pathlib.Path('settings.json').read_text())['value']\n"
+        )
+        self.run_suite()
+        config.write_text('{"value": 2, "label": "PrivateSetting"}')
+        self.send("Stop")
+        self.event.update(turn_id="again")
+        self.assertIn('"outcome": "uncertain"', str(self.observe()))
+        self.run_suite(False)
+        self.assertNotIn(b"PrivateSetting", self.db.read_bytes())
+        self.assertNotIn(b"settings.json", self.db.read_bytes())
 
     def test_observe_can_record_a_requested_edit_without_running_tests(self):
         prompts = (
@@ -625,19 +707,18 @@ class HeuristicHooks(unittest.TestCase):
         self.send("PreToolUse", tool_name="Bash", tool_input={"command": command})
         marker = next(self.data.rglob("*.json"))
         self.assertNotIn("PrivateSuffix", marker.read_text())
-        self.run_suite(True, command)
+        self.run_suite(True, command, pre=False)
         self.send("Stop")
         self.event.update(session_id="second")
         self.assertIn('"outcome": "verified"', str(self.observe()))
         edit = command + " && echo '# later edit' >> service.py"
-        self.send("PreToolUse", tool_name="Bash", tool_input={"command": edit})
         self.run_suite(True, edit)
         self.send("Stop")
         self.event.update(session_id="third")
         self.assertIn('"outcome": "uncertain"', str(self.observe()))
         (self.root / "service.py").write_text("def save_item(): return 1  # third\n")
         self.send("PreToolUse", tool_name="Bash", tool_input={"command": command})
-        self.run_suite(True, command.replace("PrivateSuffix", "DifferentSuffix"))
+        self.run_suite(True, command.replace("PrivateSuffix", "DifferentSuffix"), pre=False)
         self.send("Stop")
         with sqlite3.connect(self.db) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM observations").fetchone()[0], 3)
@@ -820,15 +901,16 @@ class HeuristicHooks(unittest.TestCase):
         self.event.update(turn_id="second")
         self.assertNotIn("verified", str(self.observe()))
         self.change()
+        fields = dict(tool_name="Bash", tool_input={"command": "pytest -q 2>&1 | tail -1"})
+        self.send("PreToolUse", **fields)
         self.send(
             "PostToolUse",
-            tool_name="Bash",
-            tool_input={"command": "pytest -q 2>&1 | tail -1"},
+            **fields,
             tool_response="1 passed, 1 error in 0.1s",
         )
         self.send("Stop")
         self.event.update(turn_id="third")
-        self.assertNotIn("verified", str(self.observe()))
+        self.assertIn('"outcome": "failed"', str(self.observe()))
 
     def test_discovery_precaution_follows_verified_edits_without_copying_failures(self):
         self.observe()
@@ -1006,6 +1088,61 @@ class HeuristicHooks(unittest.TestCase):
             hint = str(self.observe())
             self.assertIn('"outcome": "verified"', hint)
             self.assertNotIn("test_other", hint)
+
+    def test_observe_ignores_a_nested_git_worktree(self):
+        self.change()
+        for args in (
+            ["init", "-q"],
+            ["add", "--", "service.py", "test_items.py"],
+            ["-c", "user.name=Test", "-c", "user.email=test@localhost", "commit", "--no-gpg-sign", "-qm", "fixture"],
+            ["worktree", "add", "-qd", "verify", "HEAD"],
+        ):
+            subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True, timeout=5)
+
+        self.observe()
+        (self.root / "service.py").write_text("def save_item(): return 0\n")
+        (self.root / "verify/test_nested.py").write_text(
+            "import unittest\nclass Nested(unittest.TestCase):\n    def test_nested(self): self.fail()\n"
+        )
+        (self.root / "test_local.py").write_text(
+            "import unittest\nclass Local(unittest.TestCase):\n    def test_local(self): pass\n"
+        )
+        for command, workdir in (
+            ("python3 -m unittest test_items -v", "verify"),
+            ("cd verify && python3 -m unittest test_items -v", "."),
+            ("python3 -m unittest discover -s verify -p test_items.py -v", "."),
+            ("python3 -m unittest discover -sverify -p test_items.py -v", "."),
+            ("cd verify && python3 -m unittest test_nested -v; cd .. && python3 -m unittest test_local -v", "."),
+        ):
+            with self.subTest(command=command, workdir=workdir):
+                tool_input = {"command": command, "workdir": workdir}
+                fields = {"tool_name": "Bash", "tool_input": tool_input}
+                self.send("PreToolUse", **fields)
+                result = subprocess.run(
+                    ["/bin/sh", "-c", command], cwd=self.root / workdir, capture_output=True, text=True, timeout=5
+                )
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.send("PostToolUse", **fields, tool_response=result.stdout + result.stderr)
+        self.send("Stop")
+        self.event.update(turn_id="next")
+        hint = str(self.observe())
+        self.assertIn('"outcome": "uncertain"', hint)
+        self.assertNotIn("unittest passed", hint)
+        self.assertNotIn("unittest failed", hint)
+
+    def test_observe_does_not_treat_application_error_logs_as_test_failures(self):
+        self.observe()
+        self.change()
+        suite = self.root / "test_items.py"
+        suite.write_text(
+            "import logging\nlogging.error('Upstream returned 1 error, using fallback')\n" + suite.read_text()
+        )
+        self.run_suite()
+        self.send("Stop")
+        self.event.update(turn_id="next")
+        hint = str(self.observe())
+        self.assertIn('"outcome": "verified"', hint)
+        self.assertNotIn("unittest failed", hint)
 
     def test_observe_feedback_only_qualifies_the_last_observed_turn(self):
         self.observe()
