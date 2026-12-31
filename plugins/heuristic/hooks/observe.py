@@ -249,8 +249,13 @@ def project_path(root: Path, path: Path) -> Path | None:
 def local_directory(root: Path, workdir: str, preceding: list[str]) -> Path | None:
     cwd = root / workdir
     for part in preceding:
-        if not re.match(r"^\s*cd(?:\s|$)", part):
+        move = re.match(r"\s*((?:[({!]\s*|(?:then|do|else|if|builtin|command)\s+)*)(cd|pushd|popd)(?=\s|$)", part)
+        if not move:
             continue
+        # A grouped or conditional change can apply to only part of the shell list.
+        # Attribute tests only when simple, unconditional cd commands locate them.
+        if move[1] or move[2] != "cd":
+            return None
         args = shlex.split(part)
         if len(args) != 2 or args[1] == "-" or any(ch in args[1] for ch in "$~`*?"):
             return None

@@ -1198,6 +1198,42 @@ class HeuristicHooks(unittest.TestCase):
             self.assertIn('"outcome": "verified"', hint)
             self.assertNotIn("test_other", hint)
 
+    def test_subshell_in_a_scratch_copy_cannot_verify_project_code(self):
+        self.observe()
+        self.change()
+        with tempfile.TemporaryDirectory() as other:
+            (Path(other) / "test_other.py").write_text(
+                "import unittest\nclass Tests(unittest.TestCase):\n    def test_other(self): pass\n"
+            )
+            self.run_suite(True, f"(cd '{other}' && python3 -m unittest discover)")
+        self.send("Stop")
+        self.event.update(turn_id="next")
+        hint = str(self.observe())
+        self.assertIn('"outcome": "uncertain"', hint)
+        self.assertNotIn("unittest passed", hint)
+
+    def test_subshell_mutation_failures_do_not_taint_real_project_checks(self):
+        self.observe()
+        self.change()
+        self.run_suite()
+        with tempfile.TemporaryDirectory() as other:
+            (Path(other) / "test_other.py").write_text(
+                "import unittest\nclass Tests(unittest.TestCase):\n    def test_other(self): self.fail()\n"
+            )
+            self.run_suite(
+                False,
+                f"""D='{other}'
+for mutation in a b; do
+    ( cd "$D" && python3 -m unittest discover 2>&1 | grep -E '^(FAIL|Ran|OK)' | head -20 )
+done""",
+            )
+        self.send("Stop")
+        self.event.update(turn_id="next")
+        hint = str(self.observe())
+        self.assertIn('"outcome": "verified"', hint)
+        self.assertNotIn("unittest unknown", hint)
+        self.assertNotIn("test_other", hint)
+
     def test_observe_ignores_a_nested_git_worktree(self):
         self.change()
         for args in (

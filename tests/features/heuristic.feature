@@ -45,6 +45,7 @@ Feature: Heuristic decision support
     But private command names, printed diagnostics and failures outside the project are not learned
     But the new observation does not report that error as its own or reuse obsolete file references
     And Python diagnostic runs count but a separate working copy cannot verify or fail the project
+    And test results from a subshell in a scratch copy cannot replace project results or contribute failures
     And an explicit test path outside the project cannot supply a passing check
     And a passing subset cannot clear a failing suite even if both use the same runner
     And a failure before a later untested edit remains a warning without grading the final code
