@@ -90,6 +90,10 @@ def fingerprints(files):
     return {digest(name.encode())[:24]: value for name, value in files.items()}
 
 
+def revision(files: dict | None) -> str | None:
+    return digest(json.dumps(files, sort_keys=True).encode()) if files is not None else None
+
+
 def recall(root, prompt, files, active):
     matches = []
     for row in recent_observations(DEFAULT_DB, project_key(root)):
@@ -115,7 +119,8 @@ def recall(root, prompt, files, active):
     matches = matches[:3]
     context = (
         "Heuristic Observe is passive. Continue ordinary development with the project's tests. "
-        "Do not start an experiment, read plugin code or call decision tools for this observation. "
+        "Stop saves project evidence automatically. Never call Heuristic tools (including start, record or finish), "
+        "write memory, score the work, read plugin code or run an experiment for this observation. "
     )
     if matches:
         # Keep a link to the original failure only while matching test files evolve.
@@ -151,7 +156,12 @@ def start(root, marker, token, prompt, previous):
     if feedback and previous:
         negative = feedback[1].lower() in ("验收失败", "确认有回归", "verified regression")
         set_feedback(DEFAULT_DB, project_key(root), previous, "regressed" if negative else "confirmed")
-    if not DEVELOPMENT.search(prompt) or DISCUSSION.search(prompt) or prompt.startswith("$"):
+    if (
+        not DEVELOPMENT.search(prompt)
+        or DISCUSSION.search(prompt)
+        or prompt.startswith("$")
+        or re.search(r"heuristic[:\s]+decide(?![a-z])", prompt, re.I)
+    ):
         return {}
     known = []
     files = snapshot(root, known)
@@ -221,11 +231,24 @@ def tested(payload, root, active):
     else:
         return
     final = all(DIAGNOSTIC.fullmatch(part.strip()) for part in parts[index + 1 :] if part.strip())
-    output = payload.get("tool_response")
     workdir = payload["tool_input"].get("workdir") or "."
     local = test_scope(root, workdir, parts[:index], match)
-    if not isinstance(output, str) or not local:
+    if not local:
         return
+    # Pair compound commands by call, directory and command digest. Never save shell text.
+    call = digest(json.dumps([payload.get("tool_use_id"), workdir, command]).encode())
+    if payload["hook_event_name"] == "PreToolUse":
+        if final:
+            return
+        pending = active.setdefault("pending", {})
+        if len(pending) >= 8:
+            pending.pop(next(iter(pending)))
+        pending[call] = revision(snapshot(root))
+        return True
+    before = active.get("pending", {}).pop(call, None)
+    output = payload.get("tool_response")
+    if not isinstance(output, str):
+        return True
     cwd, scope = local
     runner = match[1] or match[2]
     failed = re.search(
@@ -245,7 +268,7 @@ def tested(payload, root, active):
             output,
         )
     )
-    if not final and not failed:
+    if not final and not before and not failed:
         return
     if failed:
         categories = set(ERROR.findall(output)) or {runner + " failed"}
@@ -254,9 +277,10 @@ def tested(payload, root, active):
         locations = re.findall(r"(?m)^(?:FAIL|ERROR): (test_\w{1,60})\b", output)
         categories.update(name for name in locations[:4] if not SENSITIVE.search(name))
         active["failures"] = sorted(set(active["failures"]) | categories)[:16]
-    files = snapshot(root) if final and (passed or failed) else None
+    tested = revision(snapshot(root)) if (final or before) and (passed or failed) else None
+    if not final and before != tested:
+        tested = None
     state = "failed" if failed else "passed" if passed else "unknown"
-    tested = digest(json.dumps(files, sort_keys=True).encode()) if files is not None else None
     active.get("passed_tests", {}).pop(scope, None)
     if runner == "unittest" and unit and tested and state == "passed":
         covered_tests(active, cwd, scope, output, int(unit[1]))
@@ -280,7 +304,7 @@ def finish(root, active, last):
         names = symbols(data)
         names.sort(key=lambda s: symbol_key(name, s) in known)
         refs.append({"path": name, "sha256": files[name], "symbols": names[:12]})
-    current = digest(json.dumps(files, sort_keys=True).encode())
+    current = revision(files)
     checks = {
         (runner, state if tested == current else "unknown") for runner, state, tested in active["checks"].values()
     }

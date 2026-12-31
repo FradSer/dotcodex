@@ -455,6 +455,37 @@ class HeuristicHooks(unittest.TestCase):
         self.event.update(session_id="third")
         self.assertIn('"outcome": "uncertain"', str(self.observe()))
 
+    def test_observe_pairs_real_checks_with_the_same_unchanged_source_snapshot(self):
+        self.observe()
+        self.change()
+        command = (
+            "python3 -m unittest discover -q 2>&1 | tail -3 && "
+            "python3 -c \"from pathlib import Path; print('PrivateSuffix', len(Path('service.py').read_text()))\""
+        )
+        self.send("PreToolUse", tool_name="Bash", tool_input={"command": command})
+        marker = next(self.data.rglob("*.json"))
+        self.assertNotIn("PrivateSuffix", marker.read_text())
+        self.run_suite(True, command)
+        self.send("Stop")
+        self.event.update(session_id="second")
+        self.assertIn('"outcome": "verified"', str(self.observe()))
+        edit = command + " && echo '# later edit' >> service.py"
+        self.send("PreToolUse", tool_name="Bash", tool_input={"command": edit})
+        self.run_suite(True, edit)
+        self.send("Stop")
+        self.event.update(session_id="third")
+        self.assertIn('"outcome": "uncertain"', str(self.observe()))
+        (self.root / "service.py").write_text("def save_item(): return 1  # third\n")
+        self.send("PreToolUse", tool_name="Bash", tool_input={"command": command})
+        self.run_suite(True, command.replace("PrivateSuffix", "DifferentSuffix"))
+        self.send("Stop")
+        with sqlite3.connect(self.db) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM observations").fetchone()[0], 3)
+            last = db.execute("SELECT payload FROM observations ORDER BY id DESC LIMIT 1").fetchone()
+        db.close()
+        self.assertEqual(json.loads(last[0])["outcome"], "uncertain")
+        self.assertNotIn(b"PrivateSuffix", self.db.read_bytes())
+
     def test_observe_does_not_assign_an_earlier_summary_to_an_empty_suite(self):
         self.observe()
         self.change()
@@ -599,6 +630,32 @@ class HeuristicHooks(unittest.TestCase):
         hint = str(self.observe())
         self.assertIn('"outcome": "failed"', hint)
         self.assertIn('"feedback": "confirmed"', hint)
+
+    def test_observe_prevents_manual_trial_writes_without_blocking_explicit_decisions(self):
+        def use(tool):
+            return self.send("PreToolUse", tool_name=tool, tool_input={"evidence": "PrivateEvidence"})
+
+        hint = self.observe()["hookSpecificOutput"]["additionalContext"]
+        for action in ("start", "record", "finish"):
+            tool = "mcp__heuristic__" + action
+            gate = use(tool).get("hookSpecificOutput", {})
+            self.assertEqual(gate.get("permissionDecision"), "deny")
+            self.assertTrue(any(re.fullmatch(group["matcher"], tool) for group in self.hooks["PreToolUse"]))
+            self.assertEqual(gate["hookEventName"], "PreToolUse")
+            self.assertIn("Do not retry", gate["permissionDecisionReason"])
+        self.assertIn("Stop saves", hint)
+        self.assertFalse(self.db.exists())
+        self.assertFalse(any("PrivateEvidence" in f.read_text() for f in self.data.rglob("*.json")))
+        for tool in ("mcp__heuristic__rank", "mcp__other__record", "mcp__heuristic__recording"):
+            self.assertEqual(use(tool), {})
+        self.send("Interrupt")
+        self.assertEqual(use("mcp__heuristic__start"), {})
+        for prompt in (
+            "请使用 $heuristic:decide 比较方案，再实现收藏。",
+            "Use Heuristic Decide and implement the winner.",
+        ):
+            self.assertEqual(self.send("UserPromptSubmit", prompt=prompt), {})
+            self.assertEqual(use("mcp__heuristic__record"), {})
 
     def test_observe_skips_advice_no_changes_interrupt_and_plan(self):
         for prompt in ("请实现一个新功能，只给建议。", "How would you implement tagging?", "你好"):

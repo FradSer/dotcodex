@@ -179,12 +179,28 @@ def handle(payload):
         return start(payload, root, marker, history, token, relative)
     if scope.is_file():
         marker = scope
-    if event not in ("Interrupt", "Stop", "PostToolUse") or not marker.is_file():
+    if event not in ("Interrupt", "Stop", "PreToolUse", "PostToolUse") or not marker.is_file():
         return {}
     active = safe_data(marker)
     if active.get("token") != token:
         return {}
-    if event == "PostToolUse":
+    if event in ("PreToolUse", "PostToolUse"):
+        if (
+            event == "PreToolUse"
+            and "before" in active
+            and payload.get("tool_name")
+            in ("mcp__heuristic__start", "mcp__heuristic__record", "mcp__heuristic__finish")
+        ):
+            return {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": (
+                        "Observe saves project evidence automatically at Stop. Do not retry or write trial records. "
+                        "Finish the requested development work."
+                    ),
+                }
+            }
         if "before" in active and observe.tested(payload, root, active):
             marker.write_text(json.dumps(active))
         return {}

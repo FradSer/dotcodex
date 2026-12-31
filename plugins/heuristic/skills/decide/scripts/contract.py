@@ -77,7 +77,8 @@ TOOLS = {
     ),
     "rank": ("Score proposed strategies using constraints and comparable history. No writes.", obj(PLAN, *NEEDED)),
     "start": (
-        "Freeze a measured baseline, evaluation policy, candidates and trial budget.",
+        "Freeze a measured baseline, evaluation policy, candidates and trial budget for an explicit experiment. "
+        "Never use for passive Observe work.",
         obj(
             {
                 **PLAN,
@@ -96,7 +97,8 @@ TOOLS = {
     ),
     "resume": ("Read a run, pending recommendation, frozen plan and all observations.", obj(RUN, *RUN)),
     "record": (
-        "Record one real trial. Only measured outcomes or attributable crashes teach the engine.",
+        "Record a real trial from an existing start plan. Never log ordinary development or Observe results here. "
+        "Only measured outcomes or attributable crashes teach the engine.",
         obj(
             {
                 **RUN,
@@ -124,7 +126,7 @@ TOOLS = {
         ),
     ),
     "finish": (
-        "Stop a run early, or exclude an entire flawed run from future learning. Retains audit data.",
+        "Stop an existing experimental run early or invalidate its data. Retains the audit. Never use for Observe.",
         obj(
             {
                 **RUN,

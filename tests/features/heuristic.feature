@@ -13,6 +13,8 @@ Feature: Heuristic decision support
     And tests missing or preceding the last change leave the outcome uncertain
     And a test command at the end of a shell script can report a failing then passing suite through tail
     And a trailing command cannot conceal a failed suite or verify edits after a passing suite
+    And checks followed by arbitrary diagnostics require matching source fingerprints before and after the same tool call
+    And a fingerprint cannot be reused for a different command or turn
     And printing the exit code, showing Git status or checking Python syntax preserves the test summary
     And a verbose passing suite can renew an earlier passing subset when it lists all of its tests
     But a passing summary from an earlier suite cannot verify an empty final test run
@@ -26,6 +28,8 @@ Feature: Heuristic decision support
     And a failure before a later untested edit remains a warning without grading the final code
     And explicit feedback can qualify the previous observation in that session
     But positive feedback cannot overwrite a failing or unverified check
+    And the host rejects manual Heuristic trial writes during a passive development turn
+    But an explicit Decide request, a read-only tool or another plugin is unaffected
     And no prompt, source body, raw test output or guessed score is stored
 
   Scenario: Compare options without starting an experiment
