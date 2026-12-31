@@ -21,6 +21,7 @@ calling code unused, including dynamic references and configuration. Style prefe
 and line count alone do not block. A documented limitation is still a finding if it
 violates an accepted requirement, policy or current operating condition.
 End with a verdict and Not checked: unread paths, assumptions and checks not run.
+List these in the required `notChecked` array. Use an empty array for a complete review.
 An empty finding list is not proof that unexamined behavior is correct.
 
 ## Ownership

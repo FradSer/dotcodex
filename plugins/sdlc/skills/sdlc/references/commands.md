@@ -32,11 +32,32 @@ unless a configured review, eval or diagnosis adapter makes one.
   The archive copies task documents without duplicating `REVIEW.md`, and records
   the review policy version and external review/approval references. Use another
   worktree for a new task, or replace summaries explicitly after archiving.
+  Retry an interrupted archive to finish publishing the same task's snapshot.
+- `abort --args '{"reason":"No managed policy is configured"}'` ends the active
+  task before maintain. Supply a single line of up to 240 characters. The engine
+  moves the record, documents and events to `aborted/<record-id>` under the
+  project. The Codex hook reports the reason and waits for the user to request
+  a new task. Neither `abort` nor `turn` needs a working project configuration.
+
+Only one initialization can succeed per worktree. The registry selects the
+active task. A supplied `recordId` must match it. Clear an inherited
+`SDLC_RECORD_ID` when switching tasks. Queued events cannot restore a finished
+task or edit its successor. If an abort stops between moving the
+record and publishing the registry, the next locked task command restores the
+active record. Run `status` to trigger recovery. The guard denies edits until
+it can read the selected state.
 
 The worktree owns no SDLC files. `INTENT.md`, `SPEC.md`, `PLAN.md` and `HANDOFF.md` live under
 `~/.sdlc/projects/<project-id>/tasks/<record-id>/`; `REVIEW.md` is one project-level policy.
 State, receipts, snapshots, events and locks are global. Use `document` to update task Markdown
-through the control plane and `turn` to append host lifecycle events. `~/.sdlc` (or `SDLC_HOME`) stores non-authoritative project/task
+through the control plane and `turn` to append host lifecycle events. Each distinct
+turn event updates the handoff checkpoint and metadata. Prompts append to the full
+intent record. Saving the intent summary retains later prompt quotations.
+Retries keep the latest checkpoint. Codex Stop and Interrupt update a record only
+when it contains the corresponding prompt. Turn events do not snapshot documents
+or rewrite the registry or task state.
+
+`~/.sdlc` (or `SDLC_HOME`) stores non-authoritative project/task
 metadata under `projects/<project-id>/tasks/<record-id>/`: `task.json` records the
 installed method provenance (`name`, `version`, `source`, `digest`), the workspace
 `REVIEW.md` policy digest, artifact digests, and external approval/review/fix
@@ -51,11 +72,15 @@ worktrees live inside another checkout, ignore their container directory in that
 checkout so Git status and source verification exclude those nested repositories.
 Do not share `.sdlc` through a symlink or copy an active state file between tasks.
 Existing subdirectory task files created by older versions remain untouched;
-reconcile their intent and progress into the root artifacts before continuing.
+reconcile their intent and progress into the global record with `document`.
 
 ## Project config
 
-Store the project config in the global project record for local runs. A plan approves its exact digest. Example:
+Store the project config in the global project record for local runs.
+`SDLC_CONFIG_FILE` takes precedence and must name an absolute JSON file outside
+the checkout. CI requires this file or a preconfigured external global project
+record. CI ignores legacy configuration files inside the checkout.
+The approved plan includes the exact configuration digest.
 
 ```json
 {
@@ -73,7 +98,7 @@ Use actual project commands. Each command runs without a shell. An argv may call
 a reviewed script when shell behavior is needed. Commands have a 1..900 second
 limit. Output is bounded. Failed or stale receipts never approve a transition.
 The current Git revision, source contents, config and artifact summaries bind
-verification evidence. Commit before the final check/eval/review cycle. A new
+verification evidence. Commit the source before the final check/eval/review cycle. A new
 commit invalidates evidence. Hook source quotations and lifecycle updates do not
 change the approved intent summary or code digest.
 
@@ -110,9 +135,13 @@ revoked approvals. Role mapping: product-owner for intent/design, engineer for
 plan/staging, code-owner for review, release-manager for production.
 
 The reviewer receives task, digest, required passes and artifact paths. It returns
-`digest`, `passes: ["bugs","security","compliance"]`, `important` (integer) and
-`findings` (array). It runs independently of the author. Zero Important findings
-is required; this result does not replace code owner approval.
+`digest`, `passes: ["bugs","security","compliance"]`, `important` (integer),
+`findings` (array) and `notChecked` (array of nonempty strings). List unread paths,
+assumptions and checks not run. Use an empty array if nothing was omitted.
+The engine requires zero Important findings and separate code owner approval.
+This also applies to saved review receipts. Rerun `review` if an old receipt
+lacks the disclosure. At deploy, first run `rewind --args '{"stage":"review"}'`,
+then `check`, `eval`, `review` and `advance` to renew evidence and approval.
 Release/status/rollback receive task, environment, digest and Git version. Status
 must return `{"healthy":true}` to pass. Diagnosis receives the metric tier,
 baseline, latest value, event and evidence. It returns `{"intent":"# Intent: ..."}`.
@@ -168,9 +197,21 @@ counts and limitations. Retain the current configuration in the treatment arm.
 
 ## Host guards and limits
 
-The default input hooks still capture requests. On managed tasks the host checks
-HANDOFF structure before reporting a normal finish. It reports missing evidence;
-it does not restart an aborted task or infer semantic correctness.
+The Codex hook sends the full workflow and template on the first recorded
+prompt of each session. Later prompts include the task path and a short handoff
+contract. Recording failures are visible to the user and the model.
+`guard` reads state without taking the task lock. With no active task it allows
+both edits and release tools. When state is unreadable or the engine fails, the
+hook denies the call. Active tasks route releases through `deploy`.
+
+The engine uses a kernel lock on `engine.flock`. While held, a temporary
+`engine.lock` link excludes Pi and older exclusive-create writers. After a
+forced stop the next engine command can reclaim its own link. If an older
+Pi recorder reports a busy lock after a crash, run the new engine's `status`
+before retrying. Never delete another writer's lock. The CLI waits for other
+engine processes and reports a foreign lock immediately unless `--lock-wait`
+specifies a timeout in seconds. Codex turn hooks wait up to two seconds.
+
 The full stage engine runs explicitly through the skill/CLI or Pi tool. Host
 write guards cover native edit tools and configured release tools. Shell, alternate
 APIs and disabled hooks require CI checks, managed permissions and service-side
@@ -185,7 +226,8 @@ visible blocked stage, never a synthetic pass.
 Read [the CI workflow example](../assets/agent-evals.yml) when installing continuous
 evaluation. The managed runner's `/managed/sdlc/ci-evaluate` entrypoint can invoke
 `python3 <installed-skill>/scripts/ci_eval.py "$1"`. It runs the same independent
-evaluator without creating or approving a development task. Set `SDLC_EVAL_IMAGE`
+evaluator with the runner's `SDLC_CONFIG_FILE` without creating or approving a
+development task. Set `SDLC_EVAL_IMAGE`
 to the organization's pinned, isolated runner image. Put model credentials only
 in the sandboxed agent runner's secret channel. The example grants read access
 only and does not deploy, post comments or approve a PR. Configure the resulting
@@ -208,9 +250,13 @@ read-only together outside the agent checkout. Set the policy's `approve` argv t
 
 `roles.json` maps each role to authorized GitHub logins. The adapter uses the
 installed `gh` CLI to read PR and review records; it does not post a review or
-change a branch. It requires clean committed artifacts and the exact PR head.
+change a branch. It requires clean committed source at the exact PR head.
+The global documents stay on the machine that runs the engine. Projects that
+version their requirements should identify the authoritative repository files
+and link them to the approved digests in the task record.
 A later review or dismissal supersedes an earlier approval. The author cannot
-supply code-owner or release-manager approval. The administrator owns the role
+supply code-owner or release-manager approval. These roles require a second
+identity with the bundled GitHub adapter. The administrator owns the role
 mapping and decides whether PR reviews satisfy the organization's release policy.
 Use the change system's own verifier when approval requires a change ticket.
 Keep branch protection and service-side release authorization enabled.

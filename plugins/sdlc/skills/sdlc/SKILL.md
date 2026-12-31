@@ -19,6 +19,9 @@ Run the bundled engine to initialize a task and inspect its stage. Create the
 current stage artifact with the [spec](assets/SPEC.md), [plan](assets/PLAN.md) or
 [review policy](assets/REVIEW.md) template when needed. Preserve existing project
 policy. Use `advance` for stage transitions and `rewind` when approved inputs change.
+Use `abort` with a one-line reason when the user wants to end a blocked task.
+The engine preserves its documents and events. Only initialize a replacement
+when the user asks for one. Use `archive` for a task at maintain.
 Do not skip approval, tests or independent evaluation to force a green result.
 Missing service integration is a blocked stage with a concrete next action.
 A question or text-only intent correction does not require a full build pipeline.

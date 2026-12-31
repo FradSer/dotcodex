@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -30,7 +32,14 @@ class NativeHarnessTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="sdlc-native-home-") as disposable:
             # Without SDLC_HOME the engine resolves the real user home; keep the
             # failure mode hermetic when the harness forgets to export it.
-            env = harness.native_environment(fixture, Path(disposable) / "codex-home")
+            overrides = {
+                "SDLC_CONFIG_FILE": "/missing/config",
+                "SDLC_RECORD_ID": "unrelated",
+                "FIXTURE_SECRET": "dummy",
+            }
+            with patch.dict(os.environ, {"PATH": os.environ["PATH"], **overrides}, clear=True):
+                env = harness.native_environment(fixture, Path(disposable) / "codex-home")
+            self.assertFalse(overrides.keys() & env.keys())
             env["HOME"] = disposable
             driver = fixture.base / "pipeline.py"
             driver.write_text(harness.PIPELINE)

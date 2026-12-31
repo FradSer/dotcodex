@@ -15,18 +15,23 @@ def main() -> int:
     parser.add_argument("cwd", type=Path)
     parser.add_argument("--output", type=Path, default=Path("/tmp/sdlc-eval-report.json"))
     args = parser.parse_args()
-    cwd = workspace_root(args.cwd)
-    resolve_context(cwd, {})
-    before = snapshot(cwd)
+    before = None
     try:
-        cases = evaluate(cwd, config(cwd))
+        cwd = workspace_root(args.cwd)
+        resolve_context(cwd, {})
+        managed_config = config(cwd, allow_legacy=False)
+        before = snapshot(cwd, cfg=managed_config)
+        cases = evaluate(cwd, managed_config)
         report = {
-            "passed": all(case["passed"] for case in cases) and before == snapshot(cwd),
+            "passed": all(case["passed"] for case in cases)
+            and before == snapshot(cwd, cfg=config(cwd, allow_legacy=False)),
             "cases": cases,
             "source": before,
         }
     except Exception as error:
-        report = {"passed": False, "error": str(error), "source": before}
+        report = {"passed": False, "error": str(error)}
+        if before is not None:
+            report["source"] = before
     args.output.write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report))
     return 0 if report["passed"] else 1
