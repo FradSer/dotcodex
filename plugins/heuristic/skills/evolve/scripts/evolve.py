@@ -15,7 +15,7 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "decide/scripts"))
 import policy
 from contract import OPTION, PLAN, RUN, TOOLS, array, number, obj, string, validate
-from memory import DEFAULT_DB, active_experiment, encode, execute, set_training_visibility
+from memory import DEFAULT_DB, active_experiment, encode, execute, set_training_visibility, training_evidence
 
 START = TOOLS["start"][1]["properties"]
 SPEC = obj(
@@ -53,13 +53,29 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def write_snapshot(path, value):
+    with NamedTemporaryFile(dir=path.parent, delete=False) as snapshot:
+        temporary = Path(snapshot.name)
+        try:
+            snapshot.write(value)
+            snapshot.flush()
+            os.fsync(snapshot.fileno())
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
 def save(lab, state):
-    with NamedTemporaryFile(mode="w", dir=lab, encoding="utf-8", delete=False) as handle:
-        handle.write(encode(state))
-    Path(handle.name).replace(lab / "state.json")
+    write_snapshot(lab / "state.json", encode(state).encode())
+
+
+def path_hash(lab):
+    return hashlib.sha256(str(lab).encode()).hexdigest()
 
 
 def verify(lab, state):
+    if "lab" in state and state["lab"] != path_hash(lab):
+        raise ValueError("Use the original lab directory for this experiment.")
     if digest(lab / "judge.py") != state["judge"] or digest(lab / "spec.json") != state["spec"]:
         raise ValueError("Evaluation protocol changed. Start a new run.")
     for item in [state["baseline"], state["best"]]:
@@ -97,12 +113,18 @@ def measure(lab, spec, source, split, holdout_seed=None):
     return {"file": source.name, "sha256": fingerprint, **result}
 
 
-def initialize(args):
-    lab = args.lab
+def check_assigned_lab(lab):
     session = os.environ.get("CODEX_THREAD_ID")
     if session and (marker := active_experiment(session)).is_file():
-        if json.loads(marker.read_bytes())["lab"] != hashlib.sha256(str(lab).encode()).hexdigest():
+        if json.loads(marker.read_bytes())["lab"] != path_hash(lab):
             raise ValueError("Use only the assigned lab for this request. Stop if it already finished.")
+
+
+def initialize(args):
+    lab = args.lab
+    check_assigned_lab(lab)
+    if lab.exists():
+        raise ValueError("Lab directory already exists. Preserve its contents.")
     raw = args.spec.read_bytes()
     spec = json.loads(raw)
     validate(SPEC, spec)
@@ -111,30 +133,38 @@ def initialize(args):
     for key in ("guards", "tags"):
         if len(set(spec.get(key, []))) != len(spec.get(key, [])):
             raise ValueError(f"Duplicate {key}")
-    lab.mkdir(mode=0o700, parents=True, exist_ok=False)
-    (lab / ".gitignore").write_text("*\n")
-    (lab / "spec.json").write_bytes(raw)
-    (lab / "judge.py").write_bytes(args.judge.read_bytes())
-    baseline = lab / ("baseline" + args.source.suffix)
-    baseline.write_bytes(args.source.read_bytes())
-    state = {
-        "spec": digest(lab / "spec.json"),
-        "judge": digest(lab / "judge.py"),
-        "db": str(args.db),
-        "status": "active",
-        "trials": [],
+    contents = {
+        ".gitignore": b"*\n",
+        "spec.json": raw,
+        "judge.py": args.judge.read_bytes(),
+        "baseline" + args.source.suffix: args.source.read_bytes(),
     }
     if args.action == "auto":
-        (lab / "propose.py").write_bytes(args.proposer.read_bytes())
-        state["proposer"] = digest(lab / "propose.py")
-    result = measure(lab, spec, baseline, "train")
-    if "error" in result or not all(result["checks"].values()):
-        raise ValueError("No valid passing baseline. Check the judge in a fresh lab.")
-    state.update(baseline=result, best=result)
-    verify(lab, state)
-    if policy.reached(spec, result["value"]):
-        state["status"] = "baseline_met"
-    save(lab, state)
+        contents["propose.py"] = args.proposer.read_bytes()
+    fingerprints = {name: hashlib.sha256(data).hexdigest() for name, data in contents.items()}
+    state = {"spec": fingerprints["spec.json"], "judge": fingerprints["judge.py"], "db": str(args.db), "trials": []}
+    if "propose.py" in fingerprints:
+        state["proposer"] = fingerprints["propose.py"]
+    lab.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Stage beside the lab so the judge and baseline are siblings with the same project parent.
+    with TemporaryDirectory(prefix=".heuristic-setup-", dir=lab.parent) as directory:
+        stage = Path(directory)
+        for name, data in contents.items():
+            write_snapshot(stage / name, data)
+        result = measure(stage, spec, stage / ("baseline" + args.source.suffix), "train")
+        if "error" in result or not all(result["checks"].values()):
+            raise ValueError("No valid passing baseline. Check setup and retry in the assigned lab.")
+        state.update(baseline=result, best=result)
+        verify(stage, state)
+        state.update(
+            lab=path_hash(lab),
+            lab_id=secrets.token_hex(16),
+            status="baseline_met" if policy.reached(spec, result["value"]) else "active",
+        )
+        save(stage, state)
+        if lab.exists():
+            raise ValueError("Lab directory already exists. Preserve its contents.")
+        stage.rename(lab)
     return state
 
 
@@ -158,47 +188,53 @@ def trial(args, spec, state, option, code):
     if any(r["sha256"] == fingerprint for r in [state["baseline"], *state["trials"]]):
         raise ValueError("This source has already been evaluated")
     source = lab / f"trial-{step}{extension}"
+    pending = state.get("pending")
+    proposal = {"option": option, "sha256": fingerprint, "file": source.name}
+    if pending is not None and any(pending.get(key) != value for key, value in proposal.items()):
+        raise ValueError("An interrupted step exists. Retry the same option and candidate.")
     interrupted = source.exists()
     if interrupted and digest(source) != fingerprint:
         raise ValueError("An interrupted step exists. Retry that candidate.")
     if not interrupted:
-        source.write_bytes(code)
-    if args.action == "auto" and "pending" not in state:
+        write_snapshot(source, code)
+    if "lab_id" not in state:
+        state.update(lab=path_hash(lab), lab_id=secrets.token_hex(16))
+    if pending is None:
         # Pin the choice before committing a prediction or running the judge.
         # Re-ranking after a partially committed step can pick a different edit.
-        state["pending"] = {"option": option, "sha256": fingerprint, "file": source.name}
-        save(lab, state)
+        state["pending"] = proposal
+    save(lab, state)
 
     # Each new hypothesis gets a pre-outcome prediction in the shared decision ledger.
     identity = {"space": spec["space"], "run": f"{spec['run']}.{step}"}
+    evidence = training_evidence(best["sha256"], fingerprint, state["lab_id"])
     plan = {
         **training_plan(spec, state, [option]),
         **identity,
         "max_trials": 1,
         "baseline": best["value"],
-        "baseline_evidence": f"parent={best['sha256']} candidate={fingerprint}",
+        "baseline_evidence": evidence,
     }
     opened = execute("start", plan, args.db)
     feedback = state.get("pending", {}).get("feedback", {})
     if opened["replayed"] and opened["state"]["status"] != "active":
         # SQLite may have committed just before the process stopped. Recover only
         # a matching snapshot and plan, without running the judge a second time.
-        if not interrupted or opened["state"]["status"] != "budget_spent":
+        if opened["state"]["status"] != "budget_spent":
             raise ValueError("Run ID already used. Inspect the run with resume.")
-        event = execute("resume", identity, args.db)["trials"][0]
+        event = execute("resume", identity, args.db, expected_baseline_evidence=evidence)["trials"][0]
         result = {"file": source.name, "sha256": fingerprint}
         result.update({k: v for k, v in event["input"].items() if k in ("value", "checks")})
         result.update({k: v for k, v in feedback.items() if k in ("trace", "error")})
     else:
-        if opened["replayed"] and ("value" in feedback or "error" in feedback):
+        if feedback:
             result = {**feedback, "file": source.name, "sha256": fingerprint}
         else:
             result = measure(lab, spec, source, "train")
             verify(lab, state)
-            if "pending" in state:
-                # Checkpoint the measurement before SQLite commits. Traces stay local.
-                state["pending"]["feedback"] = {k: v for k, v in result.items() if k not in ("file", "sha256")}
-                save(lab, state)
+            # Checkpoint the measurement before SQLite commits. Traces stay local.
+            state["pending"]["feedback"] = {k: v for k, v in result.items() if k not in ("file", "sha256")}
+            save(lab, state)
         request = {
             **identity,
             "step": 1,
@@ -215,7 +251,7 @@ def trial(args, spec, state, option, code):
                 checks=result["checks"],
                 lesson=f"Training {best['value']} -> {result['value']}. {option['plan']}"[:240],
             )
-        event = execute("record", request, args.db, defer_keep=True)["trial"]
+        event = execute("record", request, args.db, defer_keep=True, expected_baseline_evidence=evidence)["trial"]
     state.pop("pending", None)
     state["trials"].append(
         {
@@ -223,6 +259,7 @@ def trial(args, spec, state, option, code):
             **identity,
             "strategy": option["id"],
             "parent": best["sha256"],
+            "lab_id": state["lab_id"],
             "status": event["status"],
             "reasons": event["reasons"],
         }
@@ -340,7 +377,7 @@ def finalize(lab, spec, state):
     if state["status"] == "baseline_met":
         return
     if state.get("pending"):
-        raise ValueError("Resume the interrupted automatic step before finalizing.")
+        raise ValueError("Resume the interrupted trial before finalizing.")
     # Reconcile training decisions from older labs when they are finalized again.
     set_training_visibility(state["db"], state["trials"])
     if state["status"] in ("rejected", "sealed"):
@@ -394,9 +431,12 @@ def main():
             parser.error("auto requires spec, source, judge and proposer together")
         if not args.lab.exists():
             initialize(args)
+    state_file = args.lab / "state.json"
+    if not state_file.is_file():
+        raise ValueError("No experiment state in this lab. Choose a fresh lab for setup.")
     with (args.lab / "state.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        state = json.loads((args.lab / "state.json").read_bytes())
+        state = json.loads(state_file.read_bytes())
         verify(args.lab, state)
         if str(args.db) != state["db"]:
             raise ValueError("Resume with the original --db path")
@@ -418,8 +458,6 @@ def main():
             options = json.loads(args.options.read_bytes())
             return execute("rank", training_plan(spec, state, options), args.db)
         if args.action == "trial":
-            if state.get("pending"):
-                raise ValueError("Resume the interrupted step with auto.")
             if args.source.suffix != Path(state["best"]["file"]).suffix:
                 raise ValueError("Keep the source file extension fixed")
             trial(args, spec, state, json.loads(args.option.read_bytes()), args.source.read_bytes())

@@ -287,7 +287,7 @@ def finish(db, request, state, now):
     return {"state": state}
 
 
-def execute(name, request, path=DEFAULT_DB, clock=time.time, *, defer_keep=False):
+def execute(name, request, path=DEFAULT_DB, clock=time.time, *, defer_keep=False, expected_baseline_evidence=None):
     check_request(name, request)
     with connection(path, name not in READ_ONLY) as db:
         now = clock()
@@ -302,12 +302,22 @@ def execute(name, request, path=DEFAULT_DB, clock=time.time, *, defer_keep=False
             return start(db, request, row, now)
         if row is None:
             raise ValueError("Unknown run in this space")
+        if (
+            expected_baseline_evidence is not None
+            and json.loads(row["plan"]).get("baseline_evidence") != expected_baseline_evidence
+        ):
+            raise ValueError("Run ID already used by a different experiment.")
         if name == "resume":
             return details(db, row)
         state = json.loads(row["state"])
         if name == "record":
             return record(db, request, row, state, now, defer_keep=defer_keep)
         return finish(db, request, state, now)
+
+
+def training_evidence(parent, candidate, lab_id=None):
+    evidence = f"parent={parent} candidate={candidate}"
+    return evidence if lab_id is None else f"{evidence} lab={lab_id}"
 
 
 def set_training_visibility(path, trials, *, accepted_sha256=None):
@@ -318,7 +328,7 @@ def set_training_visibility(path, trials, *, accepted_sha256=None):
             "pending": PENDING_HOLDOUT,
             "space": trial["space"],
             "run": trial["run"],
-            "evidence": f"parent={trial['parent']} candidate={trial['sha256']}",
+            "evidence": training_evidence(trial["parent"], trial["sha256"], trial.get("lab_id")),
         }
         for trial in trials
         if trial["status"] == "keep"

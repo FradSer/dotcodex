@@ -1,6 +1,8 @@
 """Exercise code evolution through its local CLI, including blind validation."""
 
+import hashlib
 import json
+import os
 import sqlite3
 import subprocess
 import sys
@@ -65,13 +67,14 @@ class EvolutionTests(unittest.TestCase):
     def write(self, name, content):
         (self.root / name).write_text(content if isinstance(content, str) else json.dumps(content))
 
-    def command(self, *args, success=True):
+    def command(self, *args, success=True, env=None):
         result = subprocess.run(
             [sys.executable, "-B", str(CLI), "--lab", str(self.lab), "--db", str(self.db), *args],
             cwd=self.root,
             capture_output=True,
             text=True,
             timeout=10,
+            env=env,
         )
         if not success:
             self.assertNotEqual(result.returncode, 0)
@@ -233,6 +236,136 @@ print(json.dumps([edit("advance", score + 1, 80)]))
         self.assertEqual([t["value"] for t in state["trials"]], [2, 3])
         self.assertEqual(state["trials"][0]["trace"], "check bounds")
         self.assertEqual(state["status"], "promoted")
+
+    def test_failed_baseline_can_be_retried_in_the_assigned_lab(self):
+        self.write("spec.json", self.spec)
+        self.write("propose.py", PROPOSER + 'print(json.dumps([edit("improve", 3, 80)]))')
+        self.write("judge.py", 'from pathlib import Path\nassert Path("ready").exists()\n' + JUDGE)
+        session = "test-setup-retry"
+        test_home = self.root / "user"
+        active = test_home / ".heuristic/active"
+        active.mkdir(parents=True)
+        marker = active / (hashlib.sha256(session.encode()).hexdigest() + ".json")
+        assigned = self.lab
+        marker.write_text(json.dumps({"lab": hashlib.sha256(str(assigned.resolve()).encode()).hexdigest()}))
+        env = {**os.environ, "HOME": str(test_home), "CODEX_THREAD_ID": session}
+        files = ("spec.json", "baseline.py", "judge.py", "propose.py")
+
+        self.assertIn("baseline", self.command("auto", *files, success=False, env=env))
+        self.assertFalse(assigned.exists())
+        self.write("ready", "")
+        self.lab = self.root / "elsewhere"
+        self.assertIn("assigned lab", self.command("auto", *files, success=False, env=env))
+        self.assertFalse(self.lab.exists())
+        self.lab = assigned
+        self.assertEqual(self.command("auto", *files, env=env)["status"], "promoted")
+        self.assertEqual(self.command("status", env=env)["trials"][0]["value"], 3)
+
+    def test_interactive_setup_can_retry_after_missing_project_fixture(self):
+        self.write(
+            "judge.py",
+            "from pathlib import Path\nimport sys\n"
+            "assert Path(sys.argv[1]).parent == Path(__file__).parent\n"
+            'assert (Path(__file__).resolve().parent.parent / "fixture").is_file()\n' + JUDGE,
+        )
+        args = ("init", "spec.json", "baseline.py", "judge.py")
+        self.write("spec.json", self.spec)
+        self.assertIn("baseline", self.command(*args, success=False))
+        self.assertFalse(self.lab.exists())
+        self.assertEqual(list(self.root.glob(".heuristic-setup-*")), [])
+        self.write("fixture", "available")
+        self.assertEqual(self.command(*args)["baseline"]["value"], 1)
+        self.assertEqual((self.lab / ".gitignore").read_text(), "*\n")
+
+    def test_initialization_preserves_an_existing_directory(self):
+        self.lab.mkdir()
+        self.write("run/notes.txt", "unrelated")
+        self.write("run/judge.py", "user file")
+        self.write("spec.json", self.spec)
+        for command in ("init", "auto"):
+            with self.subTest(command=command):
+                args = ("spec.json", "baseline.py", "judge.py")
+                if command == "auto":
+                    self.write("propose.py", 'print("[]")')
+                    args += ("propose.py",)
+                self.command(command, *args, success=False)
+                self.assertEqual(sorted(p.name for p in self.lab.iterdir()), ["judge.py", "notes.txt"])
+                self.assertEqual((self.lab / "judge.py").read_text(), "user file")
+
+    def test_separate_lab_cannot_replay_another_labs_completed_trial(self):
+        self.spec["target"] = 5
+        proposal = 'print(json.dumps([edit("improve", 5, 80)]))'
+        original = self.auto(proposal)
+        ledger = self.db.read_bytes()
+        self.lab = self.root / "second"
+        self.assertIn("Run ID already used", self.auto(proposal, success=False))
+        self.assertIn("Run ID already used", self.command("auto", success=False))
+        self.assertEqual(self.command("status")["trials"], [])
+        self.assertFalse((self.lab / "winner.py").exists())
+        self.assertEqual(ledger, self.db.read_bytes())
+        self.lab = self.root / "run"
+        self.assertEqual(original, self.command("auto"))
+
+    def test_separate_lab_cannot_take_over_an_active_ledger_trial(self):
+        self.write(
+            "judge.py",
+            JUDGE.replace(
+                "value = runpy",
+                """from pathlib import Path
+if Path(sys.argv[1]).name == "trial-1.py":
+    with open("measurements", "a") as handle:
+        handle.write(".")
+value = runpy""",
+            ),
+        )
+        self.spec["run"] = "seed"
+        self.init()
+        self.trial("seed", "def score(split): return 2")
+        (self.root / "measurements").unlink()
+        original = self.lab = self.root / "original"
+        self.spec["run"] = "experiment"
+        self.init()
+        with sqlite3.connect(self.db) as db:
+            db.execute("CREATE TRIGGER fail_insert BEFORE INSERT ON trials BEGIN SELECT RAISE(ABORT, 'offline'); END")
+            self.assertIn("offline", self.trial("first", "def score(split): return 2", success=False))
+            db.execute("DROP TRIGGER fail_insert")
+        ledger = self.db.read_bytes()
+
+        self.lab = self.root / "second"
+        self.init()
+        for _ in range(2):
+            self.assertIn("Run ID already used", self.trial("first", "def score(split): return 2", success=False))
+        self.assertEqual(self.command("status")["trials"], [])
+        self.assertEqual(self.db.read_bytes(), ledger)
+        active = self.memory("resume", {"space": "store", "run": "experiment.1"})
+        self.assertEqual(active["state"]["status"], "active")
+        self.lab = original
+        self.assertEqual(self.trial("first", "def score(split): return 2")["best"]["value"], 2)
+        self.assertEqual((self.root / "measurements").read_text(), ".")
+
+    def test_manual_retry_after_record_failure_reuses_the_saved_measurement(self):
+        self.spec["max_trials"] = 2
+        self.write(
+            "judge.py",
+            JUDGE.replace(
+                "value = runpy",
+                """from pathlib import Path
+if sys.argv[2] == "train" and Path(sys.argv[1]).name.startswith("trial-"):
+    with open("measurements", "a") as handle:
+        print(Path(sys.argv[1]).name, file=handle)
+value = runpy""",
+            ),
+        )
+        self.init()
+        self.trial("first", "def score(split): return 2")
+        with sqlite3.connect(self.db) as db:
+            db.execute("CREATE TRIGGER fail_insert BEFORE INSERT ON trials BEGIN SELECT RAISE(ABORT, 'offline'); END")
+            self.assertIn("offline", self.trial("second", "def score(split): return 3", success=False))
+            self.assertIn("same option and candidate", self.trial("other", "def score(split): return 3", success=False))
+            db.execute("DROP TRIGGER fail_insert")
+        state = self.trial("second", "def score(split): return 3")
+        self.assertEqual([t["value"] for t in state["trials"]], [2, 3])
+        self.assertEqual((self.root / "measurements").read_text().splitlines(), ["trial-1.py", "trial-2.py"])
 
     def test_automatic_example_runs_from_baseline_to_standalone_winner(self):
         fixture = PLUGIN / "examples/intercept"
@@ -509,3 +642,20 @@ value = runpy""",
         replay = self.trial("fast", "def score(split): return 5")
         self.assertEqual(len(replay["trials"]), 1)
         self.assertEqual(replay["best"]["value"], 5)
+
+    def test_legacy_completed_lab_can_still_publish_and_recheck(self):
+        self.init()
+        self.trial("improve", "def score(split): return 5")
+        state = self.command("finalize")
+        del state["lab"], state["lab_id"]
+        trial = state["trials"][0]
+        del trial["lab_id"]
+        self.write("run/state.json", state)
+        with sqlite3.connect(self.db) as db:
+            plan = json.loads(db.execute("SELECT plan FROM runs").fetchone()[0])
+            plan["baseline_evidence"] = f"parent={trial['parent']} candidate={trial['sha256']}"
+            db.execute("UPDATE runs SET plan=?, excluded=2", (json.dumps(plan),))
+        self.assertEqual(self.command("status"), state)
+        self.assertEqual(self.command("finalize"), state)
+        self.assertTrue(self.command("recheck", "baseline.py")["reusable"])
+        self.assertEqual(self.memory("recall", {"space": "store"})["recent"][0]["best"], 5)
