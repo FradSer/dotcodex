@@ -104,6 +104,14 @@ Feature: Heuristic decision support
     And the original measurements, guards, budget and single reserved comparison still apply
     But changed evaluation inputs cannot be bypassed by switching to trial
 
+  Scenario: Resume only the original experiment and charge each measured candidate once
+    Given a request has one assigned lab and a fixed trial budget
+    When baseline setup fails and the missing prerequisite is restored
+    Then setup can retry in the assigned lab without overwriting an existing experiment
+    And a second lab cannot reuse the first lab's active or completed trial by retrying its run ID
+    And both manual and automatic trials recover a saved measurement after a ledger write failure
+    And retrying the same step does not run the judge again or exceed the budget
+
   Scenario: Promote a reusable program only after fresh evaluation
     Given the training phase has produced a better program
     When the user finalizes the run

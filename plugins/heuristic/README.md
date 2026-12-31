@@ -11,7 +11,7 @@ codex plugin marketplace add "$PWD"
 codex plugin add heuristic@frad-dotcodex
 ```
 
-Start a fresh local Codex session. Open `/hooks` in the CLI or **Settings → Hooks** on desktop. Review and trust the five [hook events](hooks/hooks.json) to enable Observe, automatic continuation and reuse hints. Version 1.3.8 keeps failures from mixed revisions or projects out of local guidance. Updates to those commands or scripts can require another review. The skills and automatic runner work without hooks. Local plugins, hooks and data do not automatically sync to cloud tasks.
+Start a fresh local Codex session. Open `/hooks` in the CLI or **Settings → Hooks** on desktop. Review and trust the five [hook events](hooks/hooks.json) to enable Observe, automatic continuation and reuse hints. Version 1.3.9 keeps evidence from mixed revisions or projects out of local guidance and recovers interrupted measurements in the original lab. Updates to those commands or scripts can require another review. The skills and automatic runner work without hooks. Local plugins, hooks and data do not automatically sync to cloud tasks.
 
 ## Observe ordinary development
 
@@ -59,7 +59,9 @@ Codex checks for an existing solution and prepares a baseline, a judge, distinct
 
 At the target, trial limit or exhaustion of ideas the runner closes training. It compares the original program with a staged `winner.<extension>` on reserved cases. Only a second improvement with passing checks publishes the tested file. The original remains intact. The runner drops reserved-case traces and retains aggregate measurements and checks. The exported code can run independently of Codex.
 
-The automatic runner saves the selected edit and its measurement in the lab. If a ledger write fails after that checkpoint, resume with `auto` and no file arguments. A process lost before the checkpoint can require another measurement. Once the holdout starts, an interruption leaves the lab sealed. Never tune on that split or rerun it.
+A failed baseline leaves the assigned lab path available. Fix the prerequisite and retry the original setup command. Each new lab has its own identity. Another lab cannot claim its training results by repeating a run ID.
+
+Both `auto` and `trial` save the selected edit and its measurement before recording the result in SQLite. If a ledger write fails after that checkpoint, resume an automatic step with `auto` and no file arguments. For a manual step, repeat `trial` with the same option and source. A process lost before the checkpoint can require another measurement. Once the holdout starts, an interruption leaves the lab sealed. Never tune on that split or rerun it.
 
 If the proposal script fails before selecting an edit, the error reports the remaining budget. Check `status` and retry a transient interruption with `auto` once. For a persistent failure in an active lab with no pending step, Codex can continue with `trial OPTION SOURCE` in that lab. The generator stays frozen. The existing ledger, guards, trial limit and single reserved comparison still apply.
 
