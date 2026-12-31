@@ -24,6 +24,24 @@ Feature: Distributable Codex plugin marketplace
     When the repository quality checks run
     Then no operating-system metadata, cache, or backup artifact is tracked
 
+  Scenario: Workflow actions use supported Node.js runtimes
+    Given the repository workflows and packaged SDLC workflow templates
+    When the repository quality checks run
+    Then checkout and artifact upload use releases that support Node.js 24
+
+  Scenario: CI runs the full repository test suite
+    Given Bun and the Pi recorder from a pinned pi-packages revision
+    When the quality workflow runs repository checks
+    Then the mirrored SDLC engine and the real Pi recorder share the task lock
+    And any skipped test fails the job
+
+  Scenario: Native SDLC acceptance runs after every merge to main
+    Given a pull request that changes only documentation
+    When it is merged into main
+    Then the push to main triggers native SDLC acceptance
+    And pull request runs keep their SDLC path filters
+    And the workflow can still be started manually
+
   Scenario: Workspace SDLC paths are not presented as current
     Given the tracked documentation, workflow assets, tools and tests
     When the repository quality checks run

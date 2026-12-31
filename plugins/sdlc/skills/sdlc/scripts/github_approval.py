@@ -8,7 +8,7 @@ import json
 import sys
 from pathlib import Path
 
-from sdlc import binding, git, read, require, resolve_context, run, workspace_root
+from sdlc import binding, git, outside_workspace, read, require, resolve_context, run, workspace_root
 
 
 def main() -> int:
@@ -24,14 +24,11 @@ def main() -> int:
         cwd = workspace_root(Path.cwd())
         resolve_context(cwd, {})
         require(args.pr > 0 and len(args.repo.split("/")) == 2, "Invalid GitHub pull request")
-        roles_path = args.roles.resolve(strict=True)
-        require(not roles_path.is_relative_to(cwd), "Role policy must be outside the agent checkout")
+        roles_path = outside_workspace(cwd, args.roles, "Role policy must be outside the agent checkout")
         roles = json.loads(read(roles_path))
         allowed = roles.get(request["role"], [])
         require(isinstance(allowed, list) and bool(allowed), "No reviewers are authorized for this role")
-        require(
-            not git(cwd, "status", "--porcelain"), "Commit the artifacts and source before asking for GitHub approval"
-        )
+        require(not git(cwd, "status", "--porcelain"), "Commit the source before asking for GitHub approval")
         head = git(cwd, "rev-parse", "HEAD")
         require(
             request["digest"] == binding(cwd, request["stage"]), "Approval digest does not match the current artifacts"

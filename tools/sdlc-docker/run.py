@@ -25,6 +25,17 @@ def main() -> int:
             "/work/dotcodex",
         ),
         (
+            "pi-mirror-lock",
+            [
+                "env",
+                f"SDLC_PI_RECORDS={pi / 'packages/sdlc/src/records.ts'}",
+                "python3",
+                "tests/test_sdlc_mirror.py",
+                "PiMirrorTests.test_pi_recorder_and_mirrored_engine_share_the_task_lock",
+            ],
+            "/work/dotcodex",
+        ),
+        (
             "pi-regressions",
             [
                 "python3",

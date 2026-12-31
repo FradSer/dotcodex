@@ -42,7 +42,8 @@ print('NATIVE_CODEX_PIPELINE_PASSED')
 def native_environment(fixture: object, codex_home: Path) -> dict[str, str]:
     """Environment the native host and every engine command it starts inherit."""
     return {
-        **os.environ,
+        **{key: os.environ[key] for key in ("PATH", "SHELL", "TMPDIR", "LANG", "LC_ALL") if key in os.environ},
+        "HOME": str(fixture.base),
         "CODEX_HOME": str(codex_home),
         "SDLC_HOME": str(fixture.home),
         "SDLC_POLICY_FILE": str(fixture.policy),

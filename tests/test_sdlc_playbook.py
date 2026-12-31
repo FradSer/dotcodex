@@ -39,7 +39,7 @@ kind=sys.argv[1]
 if kind=='approve':
  print(json.dumps({**request,'approved':True,'approver':'independent human fixture','reference':'PR-123'}))
 elif kind=='review':
- print(json.dumps({'digest':request['digest'],'passes':request['passes'],'important':0,'findings':[]}))
+ print(json.dumps({'digest':request['digest'],'passes':request['passes'],'important':0,'findings':[],'notChecked':[]}))
 elif kind=='status': print('{"healthy":true}')
 elif kind=='bad-status': print('{"healthy":false}')
 elif kind=='diagnose': print(json.dumps({'intent':'# Intent: Incident\\nAuthor: Monitor. Status: draft.\\n\\n## Problem\\nFailure rate rose.\\n\\n## Proposed outcome\\nRestore baseline.\\n\\n## Affected users and systems\\nAPI users.\\n\\n## Constraints\\nExisting auth.\\n\\n## Open questions\\nCause unknown.\\n'}))
@@ -78,6 +78,8 @@ else:
         self.policy.write_text(json.dumps(self.policy_value))
         self.home = self.base / "sdlc-home"
         self.env = {**os.environ, "SDLC_POLICY_FILE": str(self.policy), "SDLC_HOME": str(self.home)}
+        self.env.pop("SDLC_CONFIG_FILE", None)
+        self.env.pop("SDLC_RECORD_ID", None)
         self.suite = self.base / "evals.json"
         runner = self.base / "runner.py"
         runner.write_text("import pathlib; pathlib.Path('code.txt').write_text('accepted\\n')")
@@ -350,6 +352,124 @@ else:
         self.cli("review", passed=False)
         self.cli("advance", passed=False)
 
+    def test_review_requires_unchecked_work_disclosure(self) -> None:
+        self.build()
+        self.cli("advance")
+        self.cli("check")
+        self.cli("eval")
+        self.cli("advance")
+        adapter = self.adapter.read_text()
+        for bad in ("", ",'notChecked':'hardware'", ",'notChecked':[None]", ",'notChecked':[' ']"):
+            with self.subTest(disclosure=bad):
+                self.adapter.write_text(adapter.replace(",'notChecked':[]", bad))
+                review = self.cli("review", passed=False)["receipts"]["review"]
+                self.assertFalse(review["passed"])
+                self.assertIn("notChecked", review["reason"])
+                self.cli("advance", passed=False)
+        self.adapter.write_text(adapter.replace("'notChecked':[]", "'notChecked':['Hardware validation']"))
+        review = self.cli("review")["receipts"]["review"]
+        self.assertEqual(["Hardware validation"], review["results"]["notChecked"])
+        self.assertEqual("deploy", self.cli("advance")["stage"])
+
+    def test_legacy_review_receipt_cannot_advance_or_deploy(self) -> None:
+        self.build()
+        self.cli("advance")
+        self.cli("check")
+        self.cli("eval")
+        self.cli("advance")
+        reviewed = self.cli("review")
+        approved = self.cli("advance")
+        deployed = self.cli("deploy")
+        (self.base / "released").unlink()
+        for action, state in (("advance", reviewed), ("deploy", approved), ("advance", deployed)):
+            with self.subTest(stage=state["stage"], action=action):
+                state["receipts"]["review"]["results"].pop("notChecked")
+                (self.record / "state.json").write_text(json.dumps(state))
+                denied = self.cli(action, passed=False)
+                self.assertIn("unchecked work disclosure", denied["error"])
+                self.assertEqual(state["stage"], self.cli("status")["stage"])
+                self.assertFalse((self.base / "released").exists())
+        self.assertEqual("review", self.cli("rewind", {"stage": "review"})["stage"])
+        self.cli("check")
+        self.cli("eval")
+        self.cli("review")
+        self.cli("advance")
+        self.assertTrue(self.cli("deploy")["receipts"]["deploy"]["passed"])
+
+    def ci_eval(self, config_file: str | None = None, *, cwd: Path | None = None) -> tuple[int, dict]:
+        output = self.base / "ci-eval-report.json"
+        output.unlink(missing_ok=True)
+        env = self.env.copy()
+        if config_file is not None:
+            env["SDLC_CONFIG_FILE"] = config_file
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT.with_name("ci_eval.py")), str(cwd or self.cwd), "--output", str(output)],
+            env=env,
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+        self.assertTrue(output.is_file(), result.stderr)
+        report = json.loads(output.read_text())
+        self.assertEqual(report, json.loads(result.stdout))
+        return result.returncode, report
+
+    def test_ci_evaluation_uses_external_config_without_creating_task(self) -> None:
+        external = self.base / "ci-config.json"
+        external.write_text(json.dumps({"version": 1, "agentFiles": [], "evalSuite": str(self.suite)}))
+        subdir = self.cwd / "subdir"
+        subdir.mkdir()
+        code, report = self.ci_eval(str(external), cwd=subdir)
+        self.assertEqual(0, code, report)
+        self.assertTrue(report["cases"][0]["passed"])
+        self.assertFalse(self.home.exists())
+        self.assertEqual("before\n", (self.cwd / "code.txt").read_text())
+
+    def test_ci_evaluation_rejects_relative_and_checkout_configs(self) -> None:
+        inside = self.cwd / "ci-config.json"
+        inside.write_text(json.dumps({"version": 1, "agentFiles": [], "evalSuite": str(self.suite)}))
+        alias = self.base / "ci-config-alias.json"
+        alias.symlink_to(inside)
+        for invalid in (inside.name, str(inside), str(alias)):
+            with self.subTest(config=invalid):
+                code, report = self.ci_eval(invalid)
+                self.assertNotEqual(0, code)
+                self.assertFalse(report["passed"])
+                self.assertIn("absolute path outside the agent workspace", report["error"])
+
+    def test_ci_evaluation_requires_managed_config(self) -> None:
+        local = self.cwd / ".sdlc" / "config.json"
+        local.parent.mkdir()
+        local.write_text(json.dumps({"version": 1, "agentFiles": [], "evalSuite": str(self.suite)}))
+        self.home.mkdir()
+        code, report = self.ci_eval()
+        self.assertNotEqual(0, code)
+        self.assertIn("SDLC_CONFIG_FILE", report["error"])
+        self.assertFalse((self.home / "projects").exists())
+
+    def test_ci_evaluation_uses_existing_global_config(self) -> None:
+        self.prepare()
+        code, report = self.ci_eval()
+        self.assertEqual(0, code, report)
+        self.assertTrue(report["cases"][0]["passed"])
+        code, report = self.ci_eval(str(self.base / "missing-config.json"))
+        self.assertNotEqual(0, code)
+        self.assertIn("SDLC_CONFIG_FILE", report["error"])
+
+    def test_ci_evaluation_rejects_global_config_inside_checkout(self) -> None:
+        self.home = self.cwd / "workspace-sdlc"
+        self.env["SDLC_HOME"] = str(self.home)
+        self.prepare()
+        code, report = self.ci_eval()
+        self.assertNotEqual(0, code)
+        self.assertIn("Managed SDLC configuration must be outside the agent workspace", report["error"])
+
+    def test_ci_workflow_uses_managed_config_and_tracks_skill_and_evaluation_changes(self) -> None:
+        workflow = yaml.load((ASSETS / "agent-evals.yml").read_text(), Loader=yaml.BaseLoader)
+        self.assertEqual("/managed/sdlc/config.json", workflow["jobs"]["evaluate"]["env"]["SDLC_CONFIG_FILE"])
+        self.assertIn("plugins/sdlc/**", workflow["on"]["pull_request"]["paths"])
+        self.assertIn("evals/**", workflow["on"]["pull_request"]["paths"])
+
     def test_unhealthy_release_rolls_back_and_stays_failed(self) -> None:
         self.deploy_stage()
         (self.base / "unhealthy").write_text("failure")
@@ -617,7 +737,7 @@ kind=sys.argv[1]
 if kind=='approve':
  print(json.dumps({**request,'approved':True,'approver':'independent human fixture','reference':'PR-123'}))
 elif kind=='review':
- print(json.dumps({'digest':request['digest'],'passes':request['passes'],'important':0,'findings':[{'severity':'nit','title':'Sensitive finding detail'}],'reference':'https://github.example/pull/123#pullrequestreview-9','fixes':['commit:deadbeef']}))
+ print(json.dumps({'digest':request['digest'],'passes':request['passes'],'important':0,'findings':[{'severity':'nit','title':'Sensitive finding detail'}],'notChecked':[],'reference':'https://github.example/pull/123#pullrequestreview-9','fixes':['commit:deadbeef']}))
 elif kind=='status': print('{"healthy":true}')
 else:
  pathlib.Path(sys.argv[2]).write_text(kind)
@@ -660,7 +780,7 @@ kind=sys.argv[1]
 if kind=='approve':
  print(json.dumps({**request,'approved':True,'approver':'independent human fixture','reference':'PR-789'}))
 elif kind=='review':
- print(json.dumps({'digest':request['digest'],'passes':request['passes'],'important':0,'findings':[{'severity':'nit','title':'PRIVATE_REVIEW_FINDING_TEXT'}],'reference':'PR-789#review-2','fixes':['commit:abc123']}))
+ print(json.dumps({'digest':request['digest'],'passes':request['passes'],'important':0,'findings':[{'severity':'nit','title':'PRIVATE_REVIEW_FINDING_TEXT'}],'notChecked':['PRIVATE_UNCHECKED_WORK_TEXT'],'reference':'PR-789#review-2','fixes':['commit:abc123']}))
 elif kind=='status': print('{"healthy":true}')
 else:
  pathlib.Path(sys.argv[2]).write_text(kind)
@@ -716,7 +836,7 @@ else:
         raw_store = "\n".join(
             path.read_text() for path in (record / "events.jsonl", record / "task.json") if path.is_file()
         )
-        for secret in ("PRIVATE_CHECK_STDOUT_55", "PRIVATE_REVIEW_FINDING_TEXT"):
+        for secret in ("PRIVATE_CHECK_STDOUT_55", "PRIVATE_REVIEW_FINDING_TEXT", "PRIVATE_UNCHECKED_WORK_TEXT"):
             self.assertNotIn(secret, raw_store)
         events = [json.loads(line) for line in events_file.read_text().splitlines()]
         self.assertEqual(

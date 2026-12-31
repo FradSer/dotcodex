@@ -73,15 +73,19 @@ python3 plugins/sdlc/skills/sdlc/scripts/sdlc.py status --cwd /path/to/worktree
 The engine does not create approvals. Set a protected external `SDLC_POLICY_FILE`
 and configure actual project checks and an independent evaluation suite before
 advancing. Use a separate worktree per task. Source changes invalidate prior
-verification; archive a completed task before starting the next one in the same
-worktree. The native edit guard checks planning-stage writes and release-tool
-routing. Shell and alternate write routes still need CI, managed permissions and
-service-side approval enforcement. These local checks are not a process sandbox.
+verification. Archive completed tasks. To end a blocked task before maintain,
+run `abort --args '{"reason":"Missing project configuration"}'`. This preserves
+the record and frees the worktree. Start a new task only on request.
+
+The native edit guard allows edits and release tools in an inactive worktree.
+For active tasks it blocks planning-stage edits, routes releases through the
+engine and denies calls when it cannot verify the task state. Shell and alternate
+write routes still need CI, managed permissions and service-side authorization.
 
 Task documents and engine state live in the global SDLC home under `~/.sdlc`
 (`SDLC_HOME` overrides it), as described in
 [the control-plane note](docs/sdlc-global-markdown-control-plane.md); the worktree
-holds product code only. For each prompt, the hook appends the user's original text
+holds product code only. For each prompt on an active task, the hook appends the user's original text
 to `INTENT.md` in the task's global record and refreshes the lifecycle checkpoint in
 `HANDOFF.md` there. Subdirectory sessions resolve the same Git worktree root and
 therefore the same task record. Outside Git, hooks keep their directory-scoped
@@ -92,8 +96,9 @@ requires their summaries to be refreshed for the new task.
 Native edit guards retain the tool's relative paths and reject writes into other
 worktrees at every stage; shell commands still require host-side controls. Text with
 carriage returns uses a JSON string to preserve its original characters safely.
-The hook injects the [intent workflow](plugins/sdlc/skills/sdlc/SKILL.md) so the
-model updates the intent before implementation and maintains one current handoff. The summary follows the
+The first recorded prompt in a session includes the full
+[intent workflow](plugins/sdlc/skills/sdlc/SKILL.md) and intent template.
+Later prompts include the task path and brief handoff instructions. The summary follows the
 [Capture as intent.md lesson](https://academy.claude.com/courses/ai-native-sdlc-playbook/capture-intent):
 problem, requested outcome, affected users and systems, constraints, and open questions.
 The [required template](plugins/sdlc/skills/sdlc/assets/INTENT.md) fixes the format:
@@ -121,9 +126,9 @@ interruption cannot run model work in advance; the last progress checkpoint rema
 A stopped turn does not establish task completion. Hook behavior follows the
 [Codex interruption contract](https://learn.chatgpt.com/docs/hooks#interrupt).
 
-Hook file updates are locked; source requests are deduplicated by session, turn,
-event and content. Existing content is retained; symbolic links, hard links, and
-special files are rejected. These locks do not cover model edits; re-read before
+Hook file updates use the task lock. Repeated events with the same session,
+turn, lifecycle and content leave the last checkpoint intact. Task documents
+must be regular files with a single link. The locks do not cover model edits. Re-read before
 editing when another session can write the files, and use separate worktrees for
 parallel tasks. Hooks make no model or transcript calls.
 
@@ -159,19 +164,31 @@ The [single-router and rendered-test record](docs/interfaces-router-validation-2
 The [combined design engineering record](docs/interfaces-design-engineering-validation-2026-10-04.md) covers the design engineering merge.
 
 The SDLC plugin has CLI stage-engine and hook-protocol regression coverage.
-See [the hook scenarios](tests/features/sdlc.feature) and [their tests](tests/test_sdlc_plugin.py).
+See [the scenarios](tests/features/sdlc.feature), [hook tests](tests/test_sdlc_plugin.py)
+and [concurrency and recovery tests](tests/test_sdlc_lifecycle.py).
 `tests/test_sdlc_properties.py` adds randomized invariants for the metric
 classifier, the lifecycle checkpoint and the stage machine.
 Run its isolated native acceptance with `uv run --locked python tools/sdlc-e2e.py
 --output /tmp/sdlc-native-evidence` (one command on one line). This uses Codex
 0.163.0 with a loopback scripted Responses provider, real hooks and real commands;
-it does not prove real-model judgment or production integrations. Pull requests
-that change `plugins/sdlc/` run the same command in CI and upload its evidence.
-After changing
-hook definitions, review their new trust hashes in Codex. Portable engine, template
-and reference updates are copied to Pi with
+it does not prove real-model judgment or production integrations. The
+[sdlc-native workflow](.github/workflows/sdlc-native.yml) runs the same command
+and uploads evidence on every push to `main`, including merges, regardless of
+which files changed. It also runs on pull requests that match its SDLC path
+filters and can be started manually.
+
+After changing hook definitions, review their new trust hashes in Codex.
+Portable engine, template and reference updates are copied to Pi with
 `python3 plugins/sdlc/tools/sync-pi.py /path/to/pi-packages/packages/sdlc`;
-append `--check` to verify alignment without writing.
+append `--check` to verify alignment without writing. The container and the
+[quality workflow](.github/workflows/quality.yml) both test the mirrored engine
+with the Pi recorder. CI pins the Pi revision and Bun version and fails on any
+skipped test. Local runs can omit the Pi checkout and skip this integration test.
+To run the complete suite with Bun and Node.js 22+ installed, use:
+
+```bash
+CI=true SDLC_PI_RECORDS=/path/to/pi-packages/packages/sdlc/src/records.ts bash tools/check.sh
+```
 
 Run the source-only Linux Docker checks for both hosts with:
 

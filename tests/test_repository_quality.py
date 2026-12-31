@@ -6,6 +6,8 @@ import subprocess
 import unittest
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 MARKETPLACE = ROOT / ".agents/plugins/marketplace.json"
 
@@ -87,6 +89,27 @@ class RepositoryQualityTests(unittest.TestCase):
             or ".venv" in Path(path).parts
         ]
         self.assertEqual([], offenders)
+
+    def test_workflows_reject_action_versions_targeting_node20(self) -> None:
+        # The two actions switched to Node.js 24 in different major releases.
+        minimum = {"actions/checkout": 5, "actions/upload-artifact": 6}
+        folders = (ROOT / ".github/workflows", ROOT / "plugins/sdlc/skills/sdlc/assets")
+        for path in (file for folder in folders for file in folder.glob("*.y*ml")):
+            workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+            for job in workflow.get("jobs", {}).values():
+                for step in job.get("steps", []):
+                    action, _, ref = step.get("uses", "").partition("@")
+                    major = re.match(r"v(\d+)\b", ref)
+                    if action in minimum and major:
+                        with self.subTest(workflow=path.relative_to(ROOT), action=action):
+                            self.assertGreaterEqual(int(major[1]), minimum[action])
+
+    def test_sdlc_native_runs_on_every_push_to_main(self) -> None:
+        path = ROOT / ".github/workflows/sdlc-native.yml"
+        triggers = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["on"]
+        self.assertEqual({"branches": ["main"]}, triggers.get("push"))
+        self.assertIn("plugins/sdlc/**", triggers["pull_request"]["paths"])
+        self.assertIn("workflow_dispatch", triggers)
 
     def test_legacy_workspace_sdlc_paths_are_not_presented_as_current(self) -> None:
         # Task documents moved to the global control plane under ~/.sdlc. Only

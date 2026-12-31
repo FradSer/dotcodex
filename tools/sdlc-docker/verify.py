@@ -80,6 +80,7 @@ def main() -> int:
             copy_tree(ROOT / name, dot / name, provenance)
         for name in (
             "tests/test_sdlc_plugin.py",
+            "tests/test_sdlc_lifecycle.py",
             "tests/test_sdlc_playbook.py",
             "tests/test_sdlc_native_harness.py",
             "tests/test_sdlc_properties.py",

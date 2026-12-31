@@ -13,7 +13,7 @@ HANDOFF.md states the latest execution state and evidence. REVIEW.md is review
 policy, not findings. Findings and approvals belong in the PR or change system.
 Use `init` to create the task record without overwriting existing documents.
 Update existing artifacts in place. Archive a finished task before starting the
-next one. `global task archive` snapshots the task documents (`INTENT.md`, `SPEC.md`,
+next one. `archive` snapshots the task documents (`INTENT.md`, `SPEC.md`,
 `PLAN.md`, `HANDOFF.md`) and `state.json`; it records `REVIEW.md` by source and
 digest instead of copying a second editable review policy per task. `~/.sdlc`
 (or `SDLC_HOME`) stores the installed method version/source/digest, policy and
@@ -32,11 +32,11 @@ measurable success when an answer changes the result. Record known facts with
 the exact INTENT.md template. Unknowns stay open. Do not turn a question into a
 build request. Ideas, tickets and incidents can all start this stage.
 The originator corrects the draft. A product owner accepts or rejects it through
-the team's approval system. Commit the accepted intent. `advance` verifies the
-external approval for the exact intent digest before entering design.
-Use a shared intent home, normally in the product repository. Link Jira or other
-legacy records to the artifact and commit SHA. Declare which source is authoritative.
-Do not silently create two competing requirements records.
+the team's approval system. The accepted intent stays in the global task record.
+`advance` verifies the external approval for the exact intent digest before entering design.
+Link Jira or other legacy records to the artifact and its recorded digest.
+If the team versions requirements in the repository, identify those files as
+authoritative and use the global task record to track approvals.
 Measure conversation-to-commit time, acceptance rate and changes after design starts.
 
 ## 2. Design: derive the requirements and design together
@@ -48,8 +48,8 @@ choice and a verification method. Record applied policy versions. Carry unanswer
 questions forward. Give each concern a named owner; do not resolve conflicting
 policies by inventing an exception. For UI work, iterate on a mock before build.
 The product owner reviews the spec and resolves concerns with their policy owners.
-A technical lead joins for higher-risk work. Commit the reviewed spec next to the
-intent. `advance` requires product owner approval before implementation planning.
+A technical lead joins for higher-risk work. The reviewed spec stays in the global
+task record. `advance` requires product owner approval before implementation planning.
 Measure intent-to-spec time and specification rework after implementation starts.
 
 ## 3. Build: plan first, then implement
@@ -58,7 +58,7 @@ Start in read-only plan mode. Read intent and spec. Use the PLAN.md template to
 name changed files, sequence, test commands, risk and rejected alternatives.
 An engineer who has not seen the conversation must be able to follow it.
 Configure real checks and the independent evaluation suite before plan approval.
-Commit the approved plan. `advance` requires the engineer's approval before build.
+The approved plan stays in the global task record. `advance` requires the engineer's approval before build.
 When implementation changes the plan, edit and review it in the same change;
 `rewind` invalidates downstream approvals and evidence.
 
@@ -117,18 +117,9 @@ very setup under test. Include each production incident as a new regression.
 The engine's `eval` runs isolated worktrees; CI must protect the suite, runner and
 policy configuration. Measure case pass rate and escaped defects separately.
 Critical graders need positive and negative reference implementations: accepted
-behavior must pass and the targeted defect must fail. Configure the case's
-`selfTest` command to validate those references before its agent run; a failed or
-unavailable self-test fails the case. Existing cases remain supported without it.
-
-For skill changes, include observable cases for project reuse, shared-cause fixes,
-renames that reach fixtures and tests, features connected to real entry points,
-and simplification that preserves safety and privacy. Grade behavior, not exact
-source spellings. Establish completeness, correctness and safety before comparing
-size or cost; tests are evidence, not bloat. Distinguish static instruction checks,
-local process fixtures and real model measurements. For comparative experiments,
-verify which instructions each arm actually received, isolate control arms from
-skill and memory leakage, and record model, configuration and repeated-run limits.
+behavior must pass and the targeted defect must fail. Read the `selfTest` contract
+and the skill-change case rules in the [engine contract](commands.md) before
+configuring or changing a suite.
 Report actual checks, skipped checks and remaining risk at delivery; benchmark
 averages are not measured savings for the current repository.
 
@@ -136,13 +127,13 @@ averages are not measured savings for the current repository.
 
 Use REVIEW.md to define bugs, security and intent/spec/plan compliance passes.
 `review` invokes the configured independent reviewer and records its digest-bound
-findings. Important findings stop progression. Address review comments, rerun
+findings and its `notChecked` list; a review without that disclosure fails.
+Important findings stop progression. Address review comments, rerun
 checks and request a fresh review. Preserve comment-to-fix evidence in the PR.
 The code owner makes the merge decision through branch protection. The agent
 has no authority to approve itself. Update stale project guidance when found.
-Read connected behavior, including affected callers outside the diff. Judge load,
-concurrency and performance against repository evidence; state unknown assumptions.
-Use REVIEW.md's finding contract and disclose unread paths and checks not run.
+Apply the project's `REVIEW.md` passes and finding contract, and disclose unread
+paths and checks not run.
 A full-repository audit is separate scope, not a prerequisite for every change.
 For an authorized audit, prioritize high-risk flows and report sampling limits.
 
@@ -170,7 +161,7 @@ Pass the diagnosis through an independent deterministic check or adversarial
 review before the next stage. Escalate low-confidence or conflicting results.
 
 The diagnosis adapter returns an intent proto-spec. The engine writes a deduplicated
-`global project inbox/<event>.md` and evidence JSON for product owner/on-call triage.
+`inbox/<event>.md` and evidence JSON under the global project record for product owner/on-call triage.
 A scheduled job, webhook, ticket or channel adapter can call the same command.
 Route accepted findings into a new worktree and the same intent-to-maintain flow.
 Dismiss, schedule or fix with a recorded owner decision. Tune noisy detection.
