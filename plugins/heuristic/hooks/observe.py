@@ -160,8 +160,8 @@ def recall(root, prompt, files, active):
     matches = matches[:3]
     context = (
         "Heuristic Observe is passive. Continue ordinary development. If testing is allowed, run one suite per command, "
-        "separate it from edits and cleanup, keep its full summary and retry failed checks with the same selectors "
-        "after the final edit. "
+        "separate it from edits and cleanup, and keep its full summary. After the final edit, retry prior checks "
+        "with the same selectors or show every test name in a complete verbose run. "
         "Stop saves project evidence automatically. Never call Heuristic tools (including start, record or finish), "
         "write memory, score the work, read plugin code or run an experiment for this observation. "
     )
@@ -393,11 +393,15 @@ def was_rejected(payload: dict, position: list) -> bool:
     return False
 
 
-def retry_hint(active: dict, hints: list[str]) -> None:
+def retry_hint(active: dict, hints: list[str], *, stale: bool = False) -> None:
     if not active.get("retry_hint"):
         active["retry_hint"] = True
         hints.append(
-            "This output cannot verify the final files. If testing is allowed and within budget, "
+            "Discovery passed but an earlier unittest check is stale. If allowed and within budget, rerun that "
+            "check once with the same selectors, or run verbose discovery showing all test names without filters. "
+            "Do not infer coverage from the test count."
+            if stale
+            else "This output cannot verify the final files. If testing is allowed and within budget, "
             "rerun the same suite once in a separate command after edits, without filters or cleanup. "
             "Keep the full summary. Do not repeat an already verified run."
         )
@@ -513,6 +517,11 @@ def tested(payload, root, active, hints: list[str]):
     active.get("unloaded", {}).pop(scope, None)
     if runner == "unittest" and passed and tested and state == "passed":
         covered_tests(active, cwd, scope, output, int(passed[1]))
+        if scope == scope_key(cwd, runner, ["discover"]) and any(
+            other != scope and name == runner and checked != tested
+            for other, (name, _, checked) in active["checks"].items()
+        ):
+            retry_hint(active, hints, stale=True)
         if (
             active.get("discovery")
             and not active.get("reminded")

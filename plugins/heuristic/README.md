@@ -25,7 +25,7 @@ Ask for a feature or fix as usual. No metric, baseline or explicit skill invocat
 
 Finish editing before starting a separate command for each suite. Observe ignores quoted commands and simple here-documents. It tracks literal `cd` commands and skips tests after grouped or conditional directory changes, including scratch copies in subshells. Multiple unittest summaries in one output cannot verify a suite.
 
-If a check spans an edit, a loop or a filtered unittest summary, the hook can suggest a separate rerun once per turn. It does not run tests itself. A simple `tee` before `tail` or a filter preserves failure evidence. The log path stays out of memory.
+If a check spans an edit, a loop or a filtered unittest summary, the hook can suggest a separate rerun once per turn. The same reminder applies if discovery passes after an edit but its output cannot confirm an earlier subset. Rerun that subset or use complete verbose discovery. A test count alone cannot establish coverage. The hook does not run tests itself. A simple `tee` before `tail` or a filter preserves failure evidence. The log path stays out of memory.
 
 Codex can reject a command after `PreToolUse` without sending `PostToolUse`. An earlier unmatched check normally leaves the turn uncertain. Only a later, paired pass of the same suite on the same revision can resolve it, and only with a matching native process rejection. For this case the hook checks up to 256 KiB appended to the local session file after the earlier call started. It matches the host call ID by hash. It never copies transcript text into the marker, ledger or prompt. Missing receipts, other sessions, printed messages and more than eight outstanding checks cannot establish verification.
 

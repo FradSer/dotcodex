@@ -25,6 +25,8 @@ Feature: Heuristic decision support
     And a fingerprint cannot be reused for a different command or turn
     And printing the exit code, showing Git status or checking Python syntax preserves the test summary
     And a verbose passing suite can renew an earlier passing subset when it lists all of its tests
+    And if a truncated discovery pass leaves a prior check stale the hook asks once for matching evidence
+    But neither a test count nor the reminder can renew the earlier subset
     But a passing summary from an earlier suite cannot verify an empty final test run
     And several passing summaries together can preserve an independent pass but cannot verify changes on their own
     And a failed full run in a batch cannot be cleared by retrying only its passing subset

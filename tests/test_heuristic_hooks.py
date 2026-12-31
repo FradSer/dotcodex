@@ -840,6 +840,33 @@ class HeuristicHooks(unittest.TestCase):
         self.event.update(session_id="third")
         self.assertIn('"outcome": "uncertain"', str(self.observe()))
 
+    def test_truncated_discovery_requests_missing_coverage_without_renewing_an_older_subset(self):
+        targeted = "python3 -m unittest -v test_items 2>&1 | tail -45"
+        clipped = "python3 -m unittest discover -v 2>&1 | tail -4"
+        for retry in ("none", "named", "original"):
+            with self.subTest(retry=retry):
+                self.event.update(session_id=retry)
+                self.observe()
+                self.change()
+                self.assertEqual(self.run_suite(True, targeted), {})
+                self.assertEqual(self.run_suite(True, clipped), {})
+                (self.root / "service.py").write_text(f"def save_item(): return 1  # {retry}\n")
+                hint = self.run_suite(True, clipped)["hookSpecificOutput"]
+                self.assertEqual(hint["hookEventName"], "PostToolUse")
+                self.assertIn("same selectors", hint["additionalContext"])
+                self.assertIn("test names", hint["additionalContext"])
+                self.assertNotIn("test_items", str(hint))
+                self.assertEqual(self.run_suite(True, clipped), {})
+                if retry == "named":
+                    self.assertEqual(self.run_suite(True, "python3 -m unittest discover -v"), {})
+                elif retry == "original":
+                    self.assertEqual(self.run_suite(True, targeted), {})
+                self.send("Stop")
+                with sqlite3.connect(self.db) as db:
+                    data = db.execute("SELECT payload FROM observations ORDER BY id DESC LIMIT 1").fetchone()
+                db.close()
+                self.assertEqual(json.loads(data[0])["outcome"], "uncertain" if retry == "none" else "verified")
+
     def test_observe_pairs_real_checks_with_the_same_unchanged_source_snapshot(self):
         self.observe()
         self.change()
