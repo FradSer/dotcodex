@@ -145,6 +145,15 @@ Feature: Heuristic decision support
     And a delayed shell call from a superseded request cannot claim the current lab through --assigned
     And only the current turn's approved calls can resolve the shortcut after replacement
 
+  Scenario: Keep a named source reusable across sessions
+    Given an optimization request directly names one project file and function
+    When the agent adds a demo or rewrites the baseline before setup
+    Then the assignment refuses the changed source before opening the lab or measuring
+    And the same assignment accepts the original bytes and extension
+    And a later session can recheck against the unchanged project file
+    But an archived copy cannot stand in for a different named source
+    And incidental references and unnamed experiments can use synthetic controls
+
   Scenario: Keep a broken proposal entry point out of a new lab
     Given a Python proposal script has a syntax error or reads sys.stdin without binding sys
     When automatic setup would freeze the script

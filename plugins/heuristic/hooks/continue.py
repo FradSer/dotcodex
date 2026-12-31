@@ -56,6 +56,31 @@ TARGET = re.compile(
 )
 
 
+def requested_source(root: Path, prompt: str) -> list[str] | None:
+    """Bind only a direct file/function request. Incidental references are hints at most."""
+    prefix = OPTIMIZE.match(prompt)
+    if not prefix:
+        return None
+    clause = re.split(r"[，,。；;\n]", prompt[prefix.end() :], maxsplit=1)[0].removeprefix("`").removeprefix("./")
+    target = TARGET.match(clause)
+    if not target or len(set(TARGET.findall(clause))) != 1:
+        return None
+    name = target[1]
+    if (
+        not observe.SOURCE.fullmatch(name)
+        or observe.SENSITIVE.search(name)
+        or any(part in observe.SKIP for part in Path(name).parts)
+    ):
+        return None
+    path = root / name
+    try:
+        if observe.project_path(root, path) != path or not path.is_file() or path.stat().st_size > 512_000:
+            return None
+        return [path.suffix, observe.digest(path.read_bytes())]
+    except (OSError, RuntimeError):
+        return None
+
+
 def reuse_key(root: Path, prompt: str) -> str | None:
     """A same-target hint is only for explicit reuse requests. It never establishes task fit."""
     if not OPTIMIZE.match(prompt) or not re.search(r"复用|\breuse\b", prompt, re.I):
@@ -148,9 +173,14 @@ def start(payload, root, marker, history, token, relative):
         )
     scope = active_experiment(payload["session_id"])
     assigned = hashlib.sha256(str(root / relative).encode()).hexdigest()
-    record = json.dumps(
-        {"token": token, "goal": goal, "target": target, "last": -1, "setup": not previous, "lab": assigned}
-    )
+    active = {"token": token, "goal": goal, "target": target, "last": -1, "setup": not previous, "lab": assigned}
+    if source := requested_source(root, prompt):
+        active["source"] = source
+        hint += (
+            "Use the original project file as the source for setup and recheck. Its bytes and extension must match. "
+            "Put demos and wrappers in separate files. Never substitute the archived baseline after a mismatch. "
+        )
+    record = json.dumps(active)
     try:
         scope.parent.parent.mkdir(mode=0o700, exist_ok=True)
         scope.parent.mkdir(mode=0o700, parents=True, exist_ok=True)

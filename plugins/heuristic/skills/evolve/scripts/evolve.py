@@ -457,9 +457,20 @@ def check_proposer(source: bytes) -> None:
         raise ValueError("Check propose.py syntax and retry setup in the same lab.") from exc
 
 
+def check_requested_source(record: dict | None, path: Path, fingerprint: str) -> None:
+    """Keep a named target usable for strict recheck in subsequent sessions."""
+    if record and record.get("source") and record["source"] != [path.suffix, fingerprint]:
+        raise ValueError(
+            "Different baseline. Use the original project file with its exact bytes and extension. "
+            "Keep demonstrations separate. Never substitute an archived copy after the source changes."
+        )
+
+
 def initialize(args):
     lab = args.lab
     record = assignment()
+    if args.assigned and record is None:
+        raise ValueError("No active assignment.")
     if record and record.get("lab") != path_hash(lab):
         raise ValueError(
             "Use only the assigned lab for this request. Run --assigned from the original project directory."
@@ -494,6 +505,7 @@ def initialize(args):
         contents["propose.py"] = args.proposer.read_bytes()
         check_proposer(contents["propose.py"])
     fingerprints = {name: hashlib.sha256(data).hexdigest() for name, data in contents.items()}
+    check_requested_source(record, args.source, fingerprints["baseline" + args.source.suffix])
     state = {"spec": fingerprints["spec.json"], "judge": fingerprints["judge.py"], "db": str(args.db), "trials": []}
     if submitted != raw:
         state["submitted_spec"] = hashlib.sha256(submitted).hexdigest()
@@ -930,6 +942,7 @@ def main():
             if state["status"] != "promoted":
                 raise ValueError("No verified export to recheck.")
             check_baseline(args.source, state)
+            check_requested_source(assignment(), args.source, state["baseline"]["sha256"])
             if any(
                 step["file"] == state["best"]["file"] and training_invalidated(args.db, step)
                 for step in state["trials"]

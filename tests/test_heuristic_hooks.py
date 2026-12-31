@@ -251,6 +251,89 @@ class HeuristicHooks(unittest.TestCase):
             timeout=8,
         )
 
+    def test_named_source_binds_new_labs_before_measurement_and_recheck(self):
+        example = PLUGIN / "examples/intercept"
+        source = self.root / "src/aim.py"
+        source.parent.mkdir()
+        source.write_bytes((example / "baseline.py").read_bytes())
+        spec = self.root / "request.json"
+        spec.write_text(json.dumps({**json.loads((example / "spec.json").read_bytes()), "run": "assigned"}))
+        prompt = "请帮我自动优化 `src/aim.py` 中的 `predict` 函数。保留原件，交付独立程序。有通过验收的版本就复用。"
+
+        def request(thread):
+            self.event.update(session_id=thread)
+            hint = self.send("UserPromptSubmit", prompt=prompt)["hookSpecificOutput"]["additionalContext"]
+            self.send("PreToolUse", tool_name="Bash", tool_use_id="command", tool_input={"command": "python3 runner"})
+            return self.root / re.search(r"\.heuristic/runs/[a-f0-9]{24}", hint)[0]
+
+        lab = request("first")
+        judge = self.root / "judge.py"
+        judge.write_text("open('meter-ran', 'a').close()\n" + (example / "judge.py").read_text())
+        wrapped = self.root / "demo.py"
+        wrapped.write_bytes(source.read_bytes() + b"\nif __name__ == '__main__': print(predict(1, 0, 0, 2))\n")
+        different = self.root / "demo.txt"
+        different.write_bytes(source.read_bytes())
+        for export in (wrapped, different):
+            for action in ("init", "auto"):
+                with self.subTest(export=export.name, action=action):
+                    setup = [action, spec, export, judge]
+                    if action == "auto":
+                        setup.append(example / "propose.py")
+                    opts = {"call": "command"} if action == "init" else {"cwd": source.parent, "lab": lab}
+                    rejected = self.assignment_cli(*setup, **opts)
+                    self.assertNotEqual(rejected.returncode, 0)
+                    self.assertIn("original project file", rejected.stderr)
+                    self.assertFalse(lab.exists())
+                    self.assertFalse(self.db.exists())
+                    self.assertFalse(list(self.root.rglob("meter-ran")))
+        result = self.assignment_cli(
+            "auto", spec, example / "baseline.py", example / "judge.py", example / "propose.py", call="command"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["status"], "promoted")
+        self.assertEqual((lab / "baseline.py").read_bytes(), source.read_bytes())
+        self.send("Stop")
+        before = self.db.read_bytes()
+        request("unchanged")
+        self.assertTrue(json.loads(self.assignment_cli("recheck", source, lab=lab).stdout)["reusable"])
+        self.send("Stop")
+        source.write_bytes(wrapped.read_bytes())
+        request("changed")
+        for path in (source, lab / "baseline.py"):
+            result = self.assignment_cli("recheck", path, lab=lab)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Different baseline", result.stderr)
+        self.assertEqual(before, self.db.read_bytes())
+
+    def test_only_clear_local_optimization_targets_bind_the_baseline(self):
+        root = self.root
+        (root / "nested/.git").mkdir(parents=True)
+        (root / "src").mkdir()
+        body = "def calc(): return 354697"
+        for name in ("target.py", "src/target.py", "secret.py", "nested/target.py"):
+            (root / name).write_text(body)
+        (root / "alias").symlink_to(root / "src", target_is_directory=True)
+        for request, bound in (
+            ("请帮我自动优化 target.py 中的 calc 函数。保持所有结果正确，尽可能减少平均元素读取次数。", True),
+            ("请自动优化 target.py 中的 calc，不要改 judge.py 中的 observe", True),
+            ("Automatically improve `src/target.py` function calc", True),
+            ("请自动改进 ./target.py 里的 calc", True),
+            ("请自动优化检索，参考 target.py 中的 calc", False),
+            ("请自动优化 target.py 中的 calc 和 src/target.py 中的 calc", False),
+            ("请自动优化 missing.py 中的 calc", False),
+            ("请自动优化 ../target.py 中的 calc", False),
+            ("请自动优化 alias/target.py 中的 calc", False),
+            ("请自动优化 nested/target.py 中的 calc", False),
+            ("请自动优化 secret.py 中的 calc", False),
+            ("$heuristic:evolve Create a new prediction program", False),
+        ):
+            with self.subTest(request=request):
+                self.send("UserPromptSubmit", prompt=request)
+                marker = next((root / ".heuristic/active").glob("*.json")).read_text()
+                self.assertNotIn("target.py", marker)
+                self.assertNotIn(body, marker)
+                self.assertEqual(bool(json.loads(marker).get("source")), bound)
+
     def test_explicit_assigned_path_uses_a_distinct_run_in_each_turn(self):
         child = self.root / "work"
         child.mkdir()
