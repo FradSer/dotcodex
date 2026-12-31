@@ -32,7 +32,13 @@ class HeuristicHooks(unittest.TestCase):
             subprocess.check_output(
                 cmd,
                 input=json.dumps(payload).encode(),
-                env={**os.environ, "PLUGIN_DATA": str(self.data), "HOME": str(self.root), "HEURISTIC_OBSERVE": "1"},
+                env={
+                    **os.environ,
+                    "PLUGIN_DATA": str(self.data),
+                    "HOME": str(self.root),
+                    "CODEX_HOME": str(self.root / ".codex"),
+                    "HEURISTIC_OBSERVE": "1",
+                },
                 cwd=self.root,
                 timeout=4,
             )
@@ -541,6 +547,82 @@ class HeuristicHooks(unittest.TestCase):
         self.run_suite(False)
         self.assertNotIn(b"PrivateSetting", self.db.read_bytes())
         self.assertNotIn(b"settings.json", self.db.read_bytes())
+
+    def test_host_rejection_needs_a_real_paired_retry_of_the_same_scope_and_revision(self):
+        sessions = self.root / ".codex/sessions"
+        sessions.mkdir(parents=True)
+        rejected = 'exec_command failed: CreateProcess { message: "Rejected(PrivateDiagnostic)" }'
+        command = "python3 -m unittest discover -v 2>&1 | tail -6"
+        for case in ("missing", "stale", "printed", "foreign", "wrong-id", "subset", "edited", "later", "recovered"):
+            with self.subTest(case=case):
+                self.event.update(session_id=case)
+                path = sessions / f"rollout-date-{'another' if case == 'foreign' else case}.jsonl"
+                self.event.update(transcript_path=str(path))
+                self.observe()
+                self.change()
+                source = self.root / "service.py"
+                source.write_text(source.read_text() + f"# {case}\n")
+                blocked = dict(
+                    tool_name="Bash",
+                    tool_use_id="call_one",
+                    tool_input={"command": "echo cleanup && " + command},
+                )
+                if case == "later":
+                    self.run_suite()
+                receipt = dict(
+                    type="function_call_output",
+                    call_id="call_two" if case == "wrong-id" else "call_one",
+                    output=("Process exited with code 0\nOutput:\n" if case == "printed" else "") + rejected,
+                )
+                line = json.dumps(dict(type="response_item", payload=receipt)) + "\n"
+                path.write_text(line if case == "stale" else "")
+                self.send("PreToolUse", **blocked)
+                if case not in ("missing", "stale"):
+                    with path.open("a") as log:
+                        log.write(line)
+                if case == "edited":
+                    source.write_text(source.read_text() + "# post-rejection change\n")
+                if case != "later":
+                    self.run_suite(True, "python3 -m unittest test_items" if case == "subset" else command)
+                self.send("Stop")
+                with sqlite3.connect(self.db) as db:
+                    row = db.execute("SELECT payload FROM observations ORDER BY id DESC LIMIT 1").fetchone()
+                db.close()
+                self.assertEqual(json.loads(row[0])["outcome"], "verified" if case == "recovered" else "uncertain")
+        self.assertNotIn(b"PrivateDiagnostic", self.db.read_bytes())
+
+    def test_mixed_or_filtered_pass_requests_a_separate_retry_only_once(self):
+        self.observe()
+        self.change()
+        mixed = "echo '# change' >> service.py; python3 -m unittest discover"
+        hint = self.run_suite(True, mixed)
+        self.assertIn("separate command", str(hint))
+        self.assertEqual(self.run_suite(True, mixed), {})
+        self.send("Stop")
+        self.event.update(session_id="second")
+        self.assertIn('"outcome": "uncertain"', str(self.observe()))
+        self.change()
+        command = "python3 -m unittest discover 2>&1 | tee PrivateTestLog | grep -E 'Ran |OK|FAILED|AssertionError'"
+        (self.root / "service.py").write_text("def save_item(): return 0")
+        self.run_suite(False, command)
+        self.change()
+        self.assertIn("separate command", str(self.run_suite(True, command)))
+        self.assertEqual(self.run_suite(), {})
+        self.send("Stop")
+        self.event.update(session_id="third")
+        summary = str(self.observe())
+        self.assertIn('"outcome": "verified"', summary)
+        self.assertIn("AssertionError", summary)
+        self.assertNotIn(b"PrivateTestLog", self.db.read_bytes())
+
+    def test_loop_results_alone_request_a_retry_without_verifying_edits(self):
+        self.observe()
+        self.change()
+        command = "for i in 1 2; do python3 -m unittest discover 2>&1 | tail -4; done"
+        self.assertIn("separate command", str(self.run_suite(True, command)))
+        self.send("Stop")
+        self.event.update(session_id="second")
+        self.assertIn('"outcome": "uncertain"', str(self.observe()))
 
     def test_observe_can_record_a_requested_edit_without_running_tests(self):
         prompts = (

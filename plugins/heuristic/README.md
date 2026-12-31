@@ -11,7 +11,7 @@ codex plugin marketplace add "$PWD"
 codex plugin add heuristic@frad-dotcodex
 ```
 
-Start a fresh local Codex session. Open `/hooks` in the CLI or **Settings → Hooks** on desktop. Review and trust the five [hook events](hooks/hooks.json) to enable Observe, automatic continuation and reuse hints. Version 1.3.12 resolves the assigned experiment locally and gives timely reminders about test discovery and missing shell editors. Updates to those commands or scripts can require another review. The skills and automatic runner work without hooks. Local plugins, hooks and data do not automatically sync to cloud tasks.
+Start a fresh local Codex session. Open `/hooks` in the CLI or **Settings → Hooks** on desktop. Review and trust the five [hook events](hooks/hooks.json) to enable Observe, automatic continuation and reuse hints. Version 1.3.13 distinguishes rejected test launches from unfinished checks and suggests separate retries when results are ambiguous. Updates to those commands or scripts can require another review. The skills and automatic runner work without hooks. Local plugins, hooks and data do not automatically sync to cloud tasks.
 
 ## Observe ordinary development
 
@@ -24,6 +24,10 @@ Ask for a feature or fix as usual. No metric, baseline or explicit skill invocat
 3. `Stop` records changed source and test references once in the ledger. Each reference includes up to 12 symbol names. The hook compares up to 2,000 initial symbol fingerprints to prioritize new names. It reports `verified` only when the recorded suites passed on the final snapshot. Parallel hook updates and Stop share a lock so that independent results survive. A current failure yields `failed`. Missing, ambiguous or stale evidence yields `uncertain`. Rerun the same checks after edits. These labels describe observed results only. Dynamic scripts, different test selectors, truncated output and uncovered code limit what can be inferred. Interrupts and unchanged turns add no observations. An immediate reply such as “确认有效” or “确认有回归” in the same session can qualify that result.
 
 Finish editing before starting a separate command for each suite. Observe ignores quoted commands and simple here-documents. It tracks literal `cd` commands and skips tests after grouped or conditional directory changes, including scratch copies in subshells. Multiple unittest summaries in one output cannot verify a suite.
+
+If a check spans an edit, a loop or a filtered unittest summary, the hook can suggest a separate rerun once per turn. It does not run tests itself. A simple `tee` before `tail` or a filter preserves failure evidence. The log path stays out of memory.
+
+Codex can reject a command after `PreToolUse` without sending `PostToolUse`. An earlier unmatched check normally leaves the turn uncertain. Only a later, paired pass of the same suite on the same revision can resolve it, and only with a matching native process rejection. For this case the hook checks up to 256 KiB appended to the local session file after the earlier call started. It matches the host call ID by hash. It never copies transcript text into the marker, ledger or prompt. Missing receipts, other sessions, printed messages and more than eight outstanding checks cannot establish verification.
 
 Every recognized test command, including one followed by diagnostics, needs matching `PreToolUse`, `PostToolUse` and `Stop` fingerprints. The fingerprint covers source files and common configuration inputs (`.json`, `.jsonc`, `.yaml`, `.yml`, `.toml`, `.ini`, `.cfg`, `.conf`, `.properties` and `.lock`). Configuration paths and contents stay out of observation records. The comparison cannot detect changes reverted between snapshots or changes to unobserved inputs.
 

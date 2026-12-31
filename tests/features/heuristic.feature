@@ -63,6 +63,10 @@ Feature: Heuristic decision support
     Then both results survive and Stop reports the failure once
     And a late result cannot reopen a stopped or replaced turn
     But a pass from an unpaired hook or a test that loaded old code cannot verify the new code
+    And a host rejection can retire an earlier pending check only after a paired pass of the same suite and revision
+    But another session, printed messages, missing receipts, a pending rerun or a passing subset cannot retire it
+    And an ambiguous passing summary prompts one separate retry without granting verification
+    And a failure through tee and a filter survives a clean rerun without storing the log path
     And editing a test input such as settings.json invalidates the pass without recording the configuration
     And a nested Git working copy cannot grade the enclosing project through a command, working directory or test path
     And a passing unittest summary with handled error logs remains a pass

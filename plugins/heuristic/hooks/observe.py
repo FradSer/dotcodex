@@ -36,6 +36,7 @@ TEST = re.compile(
     r"^(?:uv run (?:--locked )?)?"
     r"(?:(?:python(?:3(?:\.\d+)?)? +(?:-(?:[BIS]+|X +dev|W +[\w.:]+) +)*-m +)?(unittest|pytest)|"
     r"(swift|cargo|go|npm|pnpm) +test)(?=\s|$)[^;|\n&`]*?(?:2>&1)?\s*"
+    r"(?:\|\s*tee +(?:-a +)?[\w./-]+\s*)?"
     r"(?:\|\s*(?:tail(?: +-n)? +-?\d+|(?P<filter>(?:grep|rg|head)\b[^\n]*)))?$"
 )
 UNIT_OK = re.compile(r"(?m)^Ran ([1-9]\d*) tests? in [^\n]+\s+OK[ \t]*(?:\[exit=0\])?[ \t]*$")
@@ -157,7 +158,8 @@ def recall(root, prompt, files, active):
     matches = matches[:3]
     context = (
         "Heuristic Observe is passive. Continue ordinary development. If testing is allowed, run one suite per command, "
-        "keep its full summary and retry failed checks with the same selectors after the final edit. "
+        "separate it from edits and cleanup, keep its full summary and retry failed checks with the same selectors "
+        "after the final edit. "
         "Stop saves project evidence automatically. Never call Heuristic tools (including start, record or finish), "
         "write memory, score the work, read plugin code or run an experiment for this observation. "
     )
@@ -330,6 +332,75 @@ def same_batch(root: Path, cwd: Path, runner: str, parts: list[str], suites: lis
     return True
 
 
+def receipt_log(payload: dict) -> Path | None:
+    """Only use the host's local session file, never a path supplied in a command."""
+    path = Path(payload.get("transcript_path") or "")
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    try:
+        if (
+            path.is_relative_to(home / "sessions")
+            and path.name.startswith("rollout-")
+            and path.name.endswith(f"-{payload['session_id']}.jsonl")
+            and path.resolve() == home.resolve() / path.relative_to(home)
+            and path.is_file()
+        ):
+            return path
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def receipt_position(payload: dict) -> list | None:
+    path, tool_id = receipt_log(payload), payload.get("tool_use_id")
+    if path and isinstance(tool_id, str) and tool_id:
+        try:
+            info = path.stat()
+            return [digest(tool_id.encode()), info.st_ino, info.st_size]
+        except OSError:
+            pass
+    return None
+
+
+def was_rejected(payload: dict, position: list) -> bool:
+    """A missing PostToolUse alone cannot establish that execution was rejected."""
+    path = receipt_log(payload)
+    if not path:
+        return False
+    expected, inode, offset = position
+    try:
+        with path.open("rb") as stream:
+            if os.fstat(stream.fileno()).st_ino != inode:
+                return False
+            stream.seek(offset)
+            for line in stream.read(262144).splitlines():
+                if b"function_call_output" not in line or b"CreateProcess" not in line:
+                    continue
+                event = json.loads(line)
+                item = event.get("payload") or {}
+                if (
+                    event.get("type") == "response_item"
+                    and item.get("type") == "function_call_output"
+                    and isinstance(item.get("call_id"), str)
+                    and digest(item["call_id"].encode()) == expected
+                    and isinstance(item.get("output"), str)
+                    and item["output"].startswith('exec_command failed: CreateProcess { message: "Rejected(')
+                ):
+                    return True
+    except (OSError, ValueError, AttributeError, RecursionError):
+        pass
+    return False
+
+
+def retry_hint(active: dict, hints: list[str]) -> None:
+    if not active.get("retry_hint"):
+        active["retry_hint"] = True
+        hints.append(
+            "This output cannot verify the final files. If testing is allowed and within budget, "
+            "rerun the same suite once in a separate command after edits, without filters or cleanup. "
+            "Keep the full summary. Do not repeat an already verified run."
+        )
+
+
 def tested(payload, root, active, hints: list[str]):
     command = payload.get("tool_input", {}).get("command", "").strip()
     # Require the suite's summary even if the shell reports a successful tail.
@@ -346,28 +417,46 @@ def tested(payload, root, active, hints: list[str]):
     # Earlier failures remain informative, but later edits might invalidate a pass.
     suites = [(i, m) for i, part in enumerate(parts) if (m := TEST.fullmatch(part.strip()))]
     if not suites:
+        if (
+            isinstance(output, str)
+            and any(re.match(r"\s*do +python3? +-m +unittest\b", p) for p in parts)
+            and UNIT_OK.search(output)
+        ):
+            retry_hint(active, hints)
+            return True
         return bool(missing)
     index, match = suites[-1]
     local = test_scope(root, workdir, parts[:index], match)
     if not local:
         return bool(missing)
     # Even a standalone suite can load a module before another tool changes it.
-    call = digest(json.dumps([payload.get("tool_use_id"), workdir, command]).encode())
+    cwd, scope = local
+    tool_id = payload.get("tool_use_id")
+    call = digest(json.dumps([tool_id, workdir, command]).encode())
+    pending = active.setdefault("pending", {})
     if payload["hook_event_name"] == "PreToolUse":
-        pending = active.setdefault("pending", {})
         if len(pending) >= 8:
-            pending.pop(next(iter(pending)))
-        pending[call] = revision(snapshot(root))
+            active["overflow"] = True
+            return True
+        receipt = receipt_position(payload) if len(suites) == 1 else None
+        pending[call] = [revision(snapshot(root)), scope, receipt]
         return True
-    before = active.get("pending", {}).pop(call, None)
+    earlier = []
+    for key in pending:
+        if key == call:
+            break
+        earlier.append(key)
+    entry = pending.pop(call, None)
+    before = entry[0] if isinstance(entry, list) else None
     if not isinstance(output, str):
         return True
-    cwd, scope = local
     runner = match[1] or match[2]
     failed = TEST_FAILURE.search(output)
     # A filter can reveal a real failure while hiding the rest of a suite.
     # Never use a selected excerpt to verify the result or clear a failure.
     if match["filter"] and not failed:
+        if UNIT_OK.search(output):
+            retry_hint(active, hints)
         return True
     summaries = len(re.findall(r"(?m)^Ran \d+ tests? in ", output))
     batch = len(suites) > 1 or summaries > 1
@@ -406,6 +495,15 @@ def tested(payload, root, active, hints: list[str]):
     files = snapshot(root) if before and (passed or failed) else None
     tested = before if before and before == revision(files) else None
     state = "unknown" if not tested else "failed" if failed else "passed"
+    if state == "unknown" and passed and not failed:
+        retry_hint(active, hints)
+    if state == "passed" and earlier:
+        # A rejected process has PreToolUse but no PostToolUse. Only its
+        # same-revision retry can retire it. Keep concurrent checks pending.
+        for key in earlier:
+            old = pending[key]
+            if isinstance(old, list) and old[:2] == [tested, scope] and old[2] and was_rejected(payload, old[2]):
+                del pending[key]
     previous = active["checks"].get(scope)
     if state == "unknown" and previous and previous[1] == "failed":
         return True
@@ -464,7 +562,7 @@ def finish(root, active, last):
     outcome = "uncertain"
     if "failed" in states:
         outcome = "failed"
-    elif states == {"passed"} and not active.get("pending"):
+    elif states == {"passed"} and not active.get("pending") and not active.get("overflow"):
         outcome = "verified"
     row = {
         "changes": refs,
