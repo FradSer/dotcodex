@@ -177,8 +177,27 @@ Feature: Heuristic decision support
     But a tie or reversal at any index blocks the change even if the median improves
     And labs created with the original range rule keep that rule and separate history
 
+  Scenario: Compare independent repetitions without treating their positions as paired cases
+    Given an exchangeable workload and independent sampling declared before measurement
+    When the order of its repeated readings changes
+    Then both the training decision and independent confirmation are unchanged
+    And candidate variance as well as baseline variance can block a lucky improvement
+    And both splits must clear the requested median gain and all guards
+    And an exact mean gain at the minimum qualifies even if both means are recurring decimals
+    And matched cases still require every pair to improve
+    And the sampling rule separates memory without increasing the number of evaluations
+    And a conflicting checkpoint cannot switch the sampling method
+    And two quiet batches on incompatible scales cannot confirm an independent gain
+
+  Scenario: Account for selecting the best of several noisy edits
+    Given a repeated experiment has tried several candidates
+    When the finalist obtains some barely positive paired gains
+    Then the single sealed comparison requires stronger evidence before promotion
+    And recheck applies the same selection rule
+    But existing experiments keep the rule and history with which they were started
+
   Scenario: Validate repeated measurements without tuning on the reserved split
-    Given repeated training produced a provisional winner
+    Given paired training produced a provisional winner
     When training closes with less than one batch remaining or reaches its target
     Then one sealed comparison pairs the original and export on matching fresh seeds
     And variable gains must clear the noise threshold and cover paired variation on both splits or the widest baseline range on one

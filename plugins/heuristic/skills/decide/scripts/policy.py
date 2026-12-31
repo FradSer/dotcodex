@@ -108,6 +108,7 @@ class RepeatGate(NamedTuple):
 
     minimum: Decimal
     consistent: bool
+    support: dict[str, float] | None = None
 
 
 def evaluate(plan, best, request, *, repeats: RepeatGate | None = None):
@@ -138,5 +139,5 @@ def evaluate(plan, best, request, *, repeats: RepeatGate | None = None):
     elif gain < minimum:
         reasons.append("below_min_gain")
     elif repeats is not None and not repeats.consistent:
-        reasons.append("inconsistent_pairs")
+        reasons.append("uncertain_gain" if repeats.support is not None else "inconsistent_pairs")
     return ("discard" if reasons else "keep"), reasons, float(gain)

@@ -11,7 +11,7 @@ codex plugin marketplace add "$PWD"
 codex plugin add heuristic@frad-dotcodex
 ```
 
-Start a fresh local Codex session. Open `/hooks` in the CLI or **Settings → Hooks** on desktop. Review and trust the five [hook events](hooks/hooks.json) to enable Observe, automatic continuation and reuse hints. Version 1.3.23 compares paired measurements in new repeated runs. Previously created labs retain their original rule. Updates to those commands or scripts can require another review. The skills and automatic runner work without hooks. Local plugins, hooks and data do not automatically sync to cloud tasks.
+Start a fresh local Codex session. Open `/hooks` in the CLI or **Settings → Hooks** on desktop. Review and trust the five [hook events](hooks/hooks.json) to enable Observe, automatic continuation and reuse hints. Version 1.3.24 distinguishes matched cases from independent measurements and checks the strength of a win after multiple attempts. Previously created labs retain their original rule. Updates to those commands or scripts can require another review. The skills and automatic runner work without hooks. Local plugins, hooks and data do not automatically sync to cloud tasks.
 
 ## Observe ordinary development
 
@@ -87,9 +87,16 @@ For exact counts on fixed inputs, keep one measurement and omit `min_gain` unles
 
 For variable measurements such as elapsed time, set an odd `repeats` in the spec. The default is 1. With `"repeats": 3` and `"max_trials": 7`, the runner can try two candidates. Each reserves three training executions and one slot stays unused. Baseline setup uses three separate calls. A single sealed comparison, if needed, uses three more calls per program. A later `recheck` uses training data only, with the same count per program. Respect any total execution limit when planning these costs.
 
-With repeats enabled, the judge receives a zero-based `HEURISTIC_REPEAT_INDEX`. Use the same training cases in the same order for all programs. New labs use `median-paired-v2`. Every guard must pass and every matching pair must improve. The difference between medians must meet the user's `min_gain`. Training compares against the current best. Holdout and recheck compare the finalist against the original program, including their original training readings.
+Choose the sampling design **before** measuring anything. Check all guards on every reading. The difference between medians must improve strictly and meet the user's `min_gain` on both splits. Training compares to the incumbent. Holdout and recheck compare the finalist to the original, including their original training readings. Only the holdout can authorize an export.
 
-For timing, warm up each program outside the measured region. The baseline runs first in training. The finalist runs first in paired validation and recheck to expose first-batch effects. This reversal costs no extra measurements. It cannot rule out every form of drift or contention. Keep the workload and machine load comparable.
+- Omit `sampling` or set `"sampling": "paired"` for matching cases, such as a different input size at each index. Use this default if unsure.
+- Set `"sampling": "independent"` for independent repetitions of the same workload, such as timings of equivalent batches after warm-up. The two splits must use distinct inputs from comparable workloads on the same scale. Use paired measurements if the index determines difficulty. Do not infer independence from the readings or switch rules after seeing a score.
+
+With repeats enabled, the judge receives a zero-based `HEURISTIC_REPEAT_INDEX`. Use the same case schedule for each program. The shared seed controls inputs even in independent mode. Independence refers to measurement errors such as timing jitter. For timing, warm up each program outside the measured region. The baseline runs first in training. The finalist runs first in validation and recheck to expose first-batch effects. This reversal costs no extra measurements. It cannot rule out drift or contention.
+
+#### Matched cases
+
+New paired labs use `median-paired-v3`. Every matching pair must improve. After two or more attempts, the smallest paired gain in each split must also reach half of that split's difference between medians. This additional check applies to validation and recheck only.
 
 For example, times of 9.9, 10.0 and 10.1 ms falling to 9.86, 9.95 and 10.055 ms save 0.04, 0.05 and 0.045 ms. The spread of those savings is 0.01 ms. When that spread is at most a quarter of the smallest saving, the noise threshold can fall to four times the spread. Validation checks this condition across **all** training and fresh pairs together. A repeatably small saving can then pass despite large differences between cases.
 
@@ -98,9 +105,23 @@ For more variable gains the runner applies these checks.
 - For each batch subtract half the smaller of the two ranges from the reference range. Training also requires at least half the original baseline range. Validation keeps the larger batch threshold. An unusually large win cannot raise the threshold above the original full range.
 - Both median gains must cover their own range of paired gains, or one must cover the wider baseline range. Add the smaller range from each batch. If that sum is less than 75% of the sum of the two baseline ranges, require the original full training range on training and the wider baseline range on validation.
 
-The top-level `effective_min_gain` retains the larger of the requested minimum and initial baseline range for compatibility. Read the per-trial and validation `effective_min_gain` for the applied thresholds. A failed pairing check can still block a gain above that threshold. Existing labs without a rule identifier keep their original full-range policy and separate ranking history. These rules are heuristics. Independent jitter can still hide a real gain or allow a false promotion.
+The top-level `effective_min_gain` in paired mode is the larger of the requested minimum and the initial baseline range. Read each decision's `effective_min_gain` for the actual median threshold. A failed consistency check can still block a gain above it.
 
-Inspect `budget.charged` for reserved training slots and `measurements` for attempts per batch. Each batch yields one decision. An incomplete batch is inconclusive and its slots stay spent. Retry through Evolve. A scalar Decide `record` cannot complete a lab trial. New paired runs match the saved batch to the ledger by digest before replaying a committed decision. Interrupted labs from the initial paired preview retain the exact ledger plan for that step. If a committed batch predates digests, the runner checks its saved readings and recomputes the decision before resuming. The earlier ranking cohort stays separate. If interrupted during measurement, the runner counts the pending attempt and discards the partial score. Training samples stay in the lab. The runner retains only aggregate validation results and excludes incompatible repeat policies from ranking. Equivalent numeric minimums such as `0` and `0.0` share history.
+#### Independent readings
+
+New independent labs use `median-independent-v1`. The positions of the readings carry no information. Each comparison estimates the standard error of the mean difference as `E = sqrt((variance_before + variance_after) / n)` with sample variances and `n` readings per program.
+
+- The median gain must reach `E / 2`. The mean gain must be positive and reach `E`. Both must also meet the requested minimum. On fresh data the mean gain must additionally cover three standard errors of the reference mean.
+- Two individually quiet batches can hide a shift between them. As an extra veto only, combine the two batches for each program. The combined mean gain must cover `sqrt(3 / n) * max(0.75 * reference_range, 0.55 * candidate_range)`. Require 10% more after multiple attempts. A strong training score cannot offset a failed fresh comparison.
+- The top-level `effective_min_gain` is the requested minimum. Each trial and validation reports its own median threshold and `support` with the mean gain and threshold. Validation also reports the combined comparison. `uncertain_gain` means the median passed but the supporting checks failed.
+
+These margins are empirical heuristics. They do not establish statistical significance. They put more weight on fresh reference noise and penalize candidate variability. Three readings can miss small gains and accept lucky results, especially when the candidate is noisier. Budget more repeats in advance for small effects when possible. More repeats reduce the number of distinct candidates under the same cap.
+
+#### Costs and compatibility
+
+Unmarked labs retain the original full-range policy. Existing `median-paired-v2` labs retain the original paired policy without the extra selection check. Each rule has separate ranking history.
+
+Inspect `budget.charged` for reserved training slots and `measurements` for attempts per batch. Each batch yields one decision. An incomplete batch is inconclusive and its slots stay spent. Retry through Evolve. A scalar Decide `record` cannot complete a lab trial. New repeated runs match the saved batch to the ledger by digest before replaying a committed decision. Interrupted labs from the initial paired preview retain the exact ledger plan for that step. If a committed batch predates digests, the runner checks its saved readings and recomputes the decision before resuming. The earlier ranking cohort stays separate. If interrupted during measurement, the runner counts the pending attempt and discards the partial score. Training samples stay in the lab. The runner retains only aggregate validation results and excludes incompatible repeat policies from ranking. Equivalent numeric minimums such as `0` and `0.0` share history.
 
 ### How automatic continuation works
 

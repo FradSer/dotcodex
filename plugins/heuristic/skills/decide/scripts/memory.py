@@ -257,6 +257,8 @@ def record(db, request, row, state, now, *, defer_keep=False, repeats=None):
     }
     if repeats is not None:
         event["effective_min_gain"] = float(repeats.minimum)
+        if repeats.support is not None:
+            event["support"] = repeats.support
     if "lesson" in request:
         event["lesson"] = request["lesson"]
     db.execute(

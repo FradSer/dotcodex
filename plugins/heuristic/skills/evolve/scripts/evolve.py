@@ -19,7 +19,7 @@ from typing import NamedTuple
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "decide/scripts"))
 import policy
-from contract import OPTION, PLAN, RUN, TOOLS, array, number, obj, string, validate
+from contract import OPTION, PLAN, RUN, TOOLS, array, choice, number, obj, string, validate
 from judge_guard import check_judge
 from memory import (
     DEFAULT_DB,
@@ -33,7 +33,9 @@ from memory import (
 )
 
 START = TOOLS["start"][1]["properties"]
-PAIRED_RULE = "median-paired-v2"
+PREVIOUS_PAIRED_RULE = "median-paired-v2"
+PAIRED_RULE = "median-paired-v3"
+INDEPENDENT_RULE = "median-independent-v1"
 SPEC = obj(
     {
         **{k: v for k, v in PLAN.items() if k not in ("options", "limit", "weights")},
@@ -41,6 +43,7 @@ SPEC = obj(
         "target": START["target"],
         "max_trials": START["max_trials"],
         "repeats": {"type": "integer", "minimum": 1, "maximum": 31},
+        "sampling": choice("paired", "independent"),
         "timeout": {"type": "integer", "minimum": 1, "maximum": 3600},
     },
     *RUN,
@@ -91,7 +94,11 @@ def path_hash(lab):
 
 
 def verify(lab, state):
-    if "measurement_rule" in state and state["measurement_rule"] != PAIRED_RULE:
+    if "measurement_rule" in state and state["measurement_rule"] not in (
+        PREVIOUS_PAIRED_RULE,
+        PAIRED_RULE,
+        INDEPENDENT_RULE,
+    ):
         raise ValueError("Unknown repeated measurement rule. Use the original runner.")
     if "lab" in state and state["lab"] != path_hash(lab):
         raise ValueError("Use the original lab directory for this experiment.")
@@ -198,10 +205,62 @@ def paired_batch(before: dict, after: dict, sign: int) -> PairedBatch:
     return PairedBatch(reference, min(reference, max(b) - min(b)), changes)
 
 
+def independent_values(batch: dict) -> list[Decimal]:
+    """Use a canonical order for exchangeable readings."""
+    return sorted(Decimal(str(v)) for v in batch["samples"])
+
+
+def mean_variance(values: list[Decimal]) -> Decimal:
+    """Estimate the variance of a sample mean."""
+    n = len(values)
+    center = sum(values) / n
+    return sum((v - center) ** 2 for v in values) / (n * (n - 1))
+
+
+def independent_gate(
+    state: dict, before: dict, after: dict, sign: int, requested: Decimal, validation: bool
+) -> policy.RepeatGate:
+    """Independent repetitions have no meaningful per-index differences."""
+    reference, candidate = independent_values(before), independent_values(after)
+    # Subtract equal-size totals before rounding a potentially recurring mean.
+    n = len(reference)
+    gain = sign * (sum(candidate) - sum(reference)) / n
+    left = mean_variance(reference)
+    error = (left + mean_variance(candidate)).sqrt()
+    minimum = max(requested, error / 2)
+    # The median guards against a lucky tail. Require the average to agree,
+    # with stronger evidence from the fresh reference after selection.
+    floor = max(requested, error)
+    if validation:
+        floor = max(floor, 3 * left.sqrt())
+    confirmed = gain > 0 and gain >= floor
+    support = {"mean_gain": float(gain), "mean_floor": float(floor)}
+    if validation:
+        original, selected = state["baseline"], state["best"]
+        training = independent_gate(state, original, selected, sign, requested, False)
+        trained = sign * (Decimal(str(selected["value"])) - Decimal(str(original["value"])))
+        confirmed = confirmed and training.consistent and trained > 0 and trained >= training.minimum
+
+        # Only use the combined readings to veto. Two individually quiet
+        # batches can still conceal a shift or a highly variable candidate.
+        a = independent_values(original) + reference
+        b = independent_values(selected) + candidate
+        combined = sign * (sum(b) - sum(a)) / (2 * n)
+        width = max(Decimal("0.75") * (max(a) - min(a)), Decimal("0.55") * (max(b) - min(b)))
+        cutoff = width * (Decimal(3) / n).sqrt()
+        if len(state["trials"]) > 1:
+            cutoff *= Decimal("1.1")
+        support.update(combined_gain=float(combined), combined_floor=float(cutoff))
+        confirmed = confirmed and combined >= cutoff
+    return policy.RepeatGate(minimum, confirmed, support)
+
+
 def repeat_gate(spec: dict, state: dict, before: dict, after: dict, *, validation: bool = False) -> policy.RepeatGate:
-    """Compare like-indexed readings before removing the reserved samples."""
+    """Apply the rule frozen at setup before removing the reserved samples."""
     sign = 1 if spec["direction"] == "max" else -1
     requested = Decimal(str(spec.get("min_gain", 0)))
+    if state["measurement_rule"] == INDEPENDENT_RULE:
+        return independent_gate(state, before, after, sign, requested, validation)
     batch = paired_batch(before, after, sign)
     changes = batch.changes
     confirmed = True
@@ -234,6 +293,10 @@ def repeat_gate(spec: dict, state: dict, before: dict, after: dict, *, validatio
     if weakest >= margin:
         floor = min(floor, margin)
         confirmed = True
+    if validation and state["measurement_rule"] == PAIRED_RULE and len(state["trials"]) > 1:
+        # Selecting among several candidates makes a marginal win less convincing.
+        fresh = sign * (Decimal(str(after["value"])) - Decimal(str(before["value"])))
+        confirmed = confirmed and 2 * min(training.changes) >= gain and 2 * min(batch.changes) >= fresh
     return policy.RepeatGate(max(requested, floor), confirmed)
 
 
@@ -266,6 +329,11 @@ def assigned_lab() -> Path:
     return lab
 
 
+def measurement_rule(spec: dict) -> str:
+    """Fix the comparison design before evaluating either program."""
+    return INDEPENDENT_RULE if spec.get("sampling") == "independent" else PAIRED_RULE
+
+
 def initialize(args):
     lab = args.lab
     record = assignment()
@@ -279,6 +347,8 @@ def initialize(args):
     spec = json.loads(raw)
     validate(SPEC, spec)
     repeats = spec.get("repeats", 1)
+    if "sampling" in spec and repeats == 1:
+        raise ValueError("sampling requires at least three repeats")
     if repeats % 2 == 0 or repeats > spec["max_trials"]:
         raise ValueError("repeats must be odd and fit within max_trials")
     if len(spec["run"]) > 76:
@@ -317,8 +387,10 @@ def initialize(args):
         state.update(baseline=result, best=result)
         if repeats > 1:
             state["budget"] = {"limit": spec["max_trials"], "repeats": repeats, "charged": 0}
-            state["measurement_rule"] = PAIRED_RULE
-            state["effective_min_gain"] = noise_floor(spec.get("min_gain", 0), result)
+            rule = measurement_rule(spec)
+            minimum = spec.get("min_gain", 0)
+            state["measurement_rule"] = rule
+            state["effective_min_gain"] = minimum if rule == INDEPENDENT_RULE else noise_floor(minimum, result)
             validate(PLAN["min_gain"], state["effective_min_gain"], "baseline noise floor")
         verify(stage, state)
         state.update(
@@ -338,9 +410,11 @@ def training_plan(spec, state, options, *, numeric_floor=False):
     protocol = [spec["protocol"], state["judge"], spec["timeout"]]
     plan = {k: v for k, v in spec.items() if k in PLAN}
     if spec.get("repeats", 1) > 1:
-        if state.get("measurement_rule") == PAIRED_RULE:
+        if "measurement_rule" in state:
             floor = state["effective_min_gain"]
-            protocol.extend([PAIRED_RULE, spec["repeats"], floor if numeric_floor else policy.numeric_key(floor)])
+            protocol.extend(
+                [state["measurement_rule"], spec["repeats"], floor if numeric_floor else policy.numeric_key(floor)]
+            )
         else:
             protocol.extend(["median-range-v1", spec["repeats"]])
             plan["min_gain"] = state["effective_min_gain"]
@@ -349,7 +423,7 @@ def training_plan(spec, state, options, *, numeric_floor=False):
 
 def trial_evidence(state: dict, fingerprint: str) -> str:
     evidence = f"train sha256={fingerprint}"
-    if state.get("measurement_rule") == PAIRED_RULE:
+    if "measurement_rule" in state:
         # A scalar median alone cannot identify the original ordering or paired decision.
         feedback = state["pending"].get("feedback", {})
         evidence += " batch=" + hashlib.sha256(encode(feedback).encode()).hexdigest()
@@ -357,7 +431,7 @@ def trial_evidence(state: dict, fingerprint: str) -> str:
 
 
 def training_gate(spec: dict, state: dict, result: dict) -> policy.RepeatGate | None:
-    if state.get("measurement_rule") == PAIRED_RULE and "error" not in result and all(result["checks"].values()):
+    if "measurement_rule" in state and "error" not in result and all(result["checks"].values()):
         return repeat_gate(spec, state, state["best"], result)
     return None
 
@@ -436,7 +510,7 @@ def trial(args, spec, state, option, code):
         "baseline_evidence": evidence,
     }
     early_batch = False
-    if pending is not None and state.get("measurement_rule") == PAIRED_RULE:
+    if pending is not None and state.get("measurement_rule") == PREVIOUS_PAIRED_RULE:
         # Only retry a numeric-floor plan if this exact ledger row already used it.
         old_protocol = training_plan(spec, state, [option], numeric_floor=True)["protocol"]
         if training_protocol(args.db, identity) == old_protocol:
@@ -450,7 +524,7 @@ def trial(args, spec, state, option, code):
         if opened["state"]["status"] != "budget_spent":
             raise ValueError("Run ID already used. Inspect the run with resume.")
         event = execute("resume", identity, args.db, expected_baseline_evidence=evidence)["trials"][0]
-        if state.get("measurement_rule") == PAIRED_RULE:
+        if "measurement_rule" in state:
             matches = bool(feedback) and event["evidence"] == trial_evidence(state, fingerprint)
             if not matches and not (early_batch and matches_early_batch(spec, state, event, feedback, fingerprint)):
                 raise ValueError("Restore the matching training checkpoint before resuming this lab.")
@@ -487,8 +561,9 @@ def trial(args, spec, state, option, code):
             "record", request, args.db, defer_keep=True, expected_baseline_evidence=evidence, repeats=gate
         )
         event = recorded["trial"]
-    if "effective_min_gain" in event:
-        result["effective_min_gain"] = event["effective_min_gain"]
+    for field in ("effective_min_gain", "support"):
+        if field in event:
+            result[field] = event[field]
     state.pop("pending", None)
     state["trials"].append(
         {
@@ -536,8 +611,8 @@ def propose(args, spec, state):
     }
     if repeats > 1:
         context.update(repeats=repeats, effective_min_gain=state["effective_min_gain"])
-        if state.get("measurement_rule") == PAIRED_RULE:
-            context.update(measurement_rule=PAIRED_RULE, min_gain=spec.get("min_gain", 0))
+        if "measurement_rule" in state:
+            context.update(measurement_rule=state["measurement_rule"], min_gain=spec.get("min_gain", 0))
     try:
         reply = subprocess.run(
             [sys.executable, "-I", "-B", str(lab / "propose.py")],
@@ -593,7 +668,7 @@ def compare(lab, spec, state, winner, split):
     repeats = spec.get("repeats", 1)
     seeds = [str(secrets.randbits(64)) for _ in range(repeats)] if split == "holdout" else None
     baseline = lab / state["baseline"]["file"]
-    if state.get("measurement_rule") == PAIRED_RULE:
+    if "measurement_rule" in state:
         # Reverse the training order so a first-batch penalty cannot favor the same program twice.
         after = measure(lab, spec, winner, split, seeds)
         before = measure(lab, spec, baseline, split, seeds)
@@ -602,10 +677,12 @@ def compare(lab, spec, state, winner, split):
         after = measure(lab, spec, winner, split, seeds)
     result = {"baseline": before, "candidate": after}
     gate = None
-    if state.get("measurement_rule") == PAIRED_RULE:
+    if "measurement_rule" in state:
         if all("error" not in item and all(item["checks"].values()) for item in (before, after)):
             gate = repeat_gate(spec, state, before, after, validation=True)
             result["effective_min_gain"] = float(gate.minimum)
+            if gate.support is not None:
+                result["support"] = gate.support
     elif repeats > 1 and "error" not in before:
         floor = noise_floor(state["effective_min_gain"], before)
         spec = {**spec, "min_gain": floor}
@@ -705,6 +782,10 @@ def main():
         if str(args.db) != state["db"]:
             raise ValueError("Resume with the original --db path")
         spec = json.loads((args.lab / "spec.json").read_bytes())
+        rule = state.get("measurement_rule")
+        # Unmarked specs predate independent sampling and may still use v1 or v2.
+        if ("sampling" in spec or rule == INDEPENDENT_RULE) and rule != measurement_rule(spec):
+            raise ValueError("Checkpoint does not match the frozen sampling method.")
         if args.action == "auto":
             if args.spec is not None:
                 for path, field in ((args.spec, "spec"), (args.judge, "judge"), (args.proposer, "proposer")):

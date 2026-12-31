@@ -446,6 +446,13 @@ class HeuristicHooks(unittest.TestCase):
         self.assertIn("min_gain", hint)
         self.assertIn("repeats", hint)
 
+    def test_independent_sampling_requires_a_design_choice_before_readings(self):
+        hint = self.send("UserPromptSubmit", prompt="$heuristic:evolve Reduce mean process time")
+        guidance = hint["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("independent", guidance)
+        self.assertIn("paired", guidance)
+        self.assertIn("sampling", guidance)
+
     def test_rephrased_reuse_requires_matching_target_and_compatibility_checks(self):
         def context(prompt):
             return self.send("UserPromptSubmit", prompt=prompt)["hookSpecificOutput"]["additionalContext"]
