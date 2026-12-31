@@ -24,6 +24,11 @@ Feature: Distributable Codex plugin marketplace
     When the repository quality checks run
     Then no operating-system metadata, cache, or backup artifact is tracked
 
+  Scenario: Workflow actions use supported Node.js runtimes
+    Given the repository workflows and packaged SDLC workflow templates
+    When the repository quality checks run
+    Then checkout and artifact upload use releases that support Node.js 24
+
   Scenario: Workspace SDLC paths are not presented as current
     Given the tracked documentation, workflow assets, tools and tests
     When the repository quality checks run
