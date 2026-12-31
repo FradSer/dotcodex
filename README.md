@@ -8,7 +8,7 @@ A local Codex marketplace for software delivery, interface design and learning f
 | --- | --- | --- |
 | `sdlc` | Track intent, approvals and evidence from planning through release and maintenance | `sdlc` |
 | `interfaces` | Design, build and review interfaces for accessibility, layout, writing, imagery and motion | `design-engineering` |
-| `heuristic` | Compare strategies with project history and evolve reusable programs against fixed tests | `decide`, `evolve` |
+| `heuristic` | Recall tested changes during development, compare strategies and evolve reusable programs | `decide`, `evolve` |
 
 The marketplace definition is [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json). Each plugin owns its manifest under `plugins/<name>/.codex-plugin/plugin.json`.
 
@@ -30,6 +30,11 @@ codex plugin add heuristic@frad-dotcodex
 Start a new Codex task after installing or updating a plugin so the task loads the current skills.
 
 ### Heuristic
+
+Trusted hooks enable Observe for ordinary feature requests. It recalls local
+code and test references before editing and records outcomes without a score.
+See [Observe](plugins/heuristic/README.md#observe-ordinary-development) for
+stored metadata, limitations and how to opt out.
 
 Describe a recurring task or an optimization goal in ordinary language. You can
 also start with `$heuristic:evolve`. Codex prepares the experiment and the runner

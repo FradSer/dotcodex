@@ -1,6 +1,21 @@
 Feature: Heuristic decision support
   Heuristic compares options and learns from measured trials within a project.
 
+  Scenario: Observe ordinary development without asking for a metric
+    Given a user requests a feature in a local project
+    And a feature can include cancel or pause actions without canceling development
+    When the developer changes code and tests and the host reports test results
+    Then Stop records changed file references, checks and failure categories once
+    And a later feature request gets applicable evidence before the first edit
+    But changed references, other projects, discussions and canceled work cannot authorize reuse
+    And tests missing or preceding the last change leave the outcome uncertain
+    And a test command at the end of a shell script can report a failing then passing suite through tail
+    And a trailing command cannot conceal a failed suite or verify edits after a passing suite
+    And a test summary containing errors cannot prove success
+    And a suite that could not load during development supplies a discovery warning on reuse
+    And explicit feedback can qualify the previous observation in that session
+    And no prompt, source body, raw test output or guessed score is stored
+
   Scenario: Compare options without starting an experiment
     Given an explicit request for $heuristic:decide with a set of proposed strategies
     When the user only wants a recommendation
@@ -43,6 +58,13 @@ Feature: Heuristic decision support
     And no further training can use this run's reserved feedback
     And the MCP service cannot execute candidate code
 
+  Scenario: Reserve randomized cases until the search is sealed
+    Given a generated judge needs fresh random cases for acceptance
+    When an experiment measures training or the user rechecks an export
+    Then the judge receives no reserved seed
+    And only after sealing do the original and the staged export receive the same fresh seed
+    And fixed project judges still work without using that seed
+
   Scenario: Codex keeps a requested experiment moving
     Given the user explicitly starts $heuristic:evolve and has trusted the bundled hooks
     When Codex tries to finish with a valid active run and a remaining trial budget
@@ -59,6 +81,12 @@ Feature: Heuristic decision support
     But a discussion, a blocker, no progress or cancellation cannot cause repeated reminders
     And hooks never run project code or persist the prompt
 
+  Scenario: Distinguish a trial limit from a request to stop
+    Given a request to optimize a program and stop after a fixed number of trials
+    When the prompt hook selects the workflow
+    Then the stated stopping condition or a reference to the Stop hook permits the requested experiment
+    But a question without punctuation, casual conversation or an immediate stop does not
+
   Scenario: Run the complete feedback loop in one local command
     Given Codex has prepared a trusted baseline, judge, specification and proposal script
     When the automatic runner measures the baseline
@@ -67,13 +95,44 @@ Feature: Heuristic decision support
     And it repeats until the target, budget or exhaustion of feasible edits
     And only a passing standalone artifact tested under its export name is published
     And a failed proposer can resume with the same frozen inputs and remaining budget
-    And a restart after the ledger commits keeps training feedback without measuring the same edit twice
+    And a restart before or after the ledger commits reuses a saved training result without measuring the edit twice
     And replaying a completed run checks integrity without rerunning training or the holdout
 
   Scenario: Reuse a solution on a repeated goal
     Given a successful local experiment in the same working directory
-    When a new session receives the same goal
+    When a new session receives the same goal with optional polite or equivalent introductory wording
     Then the prompt hook points Codex to the previous solution for inspection and verification
     And a changed goal, missing lab or failed validation does not suggest that solution
     And a local recheck compares the verified export with the matching baseline on training cases
     And it cannot reopen the reserved evaluation or change decision history
+    And a direct request to run Heuristic recheck gives the read-only runner command without enabling training
+
+  Scenario: Discover a possible export when a reuse request is rephrased
+    Given an earlier successful optimization requested reuse for a specific file and symbol
+    When the user again requests reuse for that target with different wording
+    Then Codex must check current constraints and recheck the candidate before deciding
+    And a compatible result ends the request without starting a new experiment
+    But another target or a request without reuse does not receive this fallback
+
+  Scenario: Learn from approved improvements and retain training failures
+    Given a code experiment with a frozen evaluation protocol and measured training trials
+    When an edit improves training but the reserved evaluation fails or is interrupted
+    Then its provisional improvement cannot influence ranking or recall
+    And separately measured training failures still inform comparable future trials
+    And the SQLite audit preserves all training observations
+    And the reserved evaluation reports aggregate measurements and checks without diagnostic traces
+    And only the training improvement corresponding to the passing export becomes available
+
+  Scenario: Keep local development observations for each project
+    Given a project has a structured outcome from ordinary development work
+    When equivalent observations are submitted again
+    Then the memory stores the first observation once and retrieves it ahead of older entries
+    And other projects cannot retrieve or delete that observation
+    And reading returns an empty history without creating a database on first use
+    And observations do not contribute to experiment trials or their rankings
+
+  Scenario: Attach structured feedback to an existing observation
+    Given a structured development observation is already stored for a project
+    When the user confirms the result or identifies a regression
+    Then the matching observation gains a feedback label without a new entry
+    And a missing observation or another project's record cannot receive that feedback

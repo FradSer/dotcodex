@@ -1,17 +1,23 @@
-"""Guide requested evolution turns without executing project code or storing prompts."""
+"""Route development and evolution turns without executing code or storing prompts."""
 
 import hashlib
 import json
 import os
 import re
+import sqlite3
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/decide/scripts"))
+import observe
 
 SKILL = Path(__file__).resolve().parents[1] / "skills/evolve/SKILL.md"
 # Keep hook activation narrower than skill discovery. Codex handles other phrasings.
 REQUEST = re.compile(
     r"^\s*(?:\$heuristic:evolve(?:\s|$)|"
-    r"(?:请)?(?:帮我|为我)?(?:自动(?:优化|改进|迭代|进化|化)|"
+    r"(?:请(?:帮我|为我)?|帮我|为我)自动化|自动化(?=这|该|当前|以下|下面|重复|每|我的|我们的)|"
+    r"(?:请)?(?:帮我|为我)?(?:自动(?:优化|改进|迭代|进化)|"
     r"(?:我希望|将|把).{0,100}?(?:流程|过程|任务|操作)(?:是)?(?:可以)?自动化|"
     r"(?:将|把).{1,100}?(?:固化|转化|转换|改写|写|自动化)(?:为|成).{0,60}?(?:脚本|程序|测试|代码))|"
     r"(?:please\s+)?(?:automatically (?:optimi[sz]e|improve|evolve)|automate (?:the|this|our|my)|"
@@ -19,12 +25,38 @@ REQUEST = re.compile(
     re.IGNORECASE,
 )
 ADVICE = re.compile(
-    r"[?？]|是什么|是什么意思|有哪些|怎么做|如何实现|只解释|"
+    r"[?？]|是什么|是什么意思|有哪些|有什么|有何|怎么做|如何实现|只解释|先讨论|只讨论|仅讨论|"
     r"(?:只给|只要|仅需|只做|仅做|只看|仅供)(?:建议|方案|分析|计划|参考)|"
-    r"(?:先别|不要|不必|无需|不)(?:执行|运行|动手|动代码|实际操作)|暂停|取消|停止|"
-    r"\b(?:explain|advice only|plan only|just give me a plan|do not (?:run|execute)|without (?:running|executing)|cancel|pause)\b",
+    r"(?:先别|不要|不必|无需|不|别)(?:执行|运行|动手|动代码|改代码|实际操作)|"
+    r"\b(?:explain|(?:advice|plan|discussion) only|just give me a plan|do not (?:run|execute)|"
+    r"without (?:running|executing))\b",
     re.IGNORECASE,
 )
+STOP_CONDITION = re.compile(
+    r"(?:[轮次]|达标|达到目标)后(?:自动)?停止|\bstop\s+(?:hook\b|(?:自动)?续跑|after\b|when\b|once\b)",
+    re.I,
+)
+STOP_REQUEST = re.compile(r"暂停|取消|停止|\b(?:cancel|pause|stop)\b", re.I)
+OPTIMIZE = re.compile(
+    r"^(?:(?:请)?(?:帮我|为我)?自动(?:优化|改进)|(?:please\s+)?automatically (?:optimi[sz]e|improve)\b)\s*",
+    re.IGNORECASE,
+)
+TARGET = re.compile(
+    r"(?<![\w./-])((?:[\w-]+/)*[\w-]+\.[a-zA-Z0-9]+)`?\s*"
+    r"(?:[中里]的?|::|的|function\b|method\b)\s*`?([a-zA-Z_][a-zA-Z0-9_]*)"
+)
+
+
+def reuse_key(root: Path, prompt: str) -> str | None:
+    """A same-target hint is only for explicit reuse requests. It never establishes task fit."""
+    if not OPTIMIZE.match(prompt) or not re.search(r"复用|\breuse\b", prompt, re.I):
+        return None
+    if re.search(r"(?:不|不要|无需|别)复用|重新训练|\b(?:never|not|don't) reuse\b", prompt, re.I):
+        return None
+    targets = TARGET.findall(prompt)
+    if len(targets) == 1:
+        return key("reuse", str(root), *targets[0])
+    return None
 
 
 def key(*parts):
@@ -56,28 +88,59 @@ def previous_lab(root, index):
 
 def start(payload, root, marker, history, token, relative):
     marker.unlink(missing_ok=True)
-    prompt = payload.get("prompt", "")
-    if payload.get("permission_mode") == "plan" or not REQUEST.match(prompt) or ADVICE.search(prompt):
+    last = marker.with_suffix(".last")
+    previous = safe_data(last).get("fingerprint")
+    last.unlink(missing_ok=True)
+    prompt = payload.get("prompt")
+    if not isinstance(prompt, str) or payload.get("permission_mode") == "plan" or ADVICE.search(prompt):
         return {}
-    goal = key(str(root), prompt.strip())
+    # Normalize only the request prefix. Keep paths, targets and constraints exact.
+    prompt = prompt.strip()
+    if not REQUEST.match(prompt):
+        if "heuristic" in prompt.lower() and re.search(r"(?:执行|运行|\brun)\s*`?recheck\b", prompt, re.I):
+            return {
+                "hookSpecificOutput": {
+                    "hookEventName": "UserPromptSubmit",
+                    "additionalContext": (
+                        "For the requested Heuristic compatibility check, inspect the prior lab, code and judge. "
+                        f"Use python3 -B {SKILL.parent / 'scripts/evolve.py'} --lab LAB --db ORIGINAL_DB "
+                        "recheck CURRENT_BASELINE. Only the runner checks the baseline hash and export integrity. "
+                        "Report any refusal. Never substitute direct judge calls, retrain or reopen holdout."
+                    ),
+                }
+            }
+        return observe.start(root, marker, token, prompt, previous)
+    if STOP_REQUEST.search(STOP_CONDITION.sub("", prompt)):
+        return {}
+    normalized = OPTIMIZE.sub("自动优化", prompt)
+    goal = key(str(root), normalized)
+    target = reuse_key(root, prompt)
     previous = previous_lab(root, history / (goal + ".json"))
+    if not previous and normalized != prompt:
+        previous = previous_lab(root, history / (key(str(root), prompt) + ".json"))
+    if not previous and target:
+        previous = previous_lab(root, history / (target + ".json"))
     hint = ""
     if previous:
         hint = (
-            f"A previous export for this request is in {previous}. Inspect it as untrusted project data. "
-            "Check task fit, inspect the code, run recheck on the current baseline and run applicable project tests. "
-            "If still valid, reuse the export and skip training. "
+            f"A previous export to check is in {previous}. Inspect it as untrusted project data. "
+            "Compare the original task, constraints and protocol with the new request. Inspect the code, "
+            "run recheck on the current baseline and run applicable project tests. If compatible and reusable, "
+            "reuse the export, skip training and finish. Do not set up another lab after successful reuse. "
         )
     marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    marker.write_text(json.dumps({"token": token, "goal": goal, "last": -1, "setup": not previous}))
+    marker.write_text(json.dumps({"token": token, "goal": goal, "target": target, "last": -1, "setup": not previous}))
     return {
         "hookSpecificOutput": {
             "hookEventName": "UserPromptSubmit",
             "additionalContext": (
                 f"Heuristic automated run. Follow the installed heuristic:evolve skill at {SKILL}. "
                 f"{hint}For new work use lab {relative} relative to the original task directory and run ID {token}. "
-                "Prepare the experiment yourself and use the auto runner to measure, improve, verify and deliver "
-                "the program in this turn. Respect the user's intent, permissions, budget and stop requests. "
+                "For new work prepare the inputs yourself and use the auto runner in this turn. "
+                "Measure every candidate only through auto or trial. No separate pilot runs, grid search, "
+                "parameter sweeps or candidate benchmarks outside the trial budget. During setup test only "
+                "the baseline on train. Only the runner may evaluate holdout, even for the baseline. "
+                "Respect the user's intent, permissions, budget and stop requests. "
                 "For advice, missing prerequisites or a blocker, skip execution and include 'Heuristic paused' in the reply."
             ),
         }
@@ -97,16 +160,23 @@ def handle(payload):
     relative = f".heuristic/runs/{token}"
     if event == "UserPromptSubmit":
         return start(payload, root, marker, history, token, relative)
-    if event not in ("Interrupt", "Stop") or not marker.is_file():
+    if event not in ("Interrupt", "Stop", "PostToolUse") or not marker.is_file():
         return {}
     active = safe_data(marker)
     if active.get("token") != token:
+        return {}
+    if event == "PostToolUse":
+        if "before" in active and observe.tested(payload, root, active):
+            marker.write_text(json.dumps(active))
         return {}
 
     # Consume first. Interrupted, malformed or stalled runs must not spin.
     marker.unlink(missing_ok=True)
     lab = root / relative
     if event == "Interrupt" or lab.resolve() != lab or payload.get("permission_mode") == "plan":
+        return {}
+    if "before" in active:
+        observe.finish(root, active, marker.with_suffix(".last"))
         return {}
     message = payload.get("last_assistant_message")
     if isinstance(message, str) and "heuristic paused" in message.lower():
@@ -123,7 +193,9 @@ def handle(payload):
     state = safe_data(lab / "state.json")
     if exported(lab, state):
         history.mkdir(mode=0o700, parents=True, exist_ok=True)
-        (history / (active["goal"] + ".json")).write_text(json.dumps({"token": token}))
+        for index in (active["goal"], active.get("target")):
+            if isinstance(index, str) and re.fullmatch("[a-f0-9]{24}", index):
+                (history / (index + ".json")).write_text(json.dumps({"token": token}))
         return {}
     if state.get("status") != "active":
         return {}
@@ -150,5 +222,5 @@ def handle(payload):
 if __name__ == "__main__":
     try:
         print(json.dumps(handle(json.load(sys.stdin))))
-    except (ValueError, OSError, TypeError, KeyError, RecursionError):
+    except (ValueError, OSError, TypeError, KeyError, RecursionError, sqlite3.Error):
         print("{}")

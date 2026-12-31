@@ -4,6 +4,8 @@ import argparse
 import fcntl
 import hashlib
 import json
+import os
+import secrets
 import sqlite3
 import subprocess
 import sys
@@ -13,7 +15,7 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "decide/scripts"))
 import policy
 from contract import OPTION, PLAN, RUN, TOOLS, array, number, obj, string, validate
-from memory import DEFAULT_DB, encode, execute
+from memory import DEFAULT_DB, encode, execute, set_training_visibility
 
 START = TOOLS["start"][1]["properties"]
 SPEC = obj(
@@ -69,12 +71,17 @@ def verify(lab, state):
         raise ValueError("Exported winner changed. Do not reuse it.")
 
 
-def measure(lab, spec, source, split):
+def measure(lab, spec, source, split, holdout_seed=None):
     """A broken judge or missing result cannot be attributed to the proposed edit."""
     fingerprint = digest(source)
+    env = os.environ.copy()
+    env.pop("HEURISTIC_HOLDOUT_SEED", None)
+    if holdout_seed is not None:
+        env["HEURISTIC_HOLDOUT_SEED"] = holdout_seed
     try:
         reply = subprocess.run(
             [sys.executable, "-I", "-B", str(lab / "judge.py"), str(source), split],
+            env=env,
             timeout=spec["timeout"],
             capture_output=True,
             check=True,
@@ -168,6 +175,7 @@ def trial(args, spec, state, option, code):
         "baseline_evidence": f"parent={best['sha256']} candidate={fingerprint}",
     }
     opened = execute("start", plan, args.db)
+    feedback = state.get("pending", {}).get("feedback", {})
     if opened["replayed"] and opened["state"]["status"] != "active":
         # SQLite may have committed just before the process stopped. Recover only
         # a matching snapshot and plan, without running the judge a second time.
@@ -176,14 +184,17 @@ def trial(args, spec, state, option, code):
         event = execute("resume", identity, args.db)["trials"][0]
         result = {"file": source.name, "sha256": fingerprint}
         result.update({k: v for k, v in event["input"].items() if k in ("value", "checks")})
-        result.update(state.get("pending", {}).get("feedback", {}))
+        result.update({k: v for k, v in feedback.items() if k in ("trace", "error")})
     else:
-        result = measure(lab, spec, source, "train")
-        verify(lab, state)
-        if "pending" in state:
-            # Keep diagnostics local to this lab. The ledger omits raw feedback.
-            state["pending"]["feedback"] = {k: v for k, v in result.items() if k in ("trace", "error")}
-            save(lab, state)
+        if opened["replayed"] and ("value" in feedback or "error" in feedback):
+            result = {**feedback, "file": source.name, "sha256": fingerprint}
+        else:
+            result = measure(lab, spec, source, "train")
+            verify(lab, state)
+            if "pending" in state:
+                # Checkpoint the measurement before SQLite commits. Traces stay local.
+                state["pending"]["feedback"] = {k: v for k, v in result.items() if k not in ("file", "sha256")}
+                save(lab, state)
         request = {
             **identity,
             "step": 1,
@@ -200,7 +211,7 @@ def trial(args, spec, state, option, code):
                 checks=result["checks"],
                 lesson=f"Training {best['value']} -> {result['value']}. {option['plan']}"[:240],
             )
-        event = execute("record", request, args.db)["trial"]
+        event = execute("record", request, args.db, defer_keep=True)["trial"]
     state.pop("pending", None)
     state["trials"].append(
         {
@@ -275,8 +286,13 @@ def automate(args, spec, state):
 
 
 def compare(lab, spec, state, winner, split):
-    before = measure(lab, spec, lab / state["baseline"]["file"], split)
-    after = measure(lab, spec, winner, split)
+    # Draw only after sealing. Both programs face the same fresh randomized cases.
+    seed = str(secrets.randbits(64)) if split == "holdout" else None
+    before = measure(lab, spec, lab / state["baseline"]["file"], split, seed)
+    after = measure(lab, spec, winner, split, seed)
+    if split == "holdout":
+        before.pop("trace", None)
+        after.pop("trace", None)
     verify(lab, state)
     if after["sha256"] != state["best"]["sha256"]:
         raise ValueError("Winner changed during validation.")
@@ -294,10 +310,18 @@ def check_baseline(path, state):
 
 
 def finalize(lab, spec, state):
-    if state["status"] in ("promoted", "rejected", "sealed", "baseline_met"):
+    if state["status"] == "promoted":
+        # A retry can finish publishing memory after the verified export was saved.
+        set_training_visibility(state["db"], state["trials"], accepted_sha256=state["best"]["sha256"])
+        return
+    if state["status"] == "baseline_met":
         return
     if state.get("pending"):
         raise ValueError("Resume the interrupted automatic step before finalizing.")
+    # Reconcile training decisions from older labs when they are finalized again.
+    set_training_visibility(state["db"], state["trials"])
+    if state["status"] in ("rejected", "sealed"):
+        return
     # Seal before disclosing any holdout feedback, even when evaluation fails.
     state["status"] = "sealed"
     save(lab, state)
@@ -315,6 +339,8 @@ def finalize(lab, spec, state):
                 state["winner"] = winner.name
     state["status"] = "promoted" if "winner" in state else "rejected"
     save(lab, state)
+    if state["status"] == "promoted":
+        set_training_visibility(state["db"], state["trials"], accepted_sha256=state["best"]["sha256"])
 
 
 def main():

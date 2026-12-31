@@ -1,6 +1,7 @@
 """Exercise code evolution through its local CLI, including blind validation."""
 
 import json
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -16,6 +17,14 @@ import json, sys, runpy
 value = runpy.run_path(sys.argv[1])["score"](sys.argv[2])
 print(json.dumps({"value":value, "checks":{"bounds":value <= 10}, "trace":"check bounds"}))
 """
+COUNTING_JUDGE = JUDGE.replace(
+    "value = runpy",
+    """from pathlib import Path
+if sys.argv[2] == "holdout":
+    count = Path(__file__).resolve().parents[1] / "holdout-count"
+    count.write_text(count.read_text() + "." if count.exists() else ".")
+value = runpy""",
+)
 PROPOSER = """
 import json, sys
 data = json.load(sys.stdin)
@@ -135,6 +144,39 @@ else:
         self.assertFalse((self.lab / "winner.py").exists())
         self.assertEqual(result, self.command("auto"))
 
+    def test_automatic_recovery_reuses_saved_result_when_record_fails(self):
+        self.write(
+            "judge.py",
+            JUDGE.replace(
+                "value = runpy",
+                """from pathlib import Path
+if Path(sys.argv[1]).name == "trial-2.py":
+    with open("measurements", "a") as handle:
+        handle.write(".")
+value = runpy""",
+            ),
+        )
+        self.auto(
+            """
+from pathlib import Path
+if data["trials"] and not Path("ready").exists():
+    sys.exit(1)
+print(json.dumps([edit("advance", score + 1, 80)]))
+""",
+            success=False,
+        )
+        self.write("ready", "ok")
+        with sqlite3.connect(self.db) as db:
+            db.execute("CREATE TRIGGER fail_insert BEFORE INSERT ON trials BEGIN SELECT RAISE(ABORT, 'offline'); END")
+        self.assertIn("offline", self.command("auto", success=False))
+        self.assertEqual((self.root / "measurements").read_text(), ".")
+        with db:
+            db.execute("DROP TRIGGER fail_insert")
+        db.close()
+        state = self.command("auto")
+        self.assertEqual([trial["value"] for trial in state["trials"]], [2, 3, 4])
+        self.assertEqual((self.root / "measurements").read_text(), ".")
+
     def test_automatic_recovery_keeps_the_trace_after_database_commit(self):
         self.spec["target"] = 3
         self.write("spec.json", self.spec)
@@ -227,12 +269,155 @@ print(json""",
         )
         self.assertEqual(len(memory["runs"]), 3)
 
+    def test_only_sealed_comparison_supplies_the_same_fresh_seed_to_both_programs(self):
+        self.write(
+            "judge.py",
+            JUDGE.replace(
+                "value = runpy",
+                """import os
+from pathlib import Path
+if sys.argv[2] == "holdout":
+    assert json.loads(Path(__file__).with_name("state.json").read_text())["status"] == "sealed"
+    with open("seeds", "a") as handle:
+        print(int(os.environ["HEURISTIC_HOLDOUT_SEED"]), file=handle)
+else:
+    assert "HEURISTIC_HOLDOUT_SEED" not in os.environ
+value = runpy""",
+            ),
+        )
+        self.init()
+        self.trial("improve", "def score(split): return 4")
+        seeds = self.root / "seeds"
+        self.assertFalse(seeds.exists())
+        self.assertEqual(self.command("finalize")["status"], "promoted")
+        self.assertTrue(self.command("recheck", "baseline.py")["reusable"])
+        self.command("finalize")
+        left, right = seeds.read_text().splitlines()
+        self.assertEqual(left, right)
+
     def test_holdout_failure_never_exports_or_reopens_training(self):
         self.init()
         self.trial("overfit", 'def score(split): return 9 if split == "train" else 0')
         self.assertEqual(self.command("finalize")["status"], "rejected")
         self.assertFalse((self.lab / "winner.py").exists())
         self.assertIn("closed", self.trial("leak", "def score(split): return 8", False))
+
+    def memory(self, command, request):
+        return json.loads(
+            subprocess.check_output(
+                [sys.executable, "-B", str(DECIDE), "--db", str(self.db), command],
+                input=json.dumps(request).encode(),
+            )
+        )
+
+    def test_holdout_failure_preserves_training_audit_without_teaching_a_false_win(self):
+        self.init()
+        self.trial("regress", "def score(split): return 0")
+        regress = json.loads((self.root / "option.json").read_text())
+        self.trial("overfit", 'def score(split): return 9 if split == "train" else 0')
+        overfit = json.loads((self.root / "option.json").read_text())
+        self.write("options.json", [overfit, regress])
+        state = self.command("finalize")
+        self.assertEqual(state["status"], "rejected")
+        self.assertNotIn("trace", state["holdout"]["baseline"])
+        self.assertNotIn("trace", state["holdout"]["candidate"])
+        ranked = {row["id"]: row for row in self.command("rank", "options.json")["ranking"]}
+        self.assertEqual(ranked["overfit"]["memory"]["trials"], 0)
+        self.assertEqual(ranked["regress"]["memory"]["trials"], 1)
+        self.assertLess(ranked["regress"]["memory_delta"], 0)
+        recent = self.memory("recall", {"space": "store", "topic": "ranking"})["recent"]
+        self.assertEqual([lesson["strategy"] for run in recent for lesson in run["lessons"]], ["regress"])
+        self.assertEqual(self.memory("review", {"space": "store"})["counts"]["keep"], 0)
+        audit = self.memory("resume", {"space": "store", "run": "experiment.2"})["trials"]
+        self.assertEqual([trial["status"] for trial in audit], ["keep"])
+        self.assertNotIn("holdout", json.dumps(audit))
+        # A lab whose state predates deferred training must also reconcile on finalize.
+        with sqlite3.connect(self.db) as ledger:
+            ledger.execute("UPDATE runs SET excluded=0 WHERE run='experiment.2'")
+        ledger.close()
+        self.assertEqual(self.command("finalize")["status"], "rejected")
+        self.assertEqual(self.command("rank", "options.json")["ranking"][0]["memory"]["trials"], 0)
+
+    def test_training_gain_is_provisional_until_promotion(self):
+        self.init()
+        self.trial("fast", "def score(split): return 5")
+        fast = json.loads((self.root / "option.json").read_text())
+        self.trial("faster", "def score(split): return 6")
+        faster = json.loads((self.root / "option.json").read_text())
+        self.write("options.json", [fast, faster])
+
+        def observed_keeps():
+            return {
+                row["id"]: row["memory"]["weighted_keeps"] for row in self.command("rank", "options.json")["ranking"]
+            }
+
+        self.assertEqual(observed_keeps(), {"fast": 0, "faster": 0})
+        state = self.command("finalize")
+        self.assertEqual(state["status"], "promoted")
+        self.assertEqual(observed_keeps(), {"fast": 0, "faster": 1})
+        ledger = self.db.read_bytes()
+        self.assertEqual(self.command("finalize"), state)
+        self.assertEqual(self.db.read_bytes(), ledger)
+        recent = self.memory("recall", {"space": "store"})["recent"]
+        self.assertEqual([lesson["strategy"] for run in recent for lesson in run["lessons"]], ["faster"])
+
+        self.memory(
+            "finish", {"space": "store", "run": "experiment.2", "step": 2, "reason": "Invalid", "invalidate": True}
+        )
+        self.assertEqual(self.command("finalize"), state)
+        self.assertEqual(observed_keeps(), {"fast": 0, "faster": 0})
+        subprocess.check_output(
+            [sys.executable, "-B", str(DECIDE), "--db", str(self.db), "forget", "store", "--confirm", "store"],
+        )
+        empty_ledger = self.db.read_bytes()
+        self.assertEqual(self.command("finalize"), state)
+        self.assertEqual(self.db.read_bytes(), empty_ledger)
+        self.assertFalse(self.memory("recall", {"space": "store"})["recent"])
+
+    def test_interrupted_holdout_keeps_training_gains_out_of_memory(self):
+        self.write("judge.py", COUNTING_JUDGE)
+        self.init()
+        self.trial("fast", "def score(split): return 5")
+        self.write("options.json", [json.loads((self.root / "option.json").read_text())])
+        argv = [str(CLI), "--lab", str(self.lab), "--db", str(self.db), "finalize"]
+        with patch.object(sys, "path", list(sys.path)), patch.dict(sys.modules), patch.object(sys, "argv", argv):
+            from plugins.heuristic.skills.evolve.scripts import evolve
+
+            compare = evolve.compare
+
+            def interrupt(*args):
+                compare(*args)
+                raise InterruptedError
+
+            with patch.object(evolve, "compare", interrupt), self.assertRaises(InterruptedError):
+                evolve.main()
+        self.assertEqual(self.command("finalize")["status"], "sealed")
+        self.assertEqual((self.root / "holdout-count").read_text(), "..")
+        self.assertFalse((self.lab / "winner.py").exists())
+        self.assertEqual(self.command("rank", "options.json")["ranking"][0]["memory"]["trials"], 0)
+
+    def test_promoted_lab_resumes_publishing_without_rerunning_holdout(self):
+        self.write("judge.py", COUNTING_JUDGE)
+        self.init()
+        self.trial("fast", "def score(split): return 5")
+        argv = [str(CLI), "--lab", str(self.lab), "--db", str(self.db), "finalize"]
+        with patch.object(sys, "path", list(sys.path)), patch.dict(sys.modules), patch.object(sys, "argv", argv):
+            from plugins.heuristic.skills.evolve.scripts import evolve
+
+            set_visibility = evolve.set_training_visibility
+
+            def interrupt(*args, **kwargs):
+                if kwargs.get("accepted_sha256"):
+                    raise InterruptedError
+                set_visibility(*args, **kwargs)
+
+            with patch.object(evolve, "set_training_visibility", interrupt), self.assertRaises(InterruptedError):
+                evolve.main()
+        self.assertEqual(self.command("status")["status"], "promoted")
+        self.assertEqual(self.memory("recall", {"space": "store"})["recent"], [])
+        self.assertEqual(self.command("finalize")["status"], "promoted")
+        self.assertEqual((self.root / "holdout-count").read_text(), "..")
+        self.assertEqual(len(self.memory("recall", {"space": "store"})["recent"]), 1)
 
     def test_judge_and_best_are_frozen(self):
         self.init()

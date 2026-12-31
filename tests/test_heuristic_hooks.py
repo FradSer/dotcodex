@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shlex
+import sqlite3
 import subprocess
 import tempfile
 import unittest
@@ -17,7 +18,8 @@ class HeuristicHooks(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.data = self.root / "plugin-data"
+        self.data = self.root / ".plugin-data"
+        self.db = self.root / ".heuristic/memory.sqlite3"
         self.event = dict(session_id="session", turn_id="turn", cwd=str(self.root), permission_mode="default")
         self.hooks = json.loads((PLUGIN / "hooks/hooks.json").read_text())["hooks"]
 
@@ -29,7 +31,7 @@ class HeuristicHooks(unittest.TestCase):
             subprocess.check_output(
                 cmd,
                 input=json.dumps(payload).encode(),
-                env={**os.environ, "PLUGIN_DATA": str(self.data)},
+                env={**os.environ, "PLUGIN_DATA": str(self.data), "HOME": str(self.root), "HEURISTIC_OBSERVE": "1"},
                 cwd=self.root,
                 timeout=4,
             )
@@ -59,6 +61,13 @@ class HeuristicHooks(unittest.TestCase):
             "Explain $heuristic:evolve",
             "$heuristic:evolve-extra",
             "自动优化这个程序是什么意思？",
+            "自动优化这个函数有什么风险",
+            "自动化测试今天很有意思。",
+            "请自动优化这个程序，先讨论一下，别改代码。",
+            "自动优化这件事先停止。",
+            "Automatically optimize the parser. Stop now.",
+            "请自动优化预测函数，验收 Stop Hook，但现在暂停。",
+            "Automate the repeated flow. Discussion only.",
             "自动化测试有哪些优点",
             "自动优化只解释原理",
             "请自动优化这个排序函数，只给建议，不执行。",
@@ -67,6 +76,8 @@ class HeuristicHooks(unittest.TestCase):
             "Automatically optimize the parser. Explain only.",
             "Automate the repeated flow. Just give me a plan.",
             "Do not automatically optimize the parser.",
+            "只检查当前功能，不修改文件。",
+            "解释如何运行 Heuristic recheck，只给建议。",
             "$heuristic:evolve Explain the workflow without running it",
         ):
             self.assertEqual({}, self.send("UserPromptSubmit", prompt=prompt))
@@ -78,6 +89,13 @@ class HeuristicHooks(unittest.TestCase):
     def test_plain_goals_and_single_setup_retry(self):
         for prompt in (
             "请帮我自动优化落点预测函数，最多试三轮。",
+            "请帮我自动优化落点预测函数，达到 100% 或最多五轮后停止。",
+            "请自动优化这个函数，达标后自动停止。",
+            "请自动优化落点预测，额外验收 Heuristic 的 Stop 自动续跑。等待 Stop 续跑提示。",
+            "请自动优化这个函数，并验证 Stop Hook。",
+            "Automatically optimize the parser and stop after three trials.",
+            "自动化这个对账流程。",
+            "请自动化订单核验。",
             "把重复的结账操作固化成 Playwright 测试。",
             "我希望整个流程自动化",
             "请把每周的对账流程自动化",
@@ -88,6 +106,8 @@ class HeuristicHooks(unittest.TestCase):
                 context = self.send("UserPromptSubmit", prompt=prompt)["hookSpecificOutput"]["additionalContext"]
                 self.assertIn("skills/evolve/SKILL.md", context)
                 self.assertIn("auto", context)
+                self.assertIn("holdout", context)
+                self.assertIn("grid search", context)
                 self.assertNotIn(prompt, context)
                 self.assertFalse(any(prompt in path.read_text() for path in self.data.rglob("*.json")))
                 retry = self.send("Stop")
@@ -116,6 +136,33 @@ class HeuristicHooks(unittest.TestCase):
         self.lab.rename(self.root / "moved")
         self.assertNotIn(self.lab.name, context(goal))
 
+    def test_reuse_tolerates_equivalent_request_prefixes_but_preserves_constraints(self):
+        original = "请帮我自动优化 lookup.py 中的 first_index 函数。保持结果正确。"
+
+        def context(prompt):
+            return self.send("UserPromptSubmit", prompt=prompt)["hookSpecificOutput"]["additionalContext"]
+
+        self.lab = self.root / re.search(r"\.heuristic/runs/[a-f0-9]{24}", context(original))[0]
+        self.lab.mkdir(parents=True)
+        self.advance(1, "promoted")
+        (self.lab / "winner.py").write_text("pass")
+        self.send("Stop")
+        self.event.update(session_id="new", turn_id="later")
+        equivalent = original.replace("请帮我自动优化 ", "自动改进")
+        self.assertIn(self.lab.name, context(equivalent))
+        self.assertNotIn(self.lab.name, context(equivalent.replace("lookup.py", "other.py")))
+        self.assertNotIn(self.lab.name, context(equivalent + "不要使用第三方库。"))
+        self.assertFalse(any("lookup.py" in path.read_text() for path in self.data.rglob("*.json")))
+
+    def test_explicit_recheck_is_read_only_and_does_not_start_observation(self):
+        prompt = "请检查之前的 Heuristic 实验并实际执行 recheck。只做兼容性检测，不修改文件。"
+        hint = self.send("UserPromptSubmit", prompt=prompt)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("scripts/evolve.py", hint)
+        self.assertIn("recheck", hint)
+        self.assertNotIn("Observe", hint)
+        self.assertFalse(self.data.exists())
+        self.assertEqual(self.send("Stop"), {})
+
     def test_progress_and_stall(self):
         self.begin()
         self.assertEqual({}, self.send("Stop", session_id="other"))
@@ -129,6 +176,34 @@ class HeuristicHooks(unittest.TestCase):
         self.assertNotIn("decision", self.send("Stop", stop_hook_active=True))
         self.advance(2)
         self.assertEqual({}, self.send("Stop"))
+
+    def test_rephrased_reuse_requires_matching_target_and_compatibility_checks(self):
+        def context(prompt):
+            return self.send("UserPromptSubmit", prompt=prompt)["hookSpecificOutput"]["additionalContext"]
+
+        request = "请帮我自动优化 src/search.py 中的 find_item 函数，减少读取。先复测，仍适用就直接复用。"
+        lab = self.root / re.search(r"\.heuristic/runs/[a-f0-9]{24}", context(request))[0]
+        self.lab = lab
+        lab.mkdir(parents=True)
+        self.advance(2, "promoted")
+        (lab / "winner.py").write_text("pass")
+        self.send("Stop")
+        self.event.update(session_id="new", turn_id="next")
+        paraphrase = "请自动改进 src/search.py 里的 find_item，尽量少访问元素。有合格版本先复测，适用就复用。"
+        hint = context(paraphrase)
+        self.assertIn(str(lab.relative_to(self.root)), hint)
+        for word in ("constraints", "recheck", "skip training"):
+            self.assertIn(word, hint)
+        self.assertEqual({}, self.send("Stop"))
+        for other in (
+            paraphrase.replace("src/", "tools/"),
+            paraphrase.replace("find_item", "find_last"),
+            paraphrase.split("。")[0],
+            paraphrase.replace("复用", "重新训练"),
+            paraphrase + "同时优化 other.py 中的 find_item。",
+        ):
+            self.assertNotIn(lab.name, context(other))
+        self.assertFalse(any("search.py" in path.read_text() for path in self.data.rglob("*.json")))
 
     def test_terminal_state_and_interrupt(self):
         for status in ("promoted", "rejected", "sealed", "target_reached", "budget_spent"):
@@ -150,3 +225,181 @@ class HeuristicHooks(unittest.TestCase):
         self.begin()
         self.assertEqual({}, self.send("UserPromptSubmit", prompt="stop this run", turn_id="later"))
         self.assertEqual({}, self.send("Stop"))
+
+    def run_suite(self, passed=True, command="python3 -m unittest discover"):
+        result = subprocess.run(
+            ["/bin/sh", "-c", command],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+            timeout=5,
+        )
+        self.assertIn("OK" if passed else "FAILED", result.stdout + result.stderr)
+        self.send(
+            "PostToolUse",
+            tool_name="Bash",
+            tool_input={"command": command},
+            tool_response=result.stdout + result.stderr,
+        )
+
+    def observe(self):
+        return self.send("UserPromptSubmit", prompt="请实现收藏功能并补齐测试。PrivatePrompt")
+
+    def change(self):
+        (self.root / "service.py").write_text("def save_item(): return 1  # PrivateBody\n")
+        (self.root / "test_items.py").write_text(
+            "import unittest, service\nclass Tests(unittest.TestCase):\n"
+            "    def test_save(self): self.assertEqual(service.save_item(), 1, 'PrivateLog')\n"
+        )
+
+    def test_observe_verifies_real_changes_and_recalls_them_before_the_next_edit(self):
+        cold = self.observe()["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("Heuristic Observe", cold)
+        self.assertIn("ordinary development", cold)
+        self.assertFalse(self.db.exists())
+        self.change()
+        service = self.root / "service.py"
+        service.write_text("def save_item(): return 0  # PrivateBody\n")
+        self.run_suite(False)
+        self.change()
+        self.run_suite()
+        self.assertEqual({}, self.send("Stop"))
+        self.assertEqual({}, self.send("Stop"))
+        self.assertTrue(self.db.exists())
+        with sqlite3.connect(self.db) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM observations").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT count(*) FROM trials").fetchone()[0], 0)
+        db.close()
+        self.event.update(session_id="other", turn_id="second")
+        hint = self.send("UserPromptSubmit", prompt="给应用加上关注功能。")["hookSpecificOutput"]["additionalContext"]
+        for word in ("verified", "service.py", "test_items.py", "unittest", "AssertionError", "save_item"):
+            self.assertIn(word, hint)
+        for private in (b"PrivatePrompt", b"PrivateBody", b"PrivateLog"):
+            self.assertNotIn(private, self.db.read_bytes())
+        self.assertEqual({}, self.send("Stop"))
+        service.write_text("def save_item(): return 42")
+        self.assertNotIn("save_item", str(self.observe()))
+        self.send("Interrupt")
+        other = self.root / "other"
+        other.mkdir()
+        self.assertNotIn(
+            "test_items.py", str(self.send("UserPromptSubmit", prompt="Implement a feature", cwd=str(other)))
+        )
+
+    def test_observe_uses_final_test_summary_even_when_tail_masks_failure(self):
+        self.observe()
+        self.change()
+        service = self.root / "service.py"
+        service.write_text("def save_item(): return 0")
+        command = "cd . && python3 -c 'print(1)'\npython3 -m unittest discover -v 2>&1 | tail -25"
+        self.run_suite(False, command)
+        service.write_text("def save_item(): return 1")
+        self.run_suite(True, command)
+        self.send("Stop")
+        self.event.update(session_id="other")
+        hint = str(self.observe())
+        self.assertIn('"outcome": "verified"', hint)
+        self.assertIn("AssertionError", hint)
+        self.assertIn("test_save", hint)
+
+    def test_observe_never_treats_stale_or_empty_tests_as_verified(self):
+        self.observe()
+        self.change()
+        self.run_suite()
+        (self.root / "service.py").write_text("def save_item(): return 2")
+        self.send("Stop", last_assistant_message="All tests passed")
+        self.event.update(turn_id="second")
+        self.assertIn('"outcome": "uncertain"', str(self.observe()))
+        self.send("PostToolUse", tool_name="Bash", tool_input={"command": "python -m unittest"}, tool_response="OK")
+        self.change()
+        self.send("Stop")
+        self.event.update(turn_id="third")
+        self.assertNotIn("verified", str(self.observe()))
+
+    def test_observe_remembers_a_failure_before_a_version_check(self):
+        self.observe()
+        self.change()
+        service = self.root / "service.py"
+        service.write_text("def save_item(): return 0")
+        self.run_suite(False, "python3 -m unittest discover 2>&1 | tail -20; echo version; python3 -V")
+        self.change()
+        self.run_suite()
+        self.send("Stop")
+        self.event.update(session_id="other")
+        hint = str(self.observe())
+        self.assertIn('"outcome": "verified"', hint)
+        self.assertIn("AssertionError", hint)
+        self.assertNotIn("test discovery", hint)
+
+    def test_observe_distinguishes_discovery_failures_from_tests_of_missing_behavior(self):
+        self.observe()
+        self.change()
+        suite = self.root / "test_items.py"
+        suite.write_text("from service import new_behavior\n" + suite.read_text())
+        self.run_suite(False, "python3 -m unittest discover 2>&1 | tail -24")
+        self.change()
+        self.run_suite()
+        self.send("Stop")
+        self.event.update(session_id="other")
+        hint = str(self.observe())
+        self.assertIn("verified", hint)
+        self.assertIn("test discovery", hint)
+        self.assertIn("regression tests", hint)
+        self.assertNotIn("new_behavior", hint)
+        self.assertNotIn(b"new_behavior", self.db.read_bytes())
+
+    def test_observe_does_not_verify_partial_success_or_untested_edits(self):
+        self.observe()
+        self.change()
+        self.run_suite(True, "python3 -m unittest discover; echo '# changed' >> service.py")
+        self.send("Stop")
+        self.event.update(turn_id="second")
+        self.assertNotIn("verified", str(self.observe()))
+        self.change()
+        self.send(
+            "PostToolUse",
+            tool_name="Bash",
+            tool_input={"command": "pytest -q 2>&1 | tail -1"},
+            tool_response="1 passed, 1 error in 0.1s",
+        )
+        self.send("Stop")
+        self.event.update(turn_id="third")
+        self.assertNotIn("verified", str(self.observe()))
+
+    def test_observe_feedback_only_qualifies_the_last_observed_turn(self):
+        self.observe()
+        self.change()
+        self.run_suite()
+        self.send("Stop")
+        self.event.update(turn_id="feedback")
+        self.send("UserPromptSubmit", prompt="验收失败，仍有回归。")
+        self.event.update(turn_id="new")
+        hint = str(self.observe())
+        self.assertIn('"outcome": "regressed"', hint)
+        self.assertNotIn("verified", hint)
+
+    def test_observe_skips_advice_no_changes_interrupt_and_plan(self):
+        for prompt in ("请实现一个新功能，只给建议。", "How would you implement tagging?", "你好"):
+            self.send("UserPromptSubmit", prompt=prompt)
+            self.change()
+            self.send("Stop")
+        self.send("UserPromptSubmit", prompt="Implement a feature", permission_mode="plan")
+        self.change()
+        self.send("Stop")
+        self.observe()
+        self.send("Stop")
+        self.observe()
+        self.change()
+        self.send("Interrupt")
+        self.send("Stop")
+        self.assertFalse(self.db.exists())
+
+    def test_feature_cancellation_is_distinct_from_canceling_development(self):
+        for prompt in ("请实现订单取消功能。", "让用户能暂停和取消订阅。", "Implement a cancel button."):
+            self.send("UserPromptSubmit", prompt=prompt)
+            self.assertEqual(len(list((self.data / "runs").glob("*.json"))), 1)
+            self.send("Interrupt")
+        for prompt in ("请取消这次开发", "停止开发", "Cancel implementation", "请实现支付，我只要建议"):
+            self.send("UserPromptSubmit", prompt=prompt)
+            self.assertFalse(list((self.data / "runs").glob("*.json")))

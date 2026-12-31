@@ -11,7 +11,27 @@ codex plugin marketplace add "$PWD"
 codex plugin add heuristic@frad-dotcodex
 ```
 
-Start a fresh local Codex session. Open `/hooks` in the CLI or **Settings → Hooks** on desktop. Review and trust the three [commands](hooks/hooks.json) to enable automatic continuation and reuse hints. Updates to those commands or scripts can require another review. The skills and automatic runner work without hooks. Local plugins, hooks and data do not automatically sync to cloud tasks.
+Start a fresh local Codex session. Open `/hooks` in the CLI or **Settings → Hooks** on desktop. Review and trust the four [hook events](hooks/hooks.json) to enable Observe, automatic continuation and reuse hints. Updates to those commands or scripts can require another review. The skills and automatic runner work without hooks. Local plugins, hooks and data do not automatically sync to cloud tasks.
+
+## Observe ordinary development
+
+Ask for a feature or fix as usual. No metric, baseline or explicit skill invocation is needed. Choose Decide for a comparison. Use Evolve for experiments with a reliable measure and a repeatable check.
+
+> 给阅读库实现文章收藏和取消收藏，重启后保留，并补上测试。
+
+1. Outside plan mode, `UserPromptSubmit` recognizes common Chinese and English development requests. It checks the ten most recent observations for the same resolved working directory. Every referenced file must still match its SHA-256. Up to three records enter the model context, prioritizing file names mentioned in the request, then recency. Inspect the references and rerun relevant tests. Matching hashes say nothing about changed dependencies.
+2. Work continues normally. `PostToolUse` looks for test summaries in Bash results, including unittest and pytest. It saves failure categories and selected failing test names even if a later run passes. If a suite failed to load, the next matching request includes guidance to keep regression tests runnable. Observe never executes project code or asks a model to grade the work.
+3. `Stop` records changed source and test references once in the ledger. A recognized passing summary and matching final source snapshot support a `verified` outcome. This describes observed checks only. Failed checks and insufficient evidence are labeled `failed` and `uncertain`. Unrecognized commands, truncated output or uncovered code limit what can be inferred. Interrupts and unchanged turns add no observations. An immediate reply such as “确认有效” or “确认有回归” in the same session can qualify that result.
+
+Observe makes no additional model requests and never starts a training loop. Its separate SQLite table stores a directory hash, timestamp, fingerprint, relative paths, source hashes, selected symbol names, check summaries, failure labels and optional feedback. It omits prompt text, source bodies, raw commands and logs. Names may still be sensitive. Temporary session markers contain fingerprints and check metadata. Discussion, cancellation and development detection use text patterns and can miss unusual phrasing.
+
+The hook skips hidden files, common build and dependency directories, symlinks, sensitive-looking paths and sources larger than 512 KB. It bounds scans at 10,000 entries, 2,000 recognized sources and 24 MB, and skips recording more than 24 changed sources or deletions alone. To disable Observe, create `.heuristic/observe.off` in the working directory or set `HEURISTIC_OBSERVE=0` in the hook environment. To inspect or delete only a project's observations, use the same working directory as the original request.
+
+```bash
+observer=plugins/heuristic/skills/decide/scripts/observations.py
+python3 -B "$observer" --project /path/to/project list
+python3 -B "$observer" --project /path/to/project forget --confirm PROJECT_KEY_FROM_LIST
+```
 
 ## Turn a recurring task into code
 
@@ -23,13 +43,18 @@ Describe the goal in ordinary language. Include any limits you care about. Codex
 
 Codex checks for an existing solution and prepares a baseline, a judge, distinct training and reserved cases, and a task-specific proposal script. The `auto` runner sends that script the best source, training measurements, failures and remaining budget. It filters duplicate or blocked edits, ranks the options using comparable local history and tests the leader. Each round feeds the next one. A candidate must beat the best by the minimum gain and pass every guard. When a task needs fresh reasoning at every step, Codex can instead propose and measure edits directly in the same turn.
 
-At the target, trial limit or exhaustion of ideas the runner closes training. It compares the original program with a staged `winner.<extension>` on reserved cases. Only a second improvement with passing checks publishes the tested file. The original remains intact. The training ledger records training outcomes separately from this final acceptance. The exported code can run independently of Codex.
+At the target, trial limit or exhaustion of ideas the runner closes training. It compares the original program with a staged `winner.<extension>` on reserved cases. Only a second improvement with passing checks publishes the tested file. The original remains intact. The runner drops reserved-case traces and retains aggregate measurements and checks. The exported code can run independently of Codex.
+
+The automatic runner saves the selected edit and its measurement in the lab. If a ledger write fails after that checkpoint, resume with `auto` and no file arguments. A process lost before the checkpoint can require another measurement. Once the holdout starts, an interruption leaves the lab sealed. Never tune on that split or rerun it.
+
+For new randomized judges, fix the generator in advance and read `HEURISTIC_HOLDOUT_SEED` only on the reserved split. The runner generates this seed after sealing and passes it to both judge processes. Training and recheck receive no seed. Existing fixed datasets still work. The judge is responsible for keeping the splits disjoint.
 
 ### How automatic continuation works
 
 - `UserPromptSubmit` recognizes common Chinese and English requests like the ones above, or a leading `$heuristic:evolve`, outside plan mode. It supplies the installed skill and a fresh path under `.heuristic/runs/<id>`. The hook uses conservative text patterns. Other phrasings can still invoke the skill implicitly.
 - `Stop` can request one setup retry and then one continuation per progress point in an active run. A blocker reported as `Heuristic paused`, a stalled pass, a replacement prompt or a closed experiment ends the reminders.
-- A successful export is indexed by a hash of the working directory and exact trimmed request. A later matching request gets the previous lab location. Codex reviews the files and runs `recheck` against the current baseline and training cases before reuse. This check leaves the original holdout and history untouched. The hooks store opaque IDs and progress in plugin data. They never save prompt text or read transcripts.
+- A successful export is indexed by a hash of the working directory and trimmed request. The hook recognizes equivalent openings such as “请帮我自动优化” and “自动改进”, or “Please automatically optimize” and “Automatically improve”. For explicit reuse requests that name one file and symbol, a second opaque index can suggest an export even if the rest of the wording changed. Check the current constraints before reuse. The fallback recognizes a few named-target formats and performs no semantic search. Older entries remain discoverable with the original wording.
+- Codex still uses the model to review the task and run `recheck` against the current baseline and training cases before reuse. This check leaves the original holdout and history untouched. The hooks store opaque IDs and progress in plugin data. They never save prompt text or read transcripts.
 - `Interrupt` clears the marker and leaves the lab for inspection. Ask to resume that directory explicitly to continue. Host approvals and explicit user constraints still apply.
 
 Only the [evolution runner](skills/evolve/scripts/evolve.py) launches reviewed proposal and judge scripts. The judge can run candidate code. Use an isolated test environment with disposable data and no production credentials. The timeout applies to each direct subprocess. The runner does not sandbox arbitrary code, protect hidden datasets from a hostile program or supervise external services. Keep privileged integrations outside the lab.
@@ -58,6 +83,12 @@ The [evolution workflow](skills/evolve/SKILL.md) documents the runner, [option f
 The seven stdio MCP tools are also CLI subcommands. `recall`, `rank`, `resume` and `review` read existing memory. `start` freezes a plan, `record` submits one observation and `finish` stops or invalidates a run. Only real measurements and explicit human feedback should be submitted. The server cannot verify the origin of supplied evidence. It never executes candidate programs.
 
 Initial weights are 35% expected success, 25% fit, 20% maintainability, 10% cost efficiency and 10% safety. Only success is calibrated. The engine uses up to 256 comparable outcomes per strategy, a prior worth four observations, tag overlap and a 90-day half-life. Failed and successful attempts both matter. Inconclusive trials and invalidated runs do not affect new predictions. `review` compares original and adjusted forecasts using Brier scores on tried strategies. Smaller is better. The sample is selected, so past improvements offer no guarantee.
+
+For code evolution, a training `keep` advances the current experiment. Only the exact program that passes the holdout contributes a positive example to `rank`, `recall` and `review`. Measured discards still inform comparable experiments. Use `resume` or CLI `export` to audit all trials. The separate decision workflow has no holdout and keeps its existing scoring rules.
+
+Use the evolution runner's `status` for a whole experiment. Each trial has its own ledger entry. Pass the exact `space` and `run` from that trial to the decision tool `resume`. For example, the first trial of `search` uses `search.1`.
+
+When upgrading from 1.2.0, repeat `finalize` in a trusted, completed lab with its original ledger to reconcile its training records without remeasuring. Automatic labs can also use `auto` without arguments. Older records cannot be reconciled from SQLite alone. If a new run published the winner but stopped before updating memory, the same retry completes that update.
 
 Run [the SQLite benchmark](examples/benchmark.py) in a temporary database or compare [editorial options](examples/editorial.json) without writing history.
 

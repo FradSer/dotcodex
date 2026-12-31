@@ -11,6 +11,7 @@ import policy
 from contract import READ_ONLY, SPACE, check_request, obj, validate
 
 DEFAULT_DB = Path.home() / ".heuristic" / "memory.sqlite3"
+PENDING_HOLDOUT = 2
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
     space TEXT NOT NULL, run TEXT NOT NULL, topic TEXT NOT NULL, cohort TEXT NOT NULL,
@@ -179,10 +180,10 @@ def review(db, request):
     }
 
 
-def save(db, state, now):
+def save(db, state, now, *, exclusion=0):
     db.execute(
         "UPDATE runs SET state=?, updated=?, excluded=? WHERE space=? AND run=?",
-        (encode(state), now, int(state["status"] == "invalidated"), state["space"], state["run"]),
+        (encode(state), now, 1 if state["status"] == "invalidated" else exclusion, state["space"], state["run"]),
     )
 
 
@@ -217,7 +218,7 @@ def start(db, plan, row, now):
     return {"state": state, "replayed": False}
 
 
-def record(db, request, row, state, now):
+def record(db, request, row, state, now, *, defer_keep=False):
     identity = (state["space"], state["run"], request["step"])
     old = db.execute("SELECT observation FROM trials WHERE space=? AND run=? AND step=?", identity).fetchone()
     if old:
@@ -259,7 +260,7 @@ def record(db, request, row, state, now):
         state.update(best=request["value"], best_strategy=strategy)
     state["tried"].append(strategy)
     refresh(db, plan, state, now)
-    save(db, state, now)
+    save(db, state, now, exclusion=PENDING_HOLDOUT if defer_keep and status == "keep" else 0)
     return {"trial": event, "state": state, "replayed": False}
 
 
@@ -280,7 +281,7 @@ def finish(db, request, state, now):
     return {"state": state}
 
 
-def execute(name, request, path=DEFAULT_DB, clock=time.time):
+def execute(name, request, path=DEFAULT_DB, clock=time.time, *, defer_keep=False):
     check_request(name, request)
     with connection(path, name not in READ_ONLY) as db:
         now = clock()
@@ -299,8 +300,33 @@ def execute(name, request, path=DEFAULT_DB, clock=time.time):
             return details(db, row)
         state = json.loads(row["state"])
         if name == "record":
-            return record(db, request, row, state, now)
+            return record(db, request, row, state, now, defer_keep=defer_keep)
         return finish(db, request, state, now)
+
+
+def set_training_visibility(path, trials, *, accepted_sha256=None):
+    """Expose a training keep only for the source that passed holdout."""
+    training_keeps = [
+        {
+            "exclusion": 0 if trial["sha256"] == accepted_sha256 else PENDING_HOLDOUT,
+            "pending": PENDING_HOLDOUT,
+            "space": trial["space"],
+            "run": trial["run"],
+            "evidence": f"parent={trial['parent']} candidate={trial['sha256']}",
+        }
+        for trial in trials
+        if trial["status"] == "keep"
+    ]
+    if training_keeps and Path(path).is_file():
+        with connection(path, True) as db:
+            db.executemany(
+                """
+                UPDATE runs SET excluded=:exclusion
+                WHERE space=:space AND run=:run AND excluded IN (0, :pending) AND excluded<>:exclusion
+                AND json_extract(plan, '$.baseline_evidence')=:evidence
+                """,
+                training_keeps,
+            )
 
 
 def export_space(space, path=DEFAULT_DB):
