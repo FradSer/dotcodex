@@ -332,6 +332,7 @@ class CodexE2EInventoryContractTests(unittest.TestCase):
             expected_path = str(tool_bin) + ":/usr/bin:/bin:/usr/sbin:/sbin"
             self.assertIn("shell_environment_policy.set.PATH=" + json.dumps(expected_path), result.command)
             self.assertIn('plugins."sdlc@frad-dotcodex".enabled=false', result.command)
+            self.assertIn('plugins."heuristic@frad-dotcodex".enabled=false', result.command)
 
     def test_grouped_skill_read_requires_the_skill_as_a_file_operand(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -705,8 +706,11 @@ class CodexE2EInventoryContractTests(unittest.TestCase):
                     self.assertIn("read_only_fixture_changed", verify(before))
 
     def test_expected_skill_inventory_includes_all_plugin_routers(self) -> None:
-        self.assertEqual(("interfaces", "sdlc"), harness.EXPECTED_PLUGINS)
-        self.assertEqual(("interfaces/design-engineering", "sdlc/sdlc"), harness.EXPECTED_SKILLS)
+        self.assertEqual(("heuristic", "interfaces", "sdlc"), harness.EXPECTED_PLUGINS)
+        self.assertEqual(
+            ("heuristic/decide", "heuristic/evolve", "interfaces/design-engineering", "sdlc/sdlc"),
+            harness.EXPECTED_SKILLS,
+        )
 
     def test_live_cases_exercise_only_interfaces(self) -> None:
         self.assertEqual(20, len(harness.CASE_REQUESTS))

@@ -4,13 +4,14 @@ Feature: Current Codex plugin compatibility
   Scenario: Only supported plugins ship
     Given the local marketplace and plugin directory
     When their contents are compared
-    Then both contain only sdlc and interfaces
+    Then both contain only sdlc, interfaces and heuristic
 
   Scenario: Skill invocation is deliberate
     Given every discoverable skill in the marketplace
     When its Codex metadata is validated
     Then its display name, description and invocation prompt are present
-    And both sdlc and design-engineering support implicit invocation
+    And sdlc, design-engineering and heuristic:evolve support implicit invocation
+    And heuristic:decide requires explicit invocation
 
   Scenario: Independently packaged plugins contain their resources
     Given a registered plugin and its manifest

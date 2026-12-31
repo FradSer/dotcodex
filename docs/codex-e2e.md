@@ -1,6 +1,6 @@
 # Live Codex verification for Interfaces
 
-[`tools/codex-e2e/harness.py`](../tools/codex-e2e/harness.py) installs both local plugins into a private temporary `CODEX_HOME` and verifies discovery of both skills. It disables SDLC for the 20 read-only Interfaces cases so automatic Markdown writes cannot affect the results. Use the [separate native SDLC checks](../README.md#validate) to exercise hooks and stage transitions.
+[`tools/codex-e2e/harness.py`](../tools/codex-e2e/harness.py) installs all three local plugins into a private temporary `CODEX_HOME` and verifies discovery of all four skills. It disables Heuristic and SDLC for the 20 read-only Interfaces cases so automatic Markdown writes cannot affect the results. Use the [separate native SDLC checks](../README.md#validate) to exercise hooks and stage transitions.
 
 The harness targets POSIX hosts. The recorded baseline used Codex CLI 0.162.0 on macOS. Native Windows execution is outside this coverage.
 
@@ -31,7 +31,7 @@ The [permission profile](https://learn.chatgpt.com/docs/permissions) denies chil
 
 ## Coverage and evidence
 
-Discovery must report `interfaces/design-engineering` and `sdlc/sdlc` as enabled with the correct plugin identity and complete interface metadata. Before and after the cases, every regular file in each installed plugin cache, including manifests, sidecars, hooks and references, must match the source snapshot and version.
+Discovery must report `heuristic/decide`, `heuristic/evolve`, `interfaces/design-engineering` and `sdlc/sdlc` as enabled with the correct plugin identity and complete interface metadata. Before and after the cases, every regular file in each installed plugin cache, including manifests, sidecars, hooks and references, must match the source snapshot and version.
 
 Each case must have a distinct thread ID, a nonempty response and unchanged repository state. The 19 explicit cases use the default prompt from app-server. The implicit case requests a holistic review without naming the skill.
 

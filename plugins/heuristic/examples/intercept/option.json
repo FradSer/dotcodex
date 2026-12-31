@@ -1,0 +1,11 @@
+{
+  "id": "linear",
+  "plan": "Account for velocity over the remaining travel time and clamp the prediction to the corridor.",
+  "scores": {
+    "success": 80,
+    "fit": 90,
+    "maintainability": 90,
+    "efficiency": 95,
+    "safety": 90
+  }
+}

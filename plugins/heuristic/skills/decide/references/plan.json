@@ -1,0 +1,23 @@
+{
+  "space": "shop",
+  "topic": "index-selection",
+  "goal": "在查询结果一致的前提下，减少订单汇总查询的 SQLite 虚拟机指令数。",
+  "metric": "vm-steps",
+  "direction": "min",
+  "protocol": "orders-8192-v1",
+  "tags": ["sqlite", "aggregation"],
+  "min_gain": 100,
+  "guards": ["correct-total"],
+  "options": [
+    {
+      "id": "amount-index",
+      "plan": "给金额列建立索引，尝试减少范围过滤的工作量。",
+      "scores": {"success": 78, "fit": 85, "maintainability": 90, "efficiency": 80, "safety": 95}
+    },
+    {
+      "id": "customer-index",
+      "plan": "给客户列建立索引，先定位同一客户的订单。",
+      "scores": {"success": 72, "fit": 85, "maintainability": 90, "efficiency": 80, "safety": 95}
+    }
+  ]
+}

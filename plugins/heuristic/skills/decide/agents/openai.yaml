@@ -1,0 +1,6 @@
+interface:
+  display_name: "Heuristic"
+  short_description: "Compare strategies and learn from verified outcomes."
+  default_prompt: "$heuristic:decide Compare feasible options using relevant project history and explain the tradeoffs."
+policy:
+  allow_implicit_invocation: false

@@ -1,0 +1,6 @@
+interface:
+  display_name: "Heuristic Evolve"
+  short_description: "Turn a recurring task into tested, reusable code."
+  default_prompt: "$heuristic:evolve Improve a program using training feedback, then verify the result on reserved cases."
+policy:
+  allow_implicit_invocation: true
