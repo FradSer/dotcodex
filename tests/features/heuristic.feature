@@ -26,6 +26,8 @@ Feature: Heuristic decision support
     But a passing summary from an earlier suite cannot verify an empty final test run
     And several passing summaries together can preserve an independent pass but cannot verify changes on their own
     And a failed full run in a batch cannot be cleared by retrying only its passing subset
+    But a failure before an intervening edit or restore cannot grade the final revision
+    And mixing tests from another directory cannot attribute its failure to a local suite
     And a test summary containing errors cannot prove success
     And a suite that could not load during development supplies a discovery warning on reuse
     And a truncated unittest loader traceback still identifies a discovery failure

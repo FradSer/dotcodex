@@ -270,6 +270,18 @@ def missing_commands(root: Path, workdir: str, parts: list[str], output: str) ->
     return missing
 
 
+def same_batch(root: Path, cwd: Path, runner: str, parts: list[str], suites: list[tuple[int, re.Match]]) -> bool:
+    """Require local tests with no possible edits or directory changes between them."""
+    previous = suites[0][0]
+    for index, match in suites:
+        if any(line.strip() and not DIAGNOSTIC.fullmatch(line.strip()) for line in parts[previous:index]):
+            return False
+        if (match[1] or match[2]) != runner or not test_scope(root, str(cwd), [], match):
+            return False
+        previous = index + 1
+    return True
+
+
 def tested(payload, root, active):
     command = payload.get("tool_input", {}).get("command", "").strip()
     # A combined edit and test often ends with a piped test command. Require
@@ -331,6 +343,9 @@ def tested(payload, root, active):
             return True
         scope = digest(json.dumps(["batch", workdir, command]).encode())
         passed = None
+        if summaries > len(suites) or not same_batch(root, cwd, runner, parts, suites):
+            # A failure may belong to a different tree. Do not retain its diagnostics.
+            failed = None
     elif runner == "unittest":
         passed = UNIT_OK.search(output)
     else:
