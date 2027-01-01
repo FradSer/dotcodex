@@ -141,6 +141,58 @@ class HeuristicHooks(unittest.TestCase):
         self.assertIn("repeated events", context)
         self.assertIn("correctness", context)
 
+    def test_evolve_keeps_measurements_in_the_foreground(self):
+        self.send("UserPromptSubmit", prompt="自动优化 lookup.py 中的 first_index")
+        for command in (
+            "python3 evolve.py --assigned auto spec.json lookup.py judge.py propose.py > results 2>&1 &",
+            'cd work && python3 -B "$R" --lab "$LAB" trial option.json edit.py & sleep 2',
+            'python3 "$runner" --lab original --db state.db finalize&',
+            'python3 -B "/a b/evolve.py" --assigned auto &',
+            'RUNNER=evolve.py; python3 "$RUNNER" --lab "a b" auto 2>err &',
+            'nohup python3 -B "$RUNNER" --assigned auto >out 2>&1 &',
+            'R=path/evolve.py; nohup sh -c "python3 -B $R $LOC auto spec base judge propose; echo done" '
+            ">/dev/null 2>&1 &\nsleep 20",
+        ):
+            with self.subTest(command=command):
+                result = self.send("PreToolUse", tool_name="Bash", tool_input={"command": command})
+                gate = result.get("hookSpecificOutput", {})
+                self.assertEqual(gate.get("permissionDecision"), "deny")
+                self.assertIn("foreground", gate["permissionDecisionReason"])
+                self.assertIn("holdout", gate["permissionDecisionReason"])
+
+    def test_evolve_allows_foreground_and_unrelated_shell_work(self):
+        def run(command):
+            return self.send("PreToolUse", tool_name="Bash", tool_input={"command": command})
+
+        background = "python3 evolve.py --assigned auto &"
+        self.assertEqual(run(background), {})
+        self.send("UserPromptSubmit", prompt="自动优化 lookup.py 中的 first_index")
+        for cmd in (
+            "python3 evolve.py --assigned auto >output 2>&1 && echo done",
+            'cd work && python3 "$R" --lab "$LAB" auto spec source judge propose &>log',
+            'python3 evolve.py --assigned auto "a & b" src judge propose # &',
+            "cat > example.sh <<'SH'\npython3 evolve.py --assigned auto &\nSH",
+            "echo 'python3 evolve.py --assigned auto &'",
+            "python3 evolve.py --lab '&' auto",
+            "python3 evolve.py --assigned auto '&' src judge propose",
+            "printf '%s' 'python3 evolve.py --assigned auto' &",
+            "python3 -c 'print(\"evolve.py --assigned auto\")' &",
+            "python3 evolve.py --assigned auto && python3 log.py &>file",
+            "python3 evolve.py --lab original status; sleep 5 &",
+            "python3 evolve.py --assigned auto; echo done &",
+            "nohup python3 run_queue.py --mode auto >/dev/null 2>&1 &",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(run(cmd), {})
+        self.send("Stop")
+        self.send("UserPromptSubmit", prompt="给阅读库增加按作者统计已发表文章数的功能，补测试。")
+        self.assertEqual(run(background), {})
+
+    def test_evolve_mentions_the_lifetime_of_the_sealed_comparison(self):
+        ctx = self.send("UserPromptSubmit", prompt="请自动优化这个程序")["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("foreground", ctx)
+        self.assertIn("foreground", (PLUGIN / "skills/evolve/SKILL.md").read_text())
+
     def test_prevent_unmeasured_candidate_execution_during_search(self):
         def check(command):
             return self.send("PreToolUse", tool_name="Bash", tool_input={"command": command})

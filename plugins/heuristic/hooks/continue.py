@@ -204,6 +204,8 @@ def start(payload, root, marker, history, token, relative):
                 "Use one lab only. Stop after the first terminal result even with budget left. "
                 "Never open a second lab or adjust the target after seeing results. "
                 "For new work prepare the inputs yourself and use the auto runner in this turn. "
+                "Run it in the foreground. Wait on the same tool session until it exits. "
+                "A detached job can lose the only holdout when the shell ends. "
                 "Preserve the requested metric and units. Count repeated events every time unless explicitly "
                 "asked for distinct events. Every candidate execution, even a correctness check, costs a trial. "
                 "For deterministic counts omit min_gain unless requested. For noisy metrics use repeats only "
@@ -281,9 +283,13 @@ def dispatch(payload, root, marker, scope, history, token):
         if event == "PreToolUse" and "before" not in active and payload.get("tool_name") == "Bash":
             lab = root / relative
             state = safe_data(lab / "state.json") if lab.resolve() == lab else {}
-            if commands.outside_trial(
-                payload.get("tool_input", {}).get("command", ""), state.get("status") == "promoted"
-            ):
+            command = payload.get("tool_input", {}).get("command", "")
+            if commands.detached_runner(command):
+                return deny(
+                    "Run the measurement in the foreground without a background job. Wait on the same tool "
+                    "session until it exits. Ending the shell can interrupt the only holdout."
+                )
+            if commands.outside_trial(command, state.get("status") == "promoted"):
                 return deny(
                     "Use auto or trial for every candidate execution, including comparisons with a reference. "
                     "Only the runner may evaluate holdout. Review proposals as text or check syntax without running them."

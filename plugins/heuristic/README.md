@@ -11,7 +11,7 @@ codex plugin marketplace add "$PWD"
 codex plugin add heuristic@frad-dotcodex
 ```
 
-Start a fresh local Codex session. Open `/hooks` in the CLI or **Settings → Hooks** on desktop. Review and trust the five [hook events](hooks/hooks.json) to enable Observe, automatic continuation and reuse hints. Version 1.3.30 distinguishes matched cases from independent measurements and checks the strength of a win after multiple attempts. Previously created labs retain their original rule. Updates to those commands or scripts can require another review. The skills and automatic runner work without hooks. Local plugins, hooks and data do not automatically sync to cloud tasks.
+Start a fresh local Codex session. Open `/hooks` in the CLI or **Settings → Hooks** on desktop. Review and trust the five [hook events](hooks/hooks.json) to enable Observe, automatic continuation and reuse hints. Version 1.3.31 distinguishes matched cases from independent measurements and checks the strength of a win after multiple attempts. Previously created labs retain their original rule. Updates to those commands or scripts can require another review. The skills and automatic runner work without hooks. Local plugins, hooks and data do not automatically sync to cloud tasks.
 
 ## Observe ordinary development
 
@@ -72,6 +72,8 @@ A failed baseline leaves the assigned lab path available. Fix the prerequisite a
 Compute every regression check on both splits. You can select between existing training and holdout collections by split, then use the same comprehension to check the selected cases. A training trace can reuse local iteration names. Mutations of an enclosing error collection still count as writes. Limit only the diagnostic trace to training. The [judge check](skills/evolve/scripts/judge_guard.py) rejects common Python guards that depend on a flag, counter or error collection updated in only one arm of a literal split comparison. This check runs before measurement and before reusing old experiments. It cannot prove that arbitrary code, helpers or datasets implement the intended metric. Verify exported programs independently.
 
 If independent tests disprove the original result, withdraw the affected trial with `finish` and `invalidate: true`. A matching withdrawal in the original ledger blocks `recheck` before measurement. The historical experiment and artifact remain available for audit. An incompatible new request alone does not invalidate the original evidence.
+
+Keep the runner in the foreground until it exits. Allow time for all training and validation measurements. In Codex, continue waiting on the same tool session if it yields. Ending the shell can kill a detached job during the only holdout. The Evolve hook checks common background commands before launch. Wrappers can hide the actual command.
 
 Both `auto` and `trial` save the selected edit and its measurement before recording the result in SQLite. If a ledger write fails after that checkpoint, resume an automatic step with `auto` and no file arguments. For a manual step, repeat `trial` with the same option and source. A process lost before the checkpoint can require another measurement. Once the holdout starts, an interruption leaves the lab sealed. Never tune on that split or rerun it.
 

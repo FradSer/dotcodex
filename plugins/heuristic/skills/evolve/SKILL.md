@@ -37,6 +37,8 @@ With repeats enabled, the proposer also receives `repeats` and the initial refer
 
 ## Run to completion
 
+Run the measurement command in the foreground. Allow time for every batch. If the tool yields, keep waiting on the same session until the process exits. Do not detach with `nohup` or `&`. Ending the shell can interrupt the only holdout and leave the lab sealed.
+
 Use one lab and one reserved evaluation for the request. Count every candidate evaluation against the user's budget. Measure new candidates only through `auto` or `trial`. A prototype, pilot run or parameter variant also counts. Never benchmark a grid or rank by running code inside the proposer. When no meaningful threshold is known, omit `target` and use the budget. Once training ends, keep the original target and finish the same lab. Unused trials expire. Never start another search on the exported program in the same request. Use separate project checks on the approved export after training.
 
 1. Run `auto spec.json baseline.py judge.py propose.py` with the actual paths. The runner measures the baseline, ranks fresh proposals against comparable history, tests the highest feasible proposal and feeds training results back to the generator. It records evidence and retains strict improvements that pass every guard and the minimum gain. At the target, trial limit or exhaustion it closes training and tests the baseline and staged export on reserved cases. The approved artifact is published automatically. If setup fails before a passing baseline, correct the setup and rerun the original command at the assigned lab path.

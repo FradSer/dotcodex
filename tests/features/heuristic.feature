@@ -147,6 +147,13 @@ Feature: Heuristic decision support
     And a delayed shell call from a superseded request cannot claim the current lab through --assigned
     And only the current turn's approved calls can resolve the shortcut after replacement
 
+  Scenario: Keep a long measurement attached to its host shell
+    Given a turn has an active optimization assignment
+    When a shell command would detach the runner before the sealed comparison finishes
+    Then the hook requests a foreground run before the command can reserve a trial
+    And normal foreground redirects, unrelated commands and passive observation still work
+    And recovery never restarts an interrupted holdout
+
   Scenario: Keep a named source reusable across sessions
     Given an optimization request directly names one project file and function
     When the agent adds a demo or rewrites the baseline before setup

@@ -82,6 +82,43 @@ def _differential_check(source: str) -> bool:
     return False
 
 
+def detached_runner(command: str) -> bool:
+    """Catch common background launches whose host shell could exit during validation."""
+    if "&" not in command:
+        return False
+    for line, _ in statements(command):
+        if "&" not in line:
+            continue
+        try:
+            # Keep quoted ampersands distinct from background operators and from 2>&1.
+            lexer = shlex.shlex(line, posix=False, punctuation_chars="<>&")
+            lexer.whitespace_split = True
+            words = list(lexer)
+            args = shlex.split(" ".join(words[: words.index("&")]))
+            if args and Path(args[0]).name == "nohup":
+                args.pop(0)
+            if len(args) >= 3 and Path(args[0]).name in {"sh", "bash", "zsh"} and args[1] == "-c":
+                args = shlex.split(args[2])
+        except ValueError:
+            continue
+        if not set(args).intersection({"init", "auto", "trial", "finalize", "recheck"}):
+            continue
+        if python := PYTHON.match(" ".join(args)):
+            args = args[len(python[0].split()) :]
+            while args and re.fullmatch(r"-[BISu]+", args[0]):
+                args.pop(0)
+        if args and Path(args[0]).name == "evolve.py":
+            return True
+        # The shell may supply both the runner path and its location flags via variables.
+        if (
+            len(args) >= 3
+            and args[0].startswith("$")
+            and (args[1] in ("--assigned", "--lab") or (args[1].startswith("$") and args[2] == "auto"))
+        ):
+            return True
+    return False
+
+
 def outside_trial(command: str, closed: bool) -> bool:
     """Catch common direct probes. The runner owns all reserved evaluations."""
     written = {}
