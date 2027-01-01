@@ -11,7 +11,7 @@ codex plugin marketplace add "$PWD"
 codex plugin add heuristic@frad-dotcodex
 ```
 
-Start a fresh local Codex session. Open `/hooks` in the CLI or **Settings → Hooks** on desktop. Review and trust the five [hook events](hooks/hooks.json) to enable Observe, automatic continuation and reuse hints. Version 1.3.34 improves attribution of repeated and redirected tests and checks small independent batches for unequal variability. Previously created labs retain their original rule. Updates to those commands or scripts can require another review. The skills and automatic runner work without hooks. Local plugins, hooks and data do not automatically sync to cloud tasks.
+Start a fresh local Codex session. Open `/hooks` in the CLI or **Settings → Hooks** on desktop. Review and trust the five [hook events](hooks/hooks.json) to enable Observe, automatic continuation and reuse hints. Version 1.3.35 improves attribution of repeated and redirected tests and checks small independent batches for unequal variability. Previously created labs retain their original rule. Updates to those commands or scripts can require another review. The skills and automatic runner work without hooks. Local plugins, hooks and data do not automatically sync to cloud tasks.
 
 ## Observe ordinary development
 
@@ -39,7 +39,7 @@ Run one suite per tool call and keep the summary. A failure visible through `gre
 
 If a command runs the same local unittest selector more than once and the summaries are incomplete, a separate pass of that selector on the final source can resolve the uncertainty. This applies only when the batch showed no failure. A single discovery command that emits extra summaries also needs a separate retry. A clean batch preserves earlier independent checks. A failed batch stays separate so that rerunning just its last selector cannot erase a failure. Observe discards diagnostics that it cannot attribute to one project and runner.
 
-An explicit request for a feature can also ask to preserve existing behavior or include the test command with `echo "exit=$?"`. Observe treats those as constraints on the edit. A separate question, discussion or instruction to leave the code untouched still suppresses observation. An exit-status command does not grant permission to start an experiment.
+An explicit request for a feature can also ask to preserve existing behavior or include a shell command such as `echo "exit=$?"`. Observe checks for an affirmative edit request in a separate clause before retrieving project history. Negated edits and instructions about what to put in a reply do not count as requests to edit code. A question or an instruction to leave the code untouched still suppresses observation. An exit-status command does not grant permission to start an experiment.
 
 For a single local unittest invocation, Observe recognizes a literal output path even outside the project. Overwrite the log, immediately print the test process exit status and read back the same path in one command. For example, `python3 -m unittest discover -v > check.log 2>&1; echo "exit=$?"; cat check.log`. A summary filter must preserve the anchored `Ran`, `OK` and `FAILED` lines together. Filtered output cannot prove coverage of individual test names. The hook uses the tool result and never opens the log. If the command is ambiguous, run the suite directly.
 

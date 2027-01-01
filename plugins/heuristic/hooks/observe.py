@@ -30,6 +30,15 @@ PRESERVE = re.compile(
     r"(?=$|[，。；、,.;!！\s])",
     re.I,
 )
+NEGATED = re.compile(
+    r"不要|不必|不用|无需|禁止|请勿|不得|不允许|不需要|不能|(?:不|勿|(?<!分)别)\s*(?:再|去|直接)?\s*$|"
+    r"\b(?:do not|don't|never|must not|no need to)\b",
+    re.I,
+)
+REPLY_ONLY = re.compile(
+    r"(?:仅|只)(?:需|要|需要)?(?:回复|回答|说明)|\b(?:how to|(?:in|to) (?:your|the) (?:response|answer|reply))\b",
+    re.I,
+)
 FEEDBACK = re.compile(
     r"^(验收通过|确认有效|验收失败|确认有回归|verified working|verified regression)(?:[，。！,.!\s]|$)", re.I
 )
@@ -55,6 +64,7 @@ LOG_READER = re.compile(
     rf"(?:cat|grep\s+-(?P<count>c)?E\s+(?:--\s+)?(?P<pattern>{LOG_PATTERN}))\s+(?P<path>{SHELL_PATH})"
 )
 LOG_STATUS = re.compile(r'echo\s+(?:exit=\$\?|"exit=\$\?")')
+PROMPT_STATUS = re.compile(rf"(?:^|;)[ \t]*{LOG_STATUS.pattern}(?=[ \t]*(?:;|$))", re.M)
 LOG_DIAGNOSTIC = re.compile(r"(?m)^(?:(?:/[^:\n]*/)?(?:sh|zsh|bash|dash)|cat|grep):")
 UNIT_COUNT = re.compile(r"(?m)^Ran \d+ tests? in ")
 UNIT_OK = re.compile(r"(?m)^Ran ([1-9]\d*) tests? in [^\n]+\s+OK[ \t]*(?:\[exit=0\])?[ \t]*$")
@@ -241,8 +251,16 @@ def start(root, marker, token, prompt, previous):
         negative = feedback[1].lower() in ("验收失败", "确认有回归", "verified regression")
         set_feedback(DEFAULT_DB, project_key(root), previous, "regressed" if negative else "confirmed")
     intent = PRESERVE.sub("", prompt)
+    # A requested edit can coexist with restrictions on dependencies or on
+    # the final reply. A verb from one of those clauses is not itself an edit.
+    clauses = re.split(r"[,，。；;\n]|\.\s", intent)
     if (
-        not DEVELOPMENT.search(intent)
+        not any(
+            (verb := DEVELOPMENT.search(part))
+            and not NEGATED.search(part, 0, verb.start())
+            and not REPLY_ONLY.search(part)
+            for part in clauses
+        )
         or DISCUSSION.search(CONCESSION.sub(r"\1", intent))
         or prompt.startswith("$")
         or re.search(r"heuristic[:\s]+decide(?![a-z])", prompt, re.I)

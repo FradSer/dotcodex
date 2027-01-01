@@ -1124,6 +1124,47 @@ class HeuristicHooks(unittest.TestCase):
             self.assertIn('"outcome": "verified"', str(self.observe()))
             self.assertNotIn(log.encode(), self.db.read_bytes())
 
+    def test_compatibility_and_status_cannot_disclose_project_history_without_a_requested_edit(self):
+        self.observe()
+        self.change()
+        self.run_suite()
+        self.send("Stop")
+        saved = self.db.read_bytes()
+        for i, prompt in enumerate(
+            (
+                "不要修改原有功能，不要添加任何接口。",
+                "请勿新增接口，不改变原有功能。",
+                "不要修改现有行为，不新增接口。",
+                "不改变已有功能，别添加任何依赖。",
+                "Do not change existing behavior. You must not add an endpoint.",
+                "不要修改原有功能，只回复我新增接口可能影响的范围。",
+                "仅回答新增接口可能影响的范围，不改变现有功能。",
+                "Do not change existing behavior. Do not add any features.",
+                "Do not change existing behavior. Add a sentence to your answer about the current lookup.",
+                "For support, describe how to add a check using echo exit=$? in your response.",
+                'Please do not add any tests.\npython3 -m unittest > log 2>&1; echo "exit=$?"; cat log',
+                '只需说明新增测试的影响。\npython3 -m unittest > log 2>&1; echo "exit=$?"; cat log',
+            )
+        ):
+            with self.subTest(prompt=prompt):
+                self.event.update(session_id=f"passive-{i}")
+                self.assertEqual({}, self.send("UserPromptSubmit", prompt=prompt))
+                self.send("Stop")
+                self.assertEqual(saved, self.db.read_bytes())
+        for prompt in (
+            "不要修改原有功能，请新增文章查询接口。",
+            "请新增查询接口，不要添加依赖。",
+            "请新增文章类别查询接口，不改变原有功能。",
+            "请支持识别重复的文章，不改变既有行为。",
+            "请新增无需登录的查询接口，不改变既有行为。",
+            "请分别新增两种查询接口，不改变原有功能。",
+            "Do not change existing behavior. Add an article query.",
+            "Add an article query. In your answer, describe its limitations.",
+        ):
+            with self.subTest(prompt=prompt):
+                self.assertIn("save_item", str(self.send("UserPromptSubmit", prompt=prompt)))
+                self.send("Stop")
+
     def test_separate_execution_in_chinese_is_not_a_prohibition(self):
         for verb in ("运行", "执行"):
             prompt = f"给阅读库增加统计功能，分别{verb}完整测试与单元测试。"

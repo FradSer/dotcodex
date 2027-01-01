@@ -428,4 +428,5 @@ Feature: Heuristic decision support
     When its verification command prints the shell exit status
     Then Observe starts before the edit and can retain the verified result
     But a question, an instruction not to edit, or a status command alone does not start observation
+    And a negated edit or a request to change only the answer cannot recall stored project details
     And the status exception cannot authorize automated optimization

@@ -133,7 +133,7 @@ def start(payload, root, marker, history, token, relative):
         # A requested edit may defer testing or include an exit-status command.
         # Only passive observation can use these exceptions.
         edit = SKIP_CHECKS.sub("", prompt)
-        if REQUEST.match(prompt) or ADVICE.search(observe.LOG_STATUS.sub("", edit)):
+        if REQUEST.match(prompt) or ADVICE.search(observe.PROMPT_STATUS.sub("", edit)):
             return {}
         return observe.start(root, marker, token, edit, previous)
     # Normalize only the request prefix. Keep paths, targets and constraints exact.
