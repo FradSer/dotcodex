@@ -67,7 +67,29 @@ def _writes(body: list[ast.stmt], selections: set[ast.Name]) -> set[str]:
     return names
 
 
-def _result_names(nodes: list[ast.AST], field: str) -> tuple[set[str], set[ast.Name]]:
+def _seeded_batch(value: ast.expr) -> bool:
+    # Only recognize a generator fed directly by the runner's reserved seed.
+    # A helper called with a score could be collecting split-only failures,
+    # even if a penalty and the guard both iterate over its return value.
+    if not isinstance(value, ast.Call) or not isinstance(value.func, ast.Name):
+        return False
+    if len(value.args) + len(value.keywords) != 1 or (value.keywords and value.keywords[0].arg is None):
+        return False
+    seed = value.args[0] if value.args else value.keywords[0].value
+    if isinstance(seed, ast.Call) and _calls(seed, "int") and not seed.keywords:
+        seed = seed.args[0]
+    return (
+        isinstance(seed, ast.Subscript)
+        and isinstance(seed.slice, ast.Constant)
+        and seed.slice.value == "HEURISTIC_HOLDOUT_SEED"
+        and isinstance(seed.value, ast.Attribute)
+        and seed.value.attr == "environ"
+        and isinstance(seed.value.value, ast.Name)
+        and seed.value.value.id == "os"
+    )
+
+
+def _result_names(nodes: list[ast.AST], field: str, metric: set[str] | None = None) -> tuple[set[str], set[ast.Name]]:
     # Follow local aliases such as result["checks"] -> checks -> ok -> failures.
     bindings: dict[str, list[ast.expr]] = {}
     sources: dict[str, list[ast.Name]] = {}
@@ -88,7 +110,10 @@ def _result_names(nodes: list[ast.AST], field: str) -> tuple[set[str], set[ast.N
             pending.append(node.value)
         elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
             for dest in node.targets if isinstance(node, ast.Assign) else [node.target]:
-                if isinstance(dest, ast.Name) and isinstance(node.value, (ast.Name, ast.Attribute, ast.Subscript)):
+                if isinstance(dest, ast.Name) and (
+                    isinstance(node.value, (ast.Name, ast.Attribute, ast.Subscript))
+                    or (metric is not None and dest.id in metric and _seeded_batch(node.value))
+                ):
                     sources.setdefault(dest.id, []).append(dest)
                 if isinstance(dest, ast.Subscript):
                     if isinstance(dest.slice, ast.Constant) and dest.slice.value == field:
@@ -105,7 +130,7 @@ def _result_names(nodes: list[ast.AST], field: str) -> tuple[set[str], set[ast.N
                 if node.id not in names:
                     names.add(node.id)
                     pending.extend(bindings.get(node.id, []))
-    # Allow selection between existing collections used only as iteration
+    # Allow selection between case collections used only as iteration
     # inputs. An accumulator initialized with [] or mutated in a branch
     # must still count as evidence, even when read by a comprehension.
     inputs = names - direct
@@ -170,9 +195,8 @@ def _shared_builders(tree: ast.Module) -> set[str]:
     return builders
 
 
-def _check_mean(nodes: list[ast.AST], builders: set[str]) -> None:
+def _check_mean(nodes: list[ast.AST], builders: set[str], metric: set[str]) -> None:
     """Limit the check to unfiltered batches used directly in an average."""
-    metric, _ = _result_names(nodes, "value")
     loops = {n.iter for n in nodes if isinstance(n, ast.For)}
     lengths = set()
     for node in nodes:
@@ -208,9 +232,10 @@ def check_judge(source: bytes) -> None:
             if not isinstance(scope, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
             nodes = list(_local(scope))
+            metric, _ = _result_names(nodes, "value")
             if builders:
-                _check_mean(nodes, builders)
-            guards, selections = _result_names(nodes, "checks")
+                _check_mean(nodes, builders, metric)
+            guards, selections = _result_names(nodes, "checks", metric)
             for branch in nodes:
                 if isinstance(branch, ast.If) and _split_condition(branch.test):
                     if guards & (_writes(branch.body, selections) ^ _writes(branch.orelse, selections)):

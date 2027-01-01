@@ -99,6 +99,24 @@ def evaluate(score, split):
 
 print(json.dumps(evaluate(runpy.run_path(sys.argv[1])["score"], sys.argv[2])))
 """
+GENERATED_CASES_JUDGE = """
+import json, os, random, runpy, sys
+
+TRAIN = (2, 4)
+
+def reserved_cases(seed):
+    return random.Random(seed).sample(range(100, 200), 2)
+
+def evaluate(score, phase):
+    cases = TRAIN
+    if phase == "holdout":
+        cases = reserved_cases(int(os.environ["HEURISTIC_HOLDOUT_SEED"]))
+    violations = [case for case in cases if score(case) > 10]
+    mean = sum(score(case) for case in cases) / len(cases)
+    return {"value": mean, "checks": {"bounds": not violations}}
+
+print(json.dumps(evaluate(runpy.run_path(sys.argv[1])["score"], sys.argv[2])))
+"""
 PROPOSER = """
 import json, sys
 data = json.load(sys.stdin)
@@ -1689,6 +1707,74 @@ value = runpy""",
         before = self.db.read_bytes()
         self.assertTrue(self.command("recheck", "baseline.py")["reusable"])
         self.assertEqual(self.db.read_bytes(), before)
+
+    def test_generated_holdout_batch_can_be_scored_checked_and_rechecked(self):
+        self.spec["target"] = 5
+        self.write("judge.py", GENERATED_CASES_JUDGE)
+        self.init()
+        self.assertEqual(self.trial("correct", "def score(case): return 5")["status"], "promoted")
+        before = self.db.read_bytes()
+        self.assertTrue(self.command("recheck", "baseline.py")["reusable"])
+        self.assertEqual(self.db.read_bytes(), before)
+
+    def test_generated_holdout_batch_still_enforces_the_shared_guard(self):
+        self.spec["target"] = 5
+        judge = GENERATED_CASES_JUDGE.replace(
+            'int(os.environ["HEURISTIC_HOLDOUT_SEED"])', 'seed=os.environ["HEURISTIC_HOLDOUT_SEED"]'
+        )
+        self.write("judge.py", judge)
+        self.init()
+        state = self.trial("overfit", "def score(case): return 5 if case < 100 else 12")
+        self.assertEqual(state["status"], "rejected")
+        self.assertFalse(state["holdout"]["candidate"]["checks"]["bounds"])
+        self.assertFalse((self.lab / "winner.py").exists())
+
+    def test_scored_failures_collected_by_a_helper_still_need_both_splits(self):
+        self.write("spec.json", self.spec)
+        for phase, args in (("train", "value"), ("holdout", 'value, os.environ["HEURISTIC_HOLDOUT_SEED"]')):
+            with self.subTest(phase=phase):
+                self.write(
+                    "judge.py",
+                    f"""import json, os, runpy, sys
+
+def errors(value, seed=None):
+    return (value,) if value > 10 else ()
+
+value = runpy.run_path(sys.argv[1])["score"](sys.argv[2])
+empty = ()
+violations = empty
+if sys.argv[2] == "{phase}":
+    violations = errors({args})
+penalty = sum(abs(v) for v in violations)
+bounds = not any(v > 10 for v in violations)
+print(json.dumps(dict(value=value - penalty, checks=dict(bounds=bounds))))
+""",
+                )
+                self.assertIn(
+                    "both train and holdout",
+                    self.command("init", "spec.json", "baseline.py", "judge.py", success=False),
+                )
+                self.assertFalse(self.lab.exists())
+
+    def test_a_seeded_guard_only_helper_is_not_a_scored_batch(self):
+        self.write("spec.json", self.spec)
+        self.write(
+            "judge.py",
+            """import json, os, runpy, sys
+score = runpy.run_path(sys.argv[1])["score"]
+def errors(seed):
+    return [score(int(seed) % 100)]
+empty = ()
+violations = empty
+if sys.argv[2] == "holdout":
+    violations = errors(os.environ["HEURISTIC_HOLDOUT_SEED"])
+print(json.dumps(dict(value=score(0), checks=dict(bounds=all(v <= 10 for v in violations)))))
+""",
+        )
+        self.assertIn(
+            "both train and holdout", self.command("init", "spec.json", "baseline.py", "judge.py", success=False)
+        )
+        self.assertFalse(self.lab.exists())
 
     def test_selected_holdout_inputs_still_enforce_the_guard(self):
         self.spec["target"] = 5

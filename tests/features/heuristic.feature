@@ -297,6 +297,13 @@ Feature: Heuristic decision support
     And a training trace can reuse local names from the correctness comprehension
     But updates from inside a trace to an enclosing guard still count as writes
 
+  Scenario: Generate reserved inputs before scoring and checking the same batch
+    Given a judge replaces its training batch with generated cases only for holdout
+    When both the metric and correctness check iterate over the selected batch
+    Then the runner can promote a correct program and recheck it without rewriting memory
+    And failure on a generated case prevents export
+    But a helper that collects guard evidence on only one split still blocks setup
+
   Scenario: Respect withdrawn evidence before reusing a winner
     Given independent tests disproved an exported winner and its ledger evidence has been invalidated
     When a later request rechecks that same experiment
