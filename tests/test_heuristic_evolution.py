@@ -374,6 +374,67 @@ print(json.dumps([edit("advance", score + 1, 80)]))
         self.assertEqual(state["trials"][0]["trace"], "check bounds")
         self.assertEqual(state["status"], "promoted")
 
+    def test_input_preflight_rejects_a_transformed_reserved_case_before_measurement(self):
+        self.write("spec.json", self.spec)
+        judge = """
+import json, os, sys
+from pathlib import Path
+train = [(1, 2, 2)]
+holdout = [(0, 0, 1, 2, 2, 3) * 3]
+
+def heuristic_validate_inputs():
+    assert "HEURISTIC_HOLDOUT_SEED" not in os.environ
+    assert "HEURISTIC_REPEAT_INDEX" not in os.environ
+    assert len(sys.argv) == 1
+    assert not Path("baseline.py").exists()
+    with open(AUDIT, "a") as audit:
+        audit.write("inputs\\n")
+    return all(tuple(sorted(row)) == row for row in train + holdout)
+
+if __name__ == "__main__":
+    with open(AUDIT, "a") as audit:
+        audit.write(sys.argv[2] + "\\n")
+    print(json.dumps({"value": 1, "checks": {"bounds": True}}))
+"""
+        log = self.root / "calls"
+        judge = judge.replace("AUDIT", repr(str(log)))
+        self.write("judge.py", judge)
+        self.write("propose.py", PROPOSER + 'print(json.dumps([edit("improve", 3, 80)]))')
+        env = {**os.environ, "HEURISTIC_HOLDOUT_SEED": "hidden", "HEURISTIC_REPEAT_INDEX": "3"}
+        error = self.command("auto", "spec.json", "baseline.py", "judge.py", "propose.py", success=False, env=env)
+        self.assertIn("heuristic_validate_inputs", error)
+        self.assertEqual(log.read_text(), "inputs\n")
+        self.assertFalse(self.lab.exists())
+        self.assertFalse(self.db.exists())
+        self.write("judge.py", judge.replace("(0, 0, 1, 2, 2, 3) * 3", "(0, 0, 1, 2, 2, 3)"))
+        state = self.init()
+        self.assertIs(state["inputs_validated"], True)
+        self.assertEqual(state["trials"], [])
+        self.assertEqual(self.command("status"), state)
+        self.assertEqual(log.read_text(), "inputs\ninputs\ntrain\n")
+
+    def test_input_preflight_requires_explicit_success_without_disclosing_diagnostics(self):
+        self.write("spec.json", self.spec)
+        for body in (
+            "return 1",
+            "return None",
+            "raise ValueError('reserved_case_detail')",
+            "raise SystemExit(0)",
+            "print(True); raise SystemExit(0)",
+            "print(); return True",
+            "print('reserved_case_detail'); return True",
+        ):
+            with self.subTest(body=body):
+                self.write(
+                    "judge.py", f"def heuristic_validate_inputs(): {body}\nif __name__ == '__main__':\n    print(1)\n"
+                )
+                error = self.command("init", "spec.json", "baseline.py", "judge.py", success=False)
+                self.assertIn("heuristic_validate_inputs", error)
+                self.assertNotIn("reserved_case_detail", error)
+                self.assertFalse(self.lab.exists())
+        self.write("judge.py", JUDGE)
+        self.assertNotIn("inputs_validated", self.init())
+
     def test_failed_baseline_can_be_retried_in_the_assigned_lab(self):
         self.write("spec.json", self.spec)
         self.write("propose.py", PROPOSER + 'print(json.dumps([edit("improve", 3, 80)]))')

@@ -117,6 +117,14 @@ Feature: Heuristic decision support
     When the project restores the earlier file before the next request
     Then the earlier verification carries no warning from the later revision
 
+  Scenario: Reject out-of-domain inputs before the first measurement
+    Given a new judge declares a data-only input check
+    When a transformation breaks an input precondition in the reserved cases
+    Then setup stops before measuring a program, creating a lab or writing history
+    And the diagnostic contains no case data or judge output
+    And correcting the judge allows a fresh setup with the entire budget
+    But an existing judge without an input check keeps its original invocation protocol
+
   Scenario: Evolve a program using feedback without changing its judge
     Given a trusted evaluator, baseline source, regression checks and fixed trial budget
     When Codex proposes a new source file using the previous training trace
@@ -423,6 +431,12 @@ Feature: Heuristic decision support
     Then Observe checks the suite against the source revision
     But output from a different log, an untrusted command, or a different checkout cannot verify the project
 
+  Scenario: An independent unittest rerun includes an earlier uncertain selector
+    Given one command edits the tests and runs a class before the revision can be verified
+    When a later command explicitly runs that same class alongside another on the final revision
+    Then a complete verbose pass with matching test names can resolve the uncertain class
+    But discovery alone, partial output, filters, other directories and missing selectors cannot
+
   Scenario: Observe an explicit edit that preserves existing behavior and prints the test status
     Given a feature request asks to preserve existing behavior
     When its verification command prints the shell exit status
@@ -430,4 +444,5 @@ Feature: Heuristic decision support
     But a question, an instruction not to edit, or a status command alone does not start observation
     And a negated edit or a request to change only the answer cannot recall stored project details
     And a linked reporting request or dependency restriction does not hide a separate requested edit
+    And an edit to a response handler or parser is a development request
     And the status exception cannot authorize automated optimization

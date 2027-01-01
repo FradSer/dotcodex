@@ -133,6 +133,8 @@ class HeuristicHooks(unittest.TestCase):
         self.assertIn("structure", context)
         self.assertIn("offset", context)
         self.assertIn("duplicates", context)
+        self.assertIn("heuristic_validate_inputs", context)
+        self.assertIn("preconditions", context)
 
     def test_automated_budget_includes_correctness_probes_before_setup(self):
         context = self.send("UserPromptSubmit", prompt="请自动优化这个程序，最多三轮。")["hookSpecificOutput"][
@@ -1153,6 +1155,8 @@ class HeuristicHooks(unittest.TestCase):
                 "仅回答新增接口可能影响的范围，不改变现有功能。",
                 "Do not change existing behavior. Do not add any features.",
                 "Do not change existing behavior. Add a sentence to your answer about the current lookup.",
+                "Do not change existing behavior. Add a sentence to the reply.",
+                "Do not change existing behavior. Add a test summary in your response.",
                 "For support, describe how to add a check using echo exit=$? in your response.",
                 'Please do not add any tests.\npython3 -m unittest > log 2>&1; echo "exit=$?"; cat log',
                 '只需说明新增测试的影响。\npython3 -m unittest > log 2>&1; echo "exit=$?"; cat log',
@@ -1166,6 +1170,10 @@ class HeuristicHooks(unittest.TestCase):
                 "请分别新增两种查询接口，不改变原有功能。",
                 "Do not change existing behavior. Add an article query.",
                 "Add an article query. In your answer, describe its limitations.",
+                "Fix JSON decoding in the response handler.",
+                "Add caching to the response parser.",
+                "Add a regression test to the reply queue.",
+                "Fix case folding in the answer validator.",
             ),
         )
 
@@ -1283,6 +1291,75 @@ class HeuristicHooks(unittest.TestCase):
                     payload = db.execute("SELECT payload FROM observations ORDER BY id DESC LIMIT 1").fetchone()
                 db.close()
                 self.assertEqual(json.loads(payload[0])["outcome"], "verified" if retry else "uncertain")
+
+    def test_explicit_grouped_retry_can_verify_an_earlier_class_run_in_the_edit_command(self):
+        for selector in ("test_items.Tests", "test_items.Tests.test_first", "test_items"):
+            with self.subTest(selector=selector):
+                self.event.update(session_id=selector)
+                self.observe()
+                self.change()
+                (self.root / "test_more.py").write_text(
+                    "import unittest\nclass Other(unittest.TestCase):\n    def test_more(self): pass\n"
+                )
+                mixed = (
+                    "cat >> test_items.py <<'END'\n"
+                    "    def test_first(self): self.assertEqual(service.save_item(), 1)\n"
+                    f"# {selector}\n"
+                    f"END\npython3 -m unittest -v {selector} 2>&1 | tail -25"
+                )
+                self.assertIn("separate command", str(self.run_suite(True, mixed)))
+                self.run_suite(True, 'python3 -m unittest discover -v 2>&1; echo "EXIT=$?"')
+                self.run_suite(True, f'python3 -m unittest -v test_more.Other {selector} 2>&1; echo "EXIT=$?"')
+                self.send("Stop")
+                with sqlite3.connect(self.db) as db:
+                    record = json.loads(
+                        db.execute("SELECT payload FROM observations ORDER BY id DESC LIMIT 1").fetchone()[0]
+                    )
+                db.close()
+                self.assertEqual(record["outcome"], "verified")
+
+    def test_grouped_retry_needs_unfiltered_explicit_selectors_and_complete_local_names(self):
+        target = "test_items.Tests"
+        both = f"python3 -m unittest -v {target} test_more.Other"
+        for i, retry in enumerate(
+            (
+                "python3 -m unittest discover -v",
+                "python3 -m unittest -v test_items.Tests.test_save test_more.Other",
+                both + " 2>&1 | tail -4",
+                both + " -k test_more",
+                both + " 2>&1 | grep -E '.*'",
+                "cd copy && " + both,
+            )
+        ):
+            with self.subTest(retry=retry):
+                self.event.update(session_id=f"partial-retry-{i}")
+                self.observe()
+                self.change()
+                (self.root / "test_more.py").write_text(
+                    "import unittest\nclass Other(unittest.TestCase):\n    def test_more(self): pass\n"
+                )
+                copy = self.root / "copy"
+                copy.mkdir(exist_ok=True)
+                for name in ("service.py", "test_more.py", "test_items.py"):
+                    (copy / name).write_bytes((self.root / name).read_bytes())
+                self.run_suite(True, f"echo '# {i}' >> test_items.py; python3 -m unittest -v {target}")
+                self.run_suite(True, retry)
+                self.send("Stop")
+                with sqlite3.connect(self.db) as db:
+                    record = json.loads(
+                        db.execute("SELECT payload FROM observations ORDER BY id DESC LIMIT 1").fetchone()[0]
+                    )
+                db.close()
+                self.assertEqual(record["outcome"], "uncertain")
+
+    def test_discovery_start_module_is_not_an_explicit_grouped_retry(self):
+        self.observe()
+        self.change()
+        self.run_suite(True, "echo '# edit' >> test_items.py; python3 -m unittest -v test_items")
+        self.run_suite(True, "python3 -m unittest discover -v test_items")
+        self.send("Stop")
+        self.event.update(session_id="following")
+        self.assertIn('"outcome": "uncertain"', str(self.observe()))
 
     def test_truncated_discovery_requests_missing_coverage_without_renewing_an_older_subset(self):
         targeted = "python3 -m unittest -v test_items 2>&1 | tail -45"

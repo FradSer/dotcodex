@@ -121,11 +121,46 @@ def verify(lab, state):
         raise ValueError("Exported winner changed. Do not reuse it.")
 
 
-def reading(lab: Path, spec: dict, source: Path, split: str, index: int, seed: str | None) -> dict:
-    """A broken judge or missing result cannot be attributed to the proposed edit."""
+def judge_environment() -> dict[str, str]:
     env = os.environ.copy()
     env.pop("HEURISTIC_HOLDOUT_SEED", None)
     env.pop("HEURISTIC_REPEAT_INDEX", None)
+    return env
+
+
+def validate_inputs(judge: bytes, timeout: int) -> None:
+    """Check the final input data before staging any program. Keep judge diagnostics private."""
+    code = """
+import runpy, sys
+try:
+    valid = runpy.run_path("judge.py")["heuristic_validate_inputs"]()
+except SystemExit:
+    sys.exit(1)
+sys.stdout.write("checked" if valid is True else "invalid")
+"""
+    with TemporaryDirectory(prefix="heuristic-inputs-") as directory:
+        write_snapshot(Path(directory) / "judge.py", judge)
+        try:
+            reply = subprocess.run(
+                [sys.executable, "-I", "-B", "-c", code],
+                cwd=directory,
+                env=judge_environment(),
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired:
+            raise ValueError("judge.py: heuristic_validate_inputs timed out before measurement.") from None
+    if reply.returncode or reply.stdout != b"checked" or reply.stderr:
+        raise ValueError(
+            "judge.py: heuristic_validate_inputs must return True without output. "
+            "Check the final inputs against the task preconditions and retry setup in the same lab."
+        )
+
+
+def reading(lab: Path, spec: dict, source: Path, split: str, index: int, seed: str | None) -> dict:
+    """A broken judge or missing result cannot be attributed to the proposed edit."""
+    env = judge_environment()
     if seed is not None:
         env["HEURISTIC_HOLDOUT_SEED"] = seed
     if spec.get("repeats", 1) > 1:
@@ -518,13 +553,16 @@ def initialize(args):
         "judge.py": args.judge.read_bytes(),
         "baseline" + args.source.suffix: args.source.read_bytes(),
     }
-    check_judge(contents["judge.py"])
+    has_input_check = check_judge(contents["judge.py"])
     if args.action == "auto":
         contents["propose.py"] = args.proposer.read_bytes()
         check_proposer(contents["propose.py"])
     fingerprints = {name: hashlib.sha256(data).hexdigest() for name, data in contents.items()}
     check_requested_source(record, args.source, fingerprints["baseline" + args.source.suffix])
     state = {"spec": fingerprints["spec.json"], "judge": fingerprints["judge.py"], "db": str(args.db), "trials": []}
+    if has_input_check:
+        validate_inputs(contents["judge.py"], spec["timeout"])
+        state["inputs_validated"] = True
     if submitted != raw:
         state["submitted_spec"] = hashlib.sha256(submitted).hexdigest()
     if "propose.py" in fingerprints:

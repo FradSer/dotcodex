@@ -11,7 +11,7 @@ codex plugin marketplace add "$PWD"
 codex plugin add heuristic@frad-dotcodex
 ```
 
-Start a fresh local Codex session. Open `/hooks` in the CLI or **Settings → Hooks** on desktop. Review and trust the five [hook events](hooks/hooks.json) to enable Observe, automatic continuation and reuse hints. Version 1.3.36 improves attribution of repeated and redirected tests and checks small independent batches for unequal variability. Previously created labs retain their original rule. Updates to those commands or scripts can require another review. The skills and automatic runner work without hooks. Local plugins, hooks and data do not automatically sync to cloud tasks.
+Start a fresh local Codex session. Open `/hooks` in the CLI or **Settings → Hooks** on desktop. Review and trust the five [hook events](hooks/hooks.json) to enable Observe, automatic continuation and reuse hints. Version 1.3.37 checks repeated, grouped and redirected tests, supports input validation before search and limits false promotions when small independent batches have unequal variability. Previously created labs retain their original rule. Updates to those commands or scripts can require another review. The skills and automatic runner work without hooks. Local plugins, hooks and data do not automatically sync to cloud tasks.
 
 ## Observe ordinary development
 
@@ -38,6 +38,8 @@ If the shell cannot find `apply_patch`, `PostToolUse` suggests the host editing 
 Run one suite per tool call and keep the summary. A failure visible through `grep`, `rg` or `head` is useful evidence. A selected excerpt alone cannot verify success, and an empty result cannot clear a failure. Commands that might edit the project before testing and ambiguous directory changes can leave a result unverified.
 
 If a command runs the same local unittest selector more than once and the summaries are incomplete, a separate pass of that selector on the final source can resolve the uncertainty. This applies only when the batch showed no failure. A single discovery command that emits extra summaries also needs a separate retry. A clean batch preserves earlier independent checks. A failed batch stays separate so that rerunning just its last selector cannot erase a failure. Observe discards diagnostics that it cannot attribute to one project and runner.
+
+If a shell command edits tests and runs a module, class or method, the tested revision can be uncertain. You can rerun that exact selector alongside others in the same directory. Use a separate `python3 -m unittest -v` command with explicit selectors and complete output. Observe checks that the selected tests actually ran. A discovery count, a filtered result or a single method from the class cannot establish that coverage.
 
 An explicit request for a feature can also ask to preserve existing behavior or include a shell command such as `echo "exit=$?"`. Before retrieving project history, Observe looks for a requested edit, including one linked to a separate restriction or reporting instruction. For example, “Fix article search and report the test results in your answer” requests an edit. “Only tell me whether to add an endpoint” does not. A question or an instruction to leave the code untouched still suppresses observation. An exit-status command does not grant permission to start an experiment.
 
@@ -90,6 +92,12 @@ If the proposal script fails before selecting an edit, the error reports the rem
 For randomized judges, fix the generator in advance and read `HEURISTIC_HOLDOUT_SEED` only on the reserved split. After sealing, the runner draws a fresh seed for each pair of original and export measurements. Training and recheck receive no reserved seed. The judge is responsible for keeping the splits disjoint.
 
 Keep scored inputs disjoint across training and validation, including boundary cases. Use shared regression fixtures only as pass/fail checks. Different seeds alone cannot ensure separation. Check for unintended duplicates and vary input structure. A constant offset or a renamed identifier can leave the entire decision path unchanged. During setup the runner catches a common source of overlap in Python judges when a builder copies fixed input rows, adds cases and returns the combined list for averaging. Static checks cannot establish independence for arbitrary code. Verify the input partitions separately.
+
+### Check input validity before measurement
+
+New judges can define a top-level `def heuristic_validate_inputs():` that checks the finished inputs without running any program. Check the task's preconditions on each training, fixed holdout and regression case after all transformations. For example, concatenating valid batches can break a constraint at the join. Check that complete scored inputs are disjoint. Validate newly seeded inputs when the generator creates them.
+
+Keep scoring under `if __name__ == "__main__":`. On initial setup, the runner loads a copy of the judge alone in a temporary directory with no source argument, repeat index or reserved seed. The function must return the boolean `True` without output within the judge timeout. A failure stops setup before any measurement or history write. Correct the data and retry in the same lab. Success records `inputs_validated` in the lab state. This check costs one Python process, consumes no trials and does not run again on resume or recheck. Existing judges without the function use the original protocol. The runner cannot infer arbitrary input constraints or prove that a judge checks them correctly.
 
 ### Measure a noisy metric
 

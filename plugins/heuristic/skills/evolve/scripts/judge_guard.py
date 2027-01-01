@@ -223,8 +223,8 @@ def _check_mean(nodes: list[ast.AST], builders: set[str], metric: set[str]) -> N
             )
 
 
-def check_judge(source: bytes) -> None:
-    """Reject obvious split-specific checks. This cannot prove arbitrary Python correct."""
+def check_judge(source: bytes) -> bool:
+    """Reject obvious split-specific checks and report an opt-in data validator."""
     try:
         tree = ast.parse(source, filename="judge.py")
         builders = _shared_builders(tree)
@@ -243,5 +243,9 @@ def check_judge(source: bytes) -> None:
                             f"judge.py:{branch.lineno}: compute guard evidence on both train and holdout. "
                             "Limit only trace output to training. Fix the judge before starting an experiment."
                         )
+        return any(
+            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "heuristic_validate_inputs"
+            for node in tree.body
+        )
     except (SyntaxError, RecursionError) as exc:
         raise ValueError("Cannot parse judge.py. Check the evaluator before setup.") from exc

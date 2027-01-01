@@ -39,7 +39,10 @@ REPLY_ONLY = re.compile(
     r"(?:仅|只)(?:需|要|需要)?(?:回复|回答|说明|告诉)|告诉我|\b(?:how to|tell me)\b",
     re.I,
 )
-REPLY_TARGET = re.compile(r"\b(?:in|to) (?:your|the) (?:response|answer|reply)\b", re.I)
+# "The response" can modify a component name, as in "the response parser".
+REPLY_TARGET = re.compile(
+    r"\b(?:in|to) (?:your|the) (?:response|answer|reply)(?=\s*(?:$|[.!?:]|(?:about|regarding|explaining)\b))", re.I
+)
 FEEDBACK = re.compile(
     r"^(验收通过|确认有效|验收失败|确认有回归|verified working|verified regression)(?:[，。！,.!\s]|$)", re.I
 )
@@ -349,7 +352,7 @@ def incomplete_patch(root: Path, active: dict, tool: dict) -> bool:
 
 def test_scope(
     root: Path, workdir: str, preceding: list[str], match: re.Match, separators: list[str] | None = None
-) -> tuple[Path, str] | None:
+) -> tuple[Path, str, list[str]] | None:
     """Identify the local suite without executing or persisting a shell command."""
     cwd = local_directory(root, workdir, preceding, separators)
     if cwd is None:
@@ -372,7 +375,7 @@ def test_scope(
         targets.append(arg)
     if runner == "unittest" and not targets:
         targets = ["discover"]
-    return cwd, scope_key(cwd, runner, targets)
+    return cwd, scope_key(cwd, runner, targets), targets
 
 
 def checked_log(command: str, parts: list[str], index: int, path: str) -> str | None:
@@ -414,11 +417,24 @@ def checked_log(command: str, parts: list[str], index: int, path: str) -> str | 
     return None
 
 
-def covered_tests(active: dict, cwd: Path, scope: str, output: str, count: int) -> None:
+def covered_tests(active: dict, cwd: Path, scope: str, targets: list[str], output: str, count: int) -> None:
     """Resolve earlier checks only with complete, named evidence from the same directory."""
     cases = re.findall(r"(?m)^(\w+ \([\w.]+\)) \.\.\. ok[ \t]*$", output)
-    if not 0 < count <= 256 or len(set(cases)) != count:
+    if not 0 < count <= 256 or len(cases) != count or len(set(cases)) != count:
         return
+    # A test run in the same command as an edit has no trusted revision.
+    # A later grouped retry must both request and execute that exact selector.
+    if len(targets) > 1 and targets[0] != "discover" and all(re.fullmatch(r"\w+(?:\.\w+)*", t) for t in targets):
+        executed = set()
+        for case in cases:
+            name, path = case[:-1].split(" (")
+            parts = path.rsplit(".", 2)
+            if len(parts) == 3 and parts[-1] == name:
+                executed.update((parts[0], path.rsplit(".", 1)[0], path))
+        for target in executed.intersection(targets):
+            key = scope_key(cwd, "unittest", [target])
+            if active["checks"].get(key) == ["unittest", "unknown", None]:
+                del active["checks"][key]
     if scope == scope_key(cwd, "unittest", ["discover"]) and active.get("unloaded"):
         for case in cases:
             module = case.split(" (")[1].rsplit(".", 2)[0]
@@ -603,7 +619,7 @@ def tested(payload, root, active, hints: list[str]):
     if not local:
         return bool(missing)
     # Even a standalone suite can load a module before another tool changes it.
-    cwd, scope = local
+    cwd, scope, targets = local
     tool_id = payload.get("tool_use_id")
     call = digest(json.dumps([tool_id, workdir, command]).encode())
     pending = active.setdefault("pending", {})
@@ -719,7 +735,7 @@ def tested(payload, root, active, hints: list[str]):
     active.get("unloaded", {}).pop(scope, None)
     if runner == "unittest" and passed and tested and state == "passed":
         if log_evidence != "summary":
-            covered_tests(active, cwd, scope, output, int(passed[1]))
+            covered_tests(active, cwd, scope, targets, output, int(passed[1]))
         if scope == scope_key(cwd, runner, ["discover"]):
             stale = [
                 other
