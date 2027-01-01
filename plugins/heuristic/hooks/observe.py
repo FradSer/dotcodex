@@ -23,6 +23,11 @@ DISCUSSION = re.compile(
 )
 # In a concessive clause 能否 or 可否 does not ask the agent for advice.
 CONCESSION = re.compile(r"((?:不管|无论|不论)[^，。！？；,!?;\n]{0,40}?)(?:能否|可否)")
+# A verification goal can describe a possible change without requesting it.
+VERIFICATION_PURPOSE = re.compile(
+    r"(?:^|(?<=[，。；,;\n]))([ \t]*为(?:了)?(?:确认|检查|验证|核实)[^，。！？；,!?;\n]{0,40}?)"
+    r"(?:能否|可否)([^，。！？；,!?;\n]{1,80})(?=[，。；,;\n]|$)"
+)
 # Preserving behavior neither requests an edit nor prohibits a separate one.
 PRESERVE = re.compile(
     r"(?:不(?:要)?(?:改[变动]?|修改)(?:原有|现有|已有|既有)的?(?:功能|行为|语义|接口)|"
@@ -269,9 +274,11 @@ def start(root, marker, token, prompt, previous):
         negative = feedback[1].lower() in ("验收失败", "确认有回归", "verified regression")
         set_feedback(DEFAULT_DB, project_key(root), previous, "regressed" if negative else "confirmed")
     intent = PRESERVE.sub("", prompt)
+    # Require an edit outside the purpose. Keep other opt-outs and questions in it.
+    discussion = VERIFICATION_PURPOSE.sub(r"\1\2", intent)
     if (
-        not requests_edit(intent)
-        or DISCUSSION.search(CONCESSION.sub(r"\1", intent))
+        not requests_edit(VERIFICATION_PURPOSE.sub("", intent))
+        or DISCUSSION.search(CONCESSION.sub(r"\1", discussion))
         or prompt.startswith("$")
         or re.search(r"heuristic[:\s]+decide(?![a-z])", prompt, re.I)
     ):

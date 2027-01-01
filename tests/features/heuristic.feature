@@ -446,3 +446,9 @@ Feature: Heuristic decision support
     And a linked reporting request or dependency restriction does not hide a separate requested edit
     And an edit to a response handler or parser is a development request
     And the status exception cannot authorize automated optimization
+
+  Scenario: A verification purpose is distinct from the requested change
+    Given a developer asks for regression tests
+    When another clause explains that the tests will verify whether the result can be attributed
+    Then Observe starts for the explicit edit
+    But a possible edit mentioned only inside the purpose, a question, or a refusal to edit cannot start Observe

@@ -1079,6 +1079,28 @@ class HeuristicHooks(unittest.TestCase):
                 self.assertEqual(self.send("UserPromptSubmit", prompt=prompt), {})
         self.assertFalse(self.db.exists())
 
+    def test_observe_separates_verification_purpose_from_the_requested_edit(self):
+        for prompt in (
+            "给阅读库增加两条回归用例。\n为确认结果能否归到正确的用例，请事先仔细核对现有接口和测试写法。",
+            "为了验证关闭后记录能否保留，请增加重启测试。",
+            "请修复计数接口。为检查旧版数据可否加载，运行全量测试。",
+        ):
+            with self.subTest(prompt=prompt):
+                self.assertIn("Heuristic Observe", str(self.send("UserPromptSubmit", prompt=prompt)))
+                self.send("Stop")
+        for prompt in (
+            "为确认能否新增统计接口，请检查项目。",
+            "为了验证能否修复这个问题，请列出已有测试。",
+            "为确认结果能否保留，能否增加重启测试",
+            "为确认结果能否保留，请不要增加测试。",
+            "为确认结果能否保留，请新增测试，只给方案。",
+            "为验证结果能否保留，如何增加测试",
+            "为验证结果能否保留，请新增测试？",
+        ):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(self.send("UserPromptSubmit", prompt=prompt), {})
+        self.assertFalse(self.db.exists())
+
     def test_observe_preserves_edit_intent_with_status_and_compatibility_constraints(self):
         for prompt in (
             "请给阅读库增加查询接口，不改变原有功能。",
