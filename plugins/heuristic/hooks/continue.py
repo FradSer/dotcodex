@@ -130,10 +130,10 @@ def start(payload, root, marker, history, token, relative):
         return {}
     prompt = prompt.strip()
     if ADVICE.search(prompt):
-        # A requested edit may explicitly defer testing. Only passive observation
-        # is eligible. Never turn this into permission to run an experiment.
+        # A requested edit may defer testing or include an exit-status command.
+        # Only passive observation can use these exceptions.
         edit = SKIP_CHECKS.sub("", prompt)
-        if REQUEST.match(prompt) or ADVICE.search(edit):
+        if REQUEST.match(prompt) or ADVICE.search(observe.LOG_STATUS.sub("", edit)):
             return {}
         return observe.start(root, marker, token, edit, previous)
     # Normalize only the request prefix. Keep paths, targets and constraints exact.

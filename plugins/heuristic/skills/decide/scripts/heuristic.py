@@ -9,7 +9,7 @@ from pathlib import Path
 from contract import READ_ONLY, TOOLS
 from memory import DEFAULT_DB, execute, export_space, forget
 
-VERSION = "1.3.33"
+VERSION = "1.3.34"
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 DATA_ERRORS = (ValueError, OSError, sqlite3.Error, RecursionError)
 

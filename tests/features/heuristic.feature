@@ -422,3 +422,10 @@ Feature: Heuristic decision support
     When the command immediately reports the suite status and prints evidence from that same log
     Then Observe checks the suite against the source revision
     But output from a different log, an untrusted command, or a different checkout cannot verify the project
+
+  Scenario: Observe an explicit edit that preserves existing behavior and prints the test status
+    Given a feature request asks to preserve existing behavior
+    When its verification command prints the shell exit status
+    Then Observe starts before the edit and can retain the verified result
+    But a question, an instruction not to edit, or a status command alone does not start observation
+    And the status exception cannot authorize automated optimization

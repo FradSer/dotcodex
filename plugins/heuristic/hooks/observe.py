@@ -23,6 +23,13 @@ DISCUSSION = re.compile(
 )
 # In a concessive clause 能否 or 可否 does not ask the agent for advice.
 CONCESSION = re.compile(r"((?:不管|无论|不论)[^，。！？；,!?;\n]{0,40}?)(?:能否|可否)")
+# Preserving behavior neither requests an edit nor prohibits a separate one.
+PRESERVE = re.compile(
+    r"(?:不(?:要)?(?:改[变动]?|修改)(?:原有|现有|已有|既有)的?(?:功能|行为|语义|接口)|"
+    r"\b(?:don't|do not) change (?:the )?existing (?:behaviou?r|functionality|semantics|apis?))"
+    r"(?=$|[，。；、,.;!！\s])",
+    re.I,
+)
 FEEDBACK = re.compile(
     r"^(验收通过|确认有效|验收失败|确认有回归|verified working|verified regression)(?:[，。！,.!\s]|$)", re.I
 )
@@ -233,9 +240,10 @@ def start(root, marker, token, prompt, previous):
     if feedback and previous:
         negative = feedback[1].lower() in ("验收失败", "确认有回归", "verified regression")
         set_feedback(DEFAULT_DB, project_key(root), previous, "regressed" if negative else "confirmed")
+    intent = PRESERVE.sub("", prompt)
     if (
-        not DEVELOPMENT.search(prompt)
-        or DISCUSSION.search(CONCESSION.sub(r"\1", prompt))
+        not DEVELOPMENT.search(intent)
+        or DISCUSSION.search(CONCESSION.sub(r"\1", intent))
         or prompt.startswith("$")
         or re.search(r"heuristic[:\s]+decide(?![a-z])", prompt, re.I)
     ):

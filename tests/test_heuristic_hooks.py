@@ -1077,6 +1077,53 @@ class HeuristicHooks(unittest.TestCase):
                 self.assertEqual(self.send("UserPromptSubmit", prompt=prompt), {})
         self.assertFalse(self.db.exists())
 
+    def test_observe_preserves_edit_intent_with_status_and_compatibility_constraints(self):
+        for prompt in (
+            "请给阅读库增加查询接口，不改变原有功能。",
+            "增加查询接口，不要修改现有行为。",
+            "Add an article query. Do not change existing behavior.",
+            '请给阅读库增加查询接口。\npython3 -m unittest > log 2>&1; echo "exit=$?"; cat log',
+            "Add a new query.\npython3 -m unittest > log 2>&1; echo exit=$?; cat log",
+        ):
+            with self.subTest(prompt=prompt):
+                self.assertIn("Heuristic Observe", str(self.send("UserPromptSubmit", prompt=prompt)))
+                self.send("Stop")
+        self.assertFalse(self.db.exists())
+
+    def test_status_output_does_not_turn_questions_or_no_edit_requests_into_permission(self):
+        command = 'python3 -m unittest > log 2>&1; echo "exit=$?"; cat log'
+        for prompt in (
+            "",
+            "不要修改现有行为。",
+            "可以增加文章查询吗？",
+            "Add this feature without changing behavior?",
+            "请评估新增接口，不改代码。",
+            "不要修改现有文件，先解释怎么增加接口。",
+            "不改现有功能代码，分析新增接口的影响。",
+            "Do not change existing files. Review only.",
+            "请自动优化当前程序。",
+        ):
+            with self.subTest(prompt=prompt):
+                self.assertEqual({}, self.send("UserPromptSubmit", prompt=prompt + "\n" + command))
+        self.assertEqual({}, self.send("UserPromptSubmit", prompt="给查询接口增加测试。", permission_mode="plan"))
+        self.assertFalse(self.db.exists())
+
+    def test_status_in_user_request_can_verify_the_redirected_revision(self):
+        with tempfile.TemporaryDirectory() as external:
+            log = shlex.quote(str(Path(external) / "results.log"))
+            command = (
+                f'python3 -B -m unittest discover -v > {log} 2>&1; echo "exit=$?"; '
+                f"grep -cE '\\.\\.\\. ok$' {log}; grep -E '^(Ran|OK|FAILED)' {log}; grep -E 'test_save' {log}"
+            )
+            prompt = f"请给阅读库增加接口，不改变原有功能。最后执行以下命令验证并报告。\n{command}"
+            self.assertIn("Heuristic Observe", str(self.send("UserPromptSubmit", prompt=prompt)))
+            self.change()
+            self.run_suite(True, command)
+            self.send("Stop")
+            self.event.update(session_id="next")
+            self.assertIn('"outcome": "verified"', str(self.observe()))
+            self.assertNotIn(log.encode(), self.db.read_bytes())
+
     def test_separate_execution_in_chinese_is_not_a_prohibition(self):
         for verb in ("运行", "执行"):
             prompt = f"给阅读库增加统计功能，分别{verb}完整测试与单元测试。"
