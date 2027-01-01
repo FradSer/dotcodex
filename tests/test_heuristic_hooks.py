@@ -1090,6 +1090,33 @@ class HeuristicHooks(unittest.TestCase):
         self.event.update(session_id="later")
         self.assertIn('"outcome": "verified"', str(self.observe()))
 
+    def test_discovery_identifies_missing_subset_after_a_generic_retry(self):
+        subset = "python3 -m unittest -v test_items.Tests"
+        discovery = "python3 -m unittest discover -v"
+        for retry in (False, True):
+            with self.subTest(retry=retry):
+                self.event.update(session_id=f"coverage-{retry}")
+                self.observe()
+                self.change()
+                (self.root / "service.py").write_text("def save_item(): return 0\n")
+                self.run_suite(False, "echo '# tests' >> test_items.py; " + subset + " 2>&1 | tail -4")
+                mixed = "echo 'def save_item(): return 1' > service.py; " + discovery + " 2>&1 | tail -4"
+                self.assertIn("separate command", str(self.run_suite(True, mixed)))
+                (self.root / "service.py").write_text(f"def save_item(): return 1  # {retry}\n")
+                hint = str(self.run_suite(True, discovery))
+                self.assertIn("same selectors", hint)
+                self.assertNotIn("or run verbose discovery", hint)
+                self.assertNotIn("test_items", hint)
+                self.assertEqual(self.run_suite(True, discovery), {})
+                self.assertEqual(self.run_suite(True, discovery + " 2>&1 | head -10"), {})
+                if retry:
+                    self.assertEqual(self.run_suite(True, subset), {})
+                self.send("Stop")
+                with sqlite3.connect(self.db) as db:
+                    payload = db.execute("SELECT payload FROM observations ORDER BY id DESC LIMIT 1").fetchone()
+                db.close()
+                self.assertEqual(json.loads(payload[0])["outcome"], "verified" if retry else "uncertain")
+
     def test_truncated_discovery_requests_missing_coverage_without_renewing_an_older_subset(self):
         targeted = "python3 -m unittest -v test_items 2>&1 | tail -45"
         clipped = "python3 -m unittest discover -v 2>&1 | tail -4"

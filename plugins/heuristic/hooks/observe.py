@@ -171,7 +171,7 @@ def recall(root, prompt, files, active):
     context = (
         "Heuristic Observe is passive. Continue ordinary development. If testing is allowed, run one suite per command, "
         "separate it from edits and cleanup, and keep its full summary. After the final edit, retry prior checks "
-        "with the same selectors or show every test name in a complete verbose run. "
+        "with the same selectors. Use complete verbose output to show which tests ran. A count alone cannot establish coverage. "
         "Stop saves project evidence automatically. Never call Heuristic tools (including start, record or finish), "
         "write memory, score the work, read plugin code or run an experiment for this observation. "
     )
@@ -440,10 +440,13 @@ def was_rejected(payload: dict, position: list) -> bool:
 
 
 def retry_hint(active: dict, hints: list[str], *, stale: list[str] | None = None) -> None:
-    if active.get("retry_hint"):
+    # A clean retry can reveal a separate coverage gap. Explain that gap once,
+    # even if the earlier ambiguous summary already prompted a rerun.
+    if active.get("retry_hint") and (not stale or active.get("coverage_hint")):
         return
     active["retry_hint"] = True
     if stale:
+        active["coverage_hint"] = True
         # Discovery can only supersede a subset that named its tests or
         # identified a module that failed to load.
         named = active.get("passed_tests", {}).keys() | active.get("unloaded", {}).keys()

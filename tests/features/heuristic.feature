@@ -27,6 +27,8 @@ Feature: Heuristic decision support
     And a verbose passing suite can renew an earlier passing subset when it lists all of its tests
     And when the earlier subset lacks test names the hint asks only for the original selectors
     And if a truncated discovery pass leaves a prior check stale the hook asks once for matching evidence
+    And after a generic retry, a clean discovery run can request the missing subset evidence once
+    But repeated discovery cannot renew that request or clear an unidentified subset
     But neither a test count nor the reminder can renew the earlier subset
     But a passing summary from an earlier suite cannot verify an empty final test run
     And several passing summaries together can preserve an independent pass but cannot verify changes on their own
