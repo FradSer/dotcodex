@@ -32,13 +32,14 @@ PRESERVE = re.compile(
 )
 NEGATED = re.compile(
     r"不要|不必|不用|无需|禁止|请勿|不得|不允许|不需要|不能|(?:不|勿|(?<!分)别)\s*(?:再|去|直接)?\s*$|"
-    r"\b(?:do not|don't|never|must not|no need to)\b",
+    r"\b(?:not|don't|never|no need to)\b",
     re.I,
 )
 REPLY_ONLY = re.compile(
-    r"(?:仅|只)(?:需|要|需要)?(?:回复|回答|说明)|\b(?:how to|(?:in|to) (?:your|the) (?:response|answer|reply))\b",
+    r"(?:仅|只)(?:需|要|需要)?(?:回复|回答|说明|告诉)|告诉我|\b(?:how to|tell me)\b",
     re.I,
 )
+REPLY_TARGET = re.compile(r"\b(?:in|to) (?:your|the) (?:response|answer|reply)\b", re.I)
 FEEDBACK = re.compile(
     r"^(验收通过|确认有效|验收失败|确认有回归|verified working|verified regression)(?:[，。！,.!\s]|$)", re.I
 )
@@ -243,6 +244,20 @@ def recall(root, prompt, files, active):
     }
 
 
+def requests_edit(intent: str) -> bool:
+    """Distinguish an edit from instructions about dependencies and the final answer."""
+    for clause in re.split(r"[,，。；;\n]|\.\s|但(?:是)?|\bbut\b", intent, flags=re.I):
+        for part in re.split(r"(?<!合)并(?:且)?(?!发|行)|\band\b", clause, flags=re.I):
+            # A request to describe several changes covers the rest of that list.
+            verb = DEVELOPMENT.search(part)
+            prefix = part[: verb.start()] if verb else part
+            if REPLY_ONLY.search(prefix) or REPLY_TARGET.search(part):
+                break
+            if verb and not NEGATED.search(prefix):
+                return True
+    return False
+
+
 def start(root, marker, token, prompt, previous):
     if os.environ.get("HEURISTIC_OBSERVE") == "0" or (root / ".heuristic/observe.off").exists():
         return {}
@@ -251,16 +266,8 @@ def start(root, marker, token, prompt, previous):
         negative = feedback[1].lower() in ("验收失败", "确认有回归", "verified regression")
         set_feedback(DEFAULT_DB, project_key(root), previous, "regressed" if negative else "confirmed")
     intent = PRESERVE.sub("", prompt)
-    # A requested edit can coexist with restrictions on dependencies or on
-    # the final reply. A verb from one of those clauses is not itself an edit.
-    clauses = re.split(r"[,，。；;\n]|\.\s", intent)
     if (
-        not any(
-            (verb := DEVELOPMENT.search(part))
-            and not NEGATED.search(part, 0, verb.start())
-            and not REPLY_ONLY.search(part)
-            for part in clauses
-        )
+        not requests_edit(intent)
         or DISCUSSION.search(CONCESSION.sub(r"\1", intent))
         or prompt.startswith("$")
         or re.search(r"heuristic[:\s]+decide(?![a-z])", prompt, re.I)

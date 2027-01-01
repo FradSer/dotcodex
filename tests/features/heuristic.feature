@@ -429,4 +429,5 @@ Feature: Heuristic decision support
     Then Observe starts before the edit and can retain the verified result
     But a question, an instruction not to edit, or a status command alone does not start observation
     And a negated edit or a request to change only the answer cannot recall stored project details
+    And a linked reporting request or dependency restriction does not hide a separate requested edit
     And the status exception cannot authorize automated optimization

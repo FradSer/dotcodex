@@ -1124,14 +1124,26 @@ class HeuristicHooks(unittest.TestCase):
             self.assertIn('"outcome": "verified"', str(self.observe()))
             self.assertNotIn(log.encode(), self.db.read_bytes())
 
-    def test_compatibility_and_status_cannot_disclose_project_history_without_a_requested_edit(self):
+    def check_recall(self, *, excluded: tuple[str, ...], included: tuple[str, ...]) -> None:
         self.observe()
         self.change()
         self.run_suite()
         self.send("Stop")
         saved = self.db.read_bytes()
-        for i, prompt in enumerate(
-            (
+        for i, prompt in enumerate(excluded + included):
+            with self.subTest(prompt=prompt):
+                self.event.update(session_id=f"recall-{i}")
+                result = self.send("UserPromptSubmit", prompt=prompt)
+                if i < len(excluded):
+                    self.assertEqual({}, result)
+                else:
+                    self.assertIn("save_item", str(result))
+                self.send("Stop")
+                self.assertEqual(saved, self.db.read_bytes())
+
+    def test_compatibility_and_status_cannot_disclose_project_history_without_a_requested_edit(self):
+        self.check_recall(
+            excluded=(
                 "不要修改原有功能，不要添加任何接口。",
                 "请勿新增接口，不改变原有功能。",
                 "不要修改现有行为，不新增接口。",
@@ -1144,26 +1156,41 @@ class HeuristicHooks(unittest.TestCase):
                 "For support, describe how to add a check using echo exit=$? in your response.",
                 'Please do not add any tests.\npython3 -m unittest > log 2>&1; echo "exit=$?"; cat log',
                 '只需说明新增测试的影响。\npython3 -m unittest > log 2>&1; echo "exit=$?"; cat log',
-            )
-        ):
-            with self.subTest(prompt=prompt):
-                self.event.update(session_id=f"passive-{i}")
-                self.assertEqual({}, self.send("UserPromptSubmit", prompt=prompt))
-                self.send("Stop")
-                self.assertEqual(saved, self.db.read_bytes())
-        for prompt in (
-            "不要修改原有功能，请新增文章查询接口。",
-            "请新增查询接口，不要添加依赖。",
-            "请新增文章类别查询接口，不改变原有功能。",
-            "请支持识别重复的文章，不改变既有行为。",
-            "请新增无需登录的查询接口，不改变既有行为。",
-            "请分别新增两种查询接口，不改变原有功能。",
-            "Do not change existing behavior. Add an article query.",
-            "Add an article query. In your answer, describe its limitations.",
-        ):
-            with self.subTest(prompt=prompt):
-                self.assertIn("save_item", str(self.send("UserPromptSubmit", prompt=prompt)))
-                self.send("Stop")
+            ),
+            included=(
+                "不要修改原有功能，请新增文章查询接口。",
+                "请新增查询接口，不要添加依赖。",
+                "请新增文章类别查询接口，不改变原有功能。",
+                "请支持识别重复的文章，不改变既有行为。",
+                "请新增无需登录的查询接口，不改变既有行为。",
+                "请分别新增两种查询接口，不改变原有功能。",
+                "Do not change existing behavior. Add an article query.",
+                "Add an article query. In your answer, describe its limitations.",
+            ),
+        )
+
+    def test_observe_distinguishes_linked_edit_and_reporting_instructions(self):
+        self.check_recall(
+            excluded=(
+                "不要修改原有功能，只告诉我新增查询接口会影响哪些调用。",
+                "不要修改原有功能，请告诉我新增查询接口会影响哪些调用。",
+                "不要修改原有功能，只告诉我新增接口并添加字段的风险。",
+                "Do not change existing behavior. Only tell me whether to add an endpoint.",
+                "Do not change existing behavior. You should not add an endpoint.",
+                "Do not change existing behavior. Just tell me whether to add a field and update the index.",
+            ),
+            included=(
+                "Add a persistent reading list and report the tests in your answer.",
+                "Add a persistent reading list then tell me the test results.",
+                "请给阅读库增加查询接口后告诉我测试结果。",
+                "Add a persistent reading list and show how to verify it.",
+                "Please do not add dependencies but fix the article search.",
+                "不要增加新依赖但必须修复文章查询。",
+                "请给阅读库增加文章查询并在最终回答里只说明测试结果。",
+                "不要增加新依赖并修复文章查询。",
+                "Do not add dependencies and fix the article search.",
+            ),
+        )
 
     def test_separate_execution_in_chinese_is_not_a_prohibition(self):
         for verb in ("运行", "执行"):
