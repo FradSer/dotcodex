@@ -5,17 +5,30 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import secrets
 import sqlite3
 import subprocess
 import sys
+from decimal import Decimal
 from pathlib import Path
+from statistics import median
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "decide/scripts"))
 import policy
 from contract import OPTION, PLAN, RUN, TOOLS, array, number, obj, string, validate
-from memory import DEFAULT_DB, active_experiment, encode, execute, set_training_visibility, training_evidence
+from judge_guard import check_judge
+from memory import (
+    DEFAULT_DB,
+    active_experiment,
+    encode,
+    execute,
+    set_training_visibility,
+    training_evidence,
+    training_invalidated,
+)
 
 START = TOOLS["start"][1]["properties"]
 SPEC = obj(
@@ -24,6 +37,7 @@ SPEC = obj(
         **RUN,
         "target": START["target"],
         "max_trials": START["max_trials"],
+        "repeats": {"type": "integer", "minimum": 1, "maximum": 31},
         "timeout": {"type": "integer", "minimum": 1, "maximum": 3600},
     },
     *RUN,
@@ -87,13 +101,15 @@ def verify(lab, state):
         raise ValueError("Exported winner changed. Do not reuse it.")
 
 
-def measure(lab, spec, source, split, holdout_seed=None):
+def reading(lab: Path, spec: dict, source: Path, split: str, index: int, seed: str | None) -> dict:
     """A broken judge or missing result cannot be attributed to the proposed edit."""
-    fingerprint = digest(source)
     env = os.environ.copy()
     env.pop("HEURISTIC_HOLDOUT_SEED", None)
-    if holdout_seed is not None:
-        env["HEURISTIC_HOLDOUT_SEED"] = holdout_seed
+    env.pop("HEURISTIC_REPEAT_INDEX", None)
+    if seed is not None:
+        env["HEURISTIC_HOLDOUT_SEED"] = seed
+    if spec.get("repeats", 1) > 1:
+        env["HEURISTIC_REPEAT_INDEX"] = str(index)
     try:
         reply = subprocess.run(
             [sys.executable, "-I", "-B", str(lab / "judge.py"), str(source), split],
@@ -108,41 +124,118 @@ def measure(lab, spec, source, split, holdout_seed=None):
             raise ValueError("Expected the frozen checks")
     except (subprocess.SubprocessError, ValueError, RecursionError) as exc:
         result = {"error": type(exc).__name__}
-    if digest(source) != fingerprint:
-        raise ValueError("The evaluated source changed during measurement.")
-    return {"file": source.name, "sha256": fingerprint, **result}
+    return result
 
 
-def check_assigned_lab(lab):
+def measure(
+    lab: Path, spec: dict, source: Path, split: str, seeds: list[str] | None = None, *, training: dict | None = None
+) -> dict:
+    """One decision per batch. A partial batch never supplies a score."""
+    identity = {"file": source.name, "sha256": digest(source)}
+    repeats = spec.get("repeats", 1)
+    judge = lab / "judge.py"
+    frozen = digest(judge) if repeats > 1 else None
+    readings = []
+    for index in range(repeats):
+        if training is not None and repeats > 1:
+            # Reserve the attempt before launch. An interruption must not buy another batch.
+            training["pending"]["feedback"] = {"error": "InterruptedMeasurement", "measurements": index + 1}
+            save(lab, training)
+        result = reading(lab, spec, source, split, index, seeds[index] if seeds else None)
+        if digest(source) != identity["sha256"]:
+            raise ValueError("The evaluated source changed during measurement.")
+        if repeats == 1:
+            return {**identity, **result}
+        if digest(judge) != frozen:
+            raise ValueError("Evaluation protocol changed. Start a new run.")
+        if "error" in result:
+            return {**identity, **result, "measurements": index + 1}
+        readings.append(result)
+
+    samples = [r["value"] for r in readings]
+    value = median(samples)
+    checks = {key: all(r["checks"][key] for r in readings) for key in spec.get("guards", [])}
+    result = {**identity, "value": value, "checks": checks, "measurements": repeats, "samples": samples}
+    if split == "train":
+        representative = next((r for r in readings if not all(r["checks"].values())), readings[samples.index(value)])
+        if "trace" in representative:
+            result["trace"] = representative["trace"]
+    return result
+
+
+def noise_floor(minimum: float, baseline: dict) -> float:
+    """Use the observed baseline range in metric units, including decimal boundaries."""
+    values = baseline["samples"]
+    spread = Decimal(str(max(values))) - Decimal(str(min(values)))
+    return max(minimum, float(spread))
+
+
+def assignment() -> dict | None:
     session = os.environ.get("CODEX_THREAD_ID")
     if session and (marker := active_experiment(session)).is_file():
-        if json.loads(marker.read_bytes())["lab"] != path_hash(lab):
-            raise ValueError("Use only the assigned lab for this request. Stop if it already finished.")
+        with marker.open("rb") as handle:
+            fcntl.flock(handle, fcntl.LOCK_SH)
+            record = json.load(handle)
+        if not isinstance(record, dict) or not record.get("lab"):
+            raise ValueError("Invalid experiment assignment.")
+        return record
+    return None
+
+
+def assigned_lab() -> Path:
+    """Resolve the current turn's assignment only from one of its shell calls."""
+    record = assignment()
+    if record is None:
+        raise ValueError("No active assignment. Use --lab for an existing experiment.")
+    call = os.environ.get("CODEX_TOOL_CALL_ID")
+    if not call or hashlib.sha256(call.encode()).hexdigest() not in record.get("calls", []):
+        raise ValueError("No matching shell call for this turn. Use --lab with the original assigned path.")
+    token = record.get("token")
+    if not isinstance(token, str) or not re.fullmatch(r"[a-f0-9]{24}", token):
+        raise ValueError("Invalid assigned run ID.")
+    lab = Path.cwd() / ".heuristic/runs" / token
+    if lab.resolve() != lab or record.get("lab") != path_hash(lab):
+        raise ValueError("Run --assigned from the original project directory.")
+    return lab
 
 
 def initialize(args):
     lab = args.lab
-    check_assigned_lab(lab)
+    record = assignment()
+    if record and record.get("lab") != path_hash(lab):
+        raise ValueError(
+            "Use only the assigned lab for this request. Run --assigned from the original project directory."
+        )
     if lab.exists():
         raise ValueError("Lab directory already exists. Preserve its contents.")
     raw = args.spec.read_bytes()
     spec = json.loads(raw)
     validate(SPEC, spec)
+    repeats = spec.get("repeats", 1)
+    if repeats % 2 == 0 or repeats > spec["max_trials"]:
+        raise ValueError("repeats must be odd and fit within max_trials")
     if len(spec["run"]) > 76:
         raise ValueError("Leave room for a step suffix in the run ID")
     for key in ("guards", "tags"):
         if len(set(spec.get(key, []))) != len(spec.get(key, [])):
             raise ValueError(f"Duplicate {key}")
+    submitted = raw
+    if record and spec["run"] == "assigned" and record.get("token") == lab.name:
+        spec["run"] = lab.name
+        raw = encode(spec).encode()
     contents = {
         ".gitignore": b"*\n",
         "spec.json": raw,
         "judge.py": args.judge.read_bytes(),
         "baseline" + args.source.suffix: args.source.read_bytes(),
     }
+    check_judge(contents["judge.py"])
     if args.action == "auto":
         contents["propose.py"] = args.proposer.read_bytes()
     fingerprints = {name: hashlib.sha256(data).hexdigest() for name, data in contents.items()}
     state = {"spec": fingerprints["spec.json"], "judge": fingerprints["judge.py"], "db": str(args.db), "trials": []}
+    if submitted != raw:
+        state["submitted_spec"] = hashlib.sha256(submitted).hexdigest()
     if "propose.py" in fingerprints:
         state["proposer"] = fingerprints["propose.py"]
     lab.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -155,6 +248,10 @@ def initialize(args):
         if "error" in result or not all(result["checks"].values()):
             raise ValueError("No valid passing baseline. Check setup and retry in the assigned lab.")
         state.update(baseline=result, best=result)
+        if repeats > 1:
+            state["budget"] = {"limit": spec["max_trials"], "repeats": repeats, "charged": 0}
+            state["effective_min_gain"] = noise_floor(spec.get("min_gain", 0), result)
+            validate(PLAN["min_gain"], state["effective_min_gain"], "baseline noise floor")
         verify(stage, state)
         state.update(
             lab=path_hash(lab),
@@ -169,9 +266,18 @@ def initialize(args):
 
 
 def training_plan(spec, state, options):
-    # A change of evaluator or time limit starts a separate training cohort.
-    protocol = hashlib.sha256(encode([spec["protocol"], state["judge"], spec["timeout"]]).encode()).hexdigest()
-    return {**{k: v for k, v in spec.items() if k in PLAN}, "protocol": protocol, "options": options}
+    # Preserve existing single-measurement cohorts exactly.
+    protocol = [spec["protocol"], state["judge"], spec["timeout"]]
+    plan = {k: v for k, v in spec.items() if k in PLAN}
+    if spec.get("repeats", 1) > 1:
+        protocol.extend(["median-range-v1", spec["repeats"]])
+        plan["min_gain"] = state["effective_min_gain"]
+    return {**plan, "protocol": hashlib.sha256(encode(protocol).encode()).hexdigest(), "options": options}
+
+
+def remaining(spec: dict, state: dict) -> int:
+    """Count unspent training evaluations, including any batch waiting to resume."""
+    return spec["max_trials"] - len(state["trials"]) * spec.get("repeats", 1)
 
 
 def trial(args, spec, state, option, code):
@@ -182,6 +288,9 @@ def trial(args, spec, state, option, code):
         raise ValueError("Cannot execute a blocked option")
     lab = args.lab
     step = len(state["trials"]) + 1
+    repeats = spec.get("repeats", 1)
+    if remaining(spec, state) < repeats:
+        raise ValueError("Insufficient training budget for another batch.")
     best = state["best"]
     extension = Path(best["file"]).suffix
     fingerprint = hashlib.sha256(code).hexdigest()
@@ -203,6 +312,8 @@ def trial(args, spec, state, option, code):
         # Pin the choice before committing a prediction or running the judge.
         # Re-ranking after a partially committed step can pick a different edit.
         state["pending"] = proposal
+    if repeats > 1:
+        state["budget"]["charged"] = step * repeats
     save(lab, state)
 
     # Each new hypothesis gets a pre-outcome prediction in the shared decision ledger.
@@ -225,12 +336,12 @@ def trial(args, spec, state, option, code):
         event = execute("resume", identity, args.db, expected_baseline_evidence=evidence)["trials"][0]
         result = {"file": source.name, "sha256": fingerprint}
         result.update({k: v for k, v in event["input"].items() if k in ("value", "checks")})
-        result.update({k: v for k, v in feedback.items() if k in ("trace", "error")})
+        result.update({k: v for k, v in feedback.items() if k in ("trace", "error", "measurements", "samples")})
     else:
         if feedback:
             result = {**feedback, "file": source.name, "sha256": fingerprint}
         else:
-            result = measure(lab, spec, source, "train")
+            result = measure(lab, spec, source, "train", training=state)
             verify(lab, state)
             # Checkpoint the measurement before SQLite commits. Traces stay local.
             state["pending"]["feedback"] = {k: v for k, v in result.items() if k not in ("file", "sha256")}
@@ -268,7 +379,7 @@ def trial(args, spec, state, option, code):
         state["best"] = result
     if policy.reached(spec, state["best"]["value"]):
         state["status"] = "target_reached"
-    elif step >= spec["max_trials"]:
+    elif remaining(spec, state) < repeats:
         state["status"] = "budget_spent"
     save(lab, state)
     if state["status"] != "active":
@@ -290,12 +401,15 @@ def propose(args, spec, state):
     """Give the reviewed local generator only the current training context."""
     lab = args.lab
     best = state["best"]
+    repeats = spec.get("repeats", 1)
     context = {
         "source": (lab / best["file"]).read_text(encoding="utf-8"),
         "best": best,
         "trials": state["trials"],
-        "remaining": spec["max_trials"] - len(state["trials"]),
+        "remaining": remaining(spec, state),
     }
+    if repeats > 1:
+        context.update(repeats=repeats, effective_min_gain=state["effective_min_gain"])
     try:
         reply = subprocess.run(
             [sys.executable, "-I", "-B", str(lab / "propose.py")],
@@ -308,10 +422,11 @@ def propose(args, spec, state):
         validate(PROPOSALS, candidates)
     except (subprocess.SubprocessError, ValueError, RecursionError) as exc:
         verify(lab, state)
-        remaining = context["remaining"]
+        left = context["remaining"]
+        units = f"trial{'s' if left != 1 else ''}" if repeats == 1 else f"training evaluations in batches of {repeats}"
         raise ValueError(
             f"Proposal failed ({proposal_error(exc)}). No candidate selected. "
-            f"{remaining} trial{'s' if remaining != 1 else ''} remaining. Check status. "
+            f"{left} {units} remaining. Check status. "
             "For a transient failure resume with auto once. If the generator remains broken and work is authorized, "
             "use trial OPTION SOURCE in this active lab for the remaining attempts. Prepare inputs outside the lab. "
             "Keep the generator and evaluation files unchanged."
@@ -330,7 +445,7 @@ def automate(args, spec, state):
     if "proposer" not in state:
         raise ValueError("This lab has no frozen proposal script.")
     validate(SPEC, spec)
-    while state["status"] == "active" and len(state["trials"]) < spec["max_trials"]:
+    while state["status"] == "active" and remaining(spec, state) >= spec.get("repeats", 1):
         pending = state.get("pending")
         if pending:
             code = (args.lab / pending["file"]).read_bytes()
@@ -347,16 +462,22 @@ def automate(args, spec, state):
 
 def compare(lab, spec, state, winner, split):
     # Draw only after sealing. Both programs face the same fresh randomized cases.
-    seed = str(secrets.randbits(64)) if split == "holdout" else None
-    before = measure(lab, spec, lab / state["baseline"]["file"], split, seed)
-    after = measure(lab, spec, winner, split, seed)
+    repeats = spec.get("repeats", 1)
+    seeds = [str(secrets.randbits(64)) for _ in range(repeats)] if split == "holdout" else None
+    before = measure(lab, spec, lab / state["baseline"]["file"], split, seeds)
+    after = measure(lab, spec, winner, split, seeds)
+    result = {"baseline": before, "candidate": after}
+    if repeats > 1 and "error" not in before:
+        floor = noise_floor(state["effective_min_gain"], before)
+        spec = {**spec, "min_gain": floor}
+        result["effective_min_gain"] = floor
     if split == "holdout":
-        before.pop("trace", None)
-        after.pop("trace", None)
+        for measurement in (before, after):
+            measurement.pop("trace", None)
+            measurement.pop("samples", None)
     verify(lab, state)
     if after["sha256"] != state["best"]["sha256"]:
         raise ValueError("Winner changed during validation.")
-    result = {"baseline": before, "candidate": after}
     if "error" in before or "error" in after or not all(before["checks"].values()):
         return False, result
     status, reasons, _ = policy.evaluate(spec, before["value"], {**after, "outcome": "measured"})
@@ -405,7 +526,9 @@ def finalize(lab, spec, state):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--lab", type=Path, required=True)
+    location = parser.add_mutually_exclusive_group(required=True)
+    location.add_argument("--lab", type=Path)
+    location.add_argument("--assigned", action="store_true", help="Use this turn's lab from the original project.")
     parser.add_argument("--db", type=Path, default=DEFAULT_DB)
     commands = parser.add_subparsers(dest="action", required=True)
     init = commands.add_parser("init")
@@ -422,7 +545,7 @@ def main():
     commands.add_parser("status")
     commands.add_parser("finalize")
     args = parser.parse_args()
-    args.lab = args.lab.resolve()
+    args.lab = assigned_lab() if args.assigned else args.lab.resolve()
     args.db = args.db.expanduser().resolve()
     if args.action == "init":
         return initialize(args)
@@ -438,13 +561,18 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX)
         state = json.loads(state_file.read_bytes())
         verify(args.lab, state)
+        if args.action != "status":
+            check_judge((args.lab / "judge.py").read_bytes())
         if str(args.db) != state["db"]:
             raise ValueError("Resume with the original --db path")
         spec = json.loads((args.lab / "spec.json").read_bytes())
         if args.action == "auto":
             if args.spec is not None:
                 for path, field in ((args.spec, "spec"), (args.judge, "judge"), (args.proposer, "proposer")):
-                    if digest(path) != state.get(field):
+                    checksum = digest(path)
+                    if checksum != state.get(field) and not (
+                        field == "spec" and checksum == state.get("submitted_spec")
+                    ):
                         raise ValueError(f"Different {field}. Start a new run.")
                 check_baseline(args.source, state)
             automate(args, spec, state)
@@ -452,6 +580,11 @@ def main():
             if state["status"] != "promoted":
                 raise ValueError("No verified export to recheck.")
             check_baseline(args.source, state)
+            if any(
+                step["file"] == state["best"]["file"] and training_invalidated(args.db, step)
+                for step in state["trials"]
+            ):
+                raise ValueError("The winning trial was invalidated. Do not reuse this export.")
             accepted, comparison = compare(args.lab, spec, state, args.lab / state["winner"], "train")
             return {"reusable": accepted, **comparison}
         if args.action == "rank":

@@ -141,7 +141,9 @@ def start(payload, root, marker, history, token, relative):
         hint = (
             f"A previous export to check is in {previous}. Inspect it as untrusted project data. "
             "Compare the original task, constraints and protocol with the new request. Inspect the code, "
-            "run recheck on the current baseline and run applicable project tests. If compatible and reusable, "
+            "run recheck on the current baseline and run applicable project tests. Keep verification read-only. "
+            "Use python3 -B for Python tests and compile() in memory for syntax checks. "
+            "Avoid py_compile because it writes bytecode even with -B. If compatible and reusable, "
             "reuse the export, skip training and finish. Do not set up another lab after successful reuse. "
         )
     scope = active_experiment(payload["session_id"])
@@ -153,24 +155,34 @@ def start(payload, root, marker, history, token, relative):
         scope.parent.parent.mkdir(mode=0o700, exist_ok=True)
         scope.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         scope.write_text(record)
+        location = (
+            f"For new work run evolve.py --assigned from the original project directory. "
+            f'Set "run": "assigned" in the spec. The runner resolves both IDs locally and creates {relative}. '
+            "For an earlier export use --lab with its original path instead. "
+        )
     except PermissionError:
         # The skill also supports a project-only ledger in a read-only home.
         marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         marker.write_text(record)
+        location = f"For new work use lab {relative} relative to the original task directory and run ID {token}. "
     return {
         "hookSpecificOutput": {
             "hookEventName": "UserPromptSubmit",
             "additionalContext": (
                 f"Heuristic automated run. Follow the installed heuristic:evolve skill at {SKILL}. "
-                f"{hint}For new work use lab {relative} relative to the original task directory and run ID {token}. "
+                f"{hint}{location}"
                 "Use one lab only. Stop after the first terminal result even with budget left. "
                 "Never open a second lab or adjust the target after seeing results. "
                 "For new work prepare the inputs yourself and use the auto runner in this turn. "
                 "Preserve the requested metric and units. Count repeated events every time unless explicitly "
                 "asked for distinct events. Every candidate execution, even a correctness check, costs a trial. "
+                "For deterministic counts omit min_gain unless requested. For noisy metrics use repeats only "
+                "within budget and count every repeated training execution. "
                 "Use only auto or trial. No separate pilot runs, grid search, parameter sweeps or candidate "
-                "benchmarks. Inspect generated source statically without invoking it. During setup test only "
+                "benchmarks. Do not compare a prototype to a reference on sample inputs, even in scratch code. "
+                "Inspect generated source statically without invoking it. During setup test only "
                 "the baseline on train. Only the runner may evaluate holdout, even for the baseline. "
+                "Compute every guard on both splits. Keep correctness independent of training-only traces. "
                 "Respect the user's intent, permissions, budget and stop requests. "
                 "For advice, missing prerequisites or a blocker, skip execution and include 'Heuristic paused' in the reply."
             ),
@@ -198,9 +210,9 @@ def handle(payload):
     scope = active_experiment(session)
     history = Path(data) / "exports"
     token = key(session, turn, str(root))
-    # Observe updates the same inode in place until the turn is consumed.
-    # Serialize read, token check and write with Stop and replacement prompts.
-    with marker.open("rb") if marker.is_file() and not marker.is_symlink() else nullcontext() as lock:
+    # Serialize concurrent shell receipts with Stop and replacement prompts.
+    current = scope if scope.is_file() else marker
+    with current.open("rb") if current.is_file() and not current.is_symlink() else nullcontext() as lock:
         if lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
         return dispatch(payload, root, marker, scope, history, token)
@@ -238,11 +250,34 @@ def dispatch(payload, root, marker, scope, history, token):
                 payload.get("tool_input", {}).get("command", ""), state.get("status") == "promoted"
             ):
                 return deny(
-                    "Use auto or trial for every candidate execution, including correctness checks. "
+                    "Use auto or trial for every candidate execution, including comparisons with a reference. "
                     "Only the runner may evaluate holdout. Review proposals as text or check syntax without running them."
                 )
-        if "before" in active and observe.tested(payload, root, active):
-            marker.write_text(json.dumps(active))
+            # A delayed command can share CODEX_THREAD_ID with a different assignment.
+            call = payload.get("tool_use_id")
+            if marker == scope and isinstance(call, str) and call:
+                active["calls"] = [*active.get("calls", [])[-31:], hashlib.sha256(call.encode()).hexdigest()]
+                marker.write_text(json.dumps(active))
+        if "before" in active:
+            if (
+                event == "PreToolUse"
+                and payload.get("tool_name") == "Bash"
+                and observe.incomplete_patch(root, active, payload.get("tool_input", {}))
+            ):
+                return deny(
+                    "The patch is missing its closing delimiter. Use the host editing tool or submit one complete "
+                    "patch with the closing delimiter on its own line. Run tests separately."
+                )
+            hints = []
+            if observe.tested(payload, root, active, hints):
+                marker.write_text(json.dumps(active))
+                if hints:
+                    return {
+                        "hookSpecificOutput": {
+                            "hookEventName": "PostToolUse",
+                            "additionalContext": " ".join(hints),
+                        }
+                    }
         return {}
 
     # Consume first. Interrupted, malformed or stalled runs must not spin.
@@ -274,19 +309,28 @@ def dispatch(payload, root, marker, scope, history, token):
         return {}
     if state.get("status") != "active":
         return {}
-    limit = safe_data(lab / "spec.json").get("max_trials")
+    spec = safe_data(lab / "spec.json")
+    limit = spec.get("max_trials")
+    repeats = spec.get("repeats", 1)
     trials = state.get("trials")
-    if type(limit) is not int or not 1 <= limit <= 32 or not isinstance(trials, list) or len(trials) >= limit:
+    if type(limit) is not int or not 1 <= limit <= 32 or not isinstance(trials, list):
         return {}
-    count = len(trials)
+    if type(repeats) is not int or not 1 <= repeats <= limit or repeats % 2 == 0:
+        return {}
+    count = len(trials) * repeats
+    if count + repeats > limit:
+        return {}
     if count <= active["last"]:
         return {"systemMessage": "Heuristic paused because no new trial completed. The lab is preserved."}
     # Only trusted fixed text, an opaque ID and bounded integers enter the next prompt.
     marker.write_text(json.dumps({**active, "last": count, "setup": False}))
+    progress = f"Completed {count} of {limit} trials."
+    if repeats > 1:
+        progress = f"Charged {count} of {limit} training evaluations for completed batches of {repeats}."
     return {
         "decision": "block",
         "reason": (
-            f"Continue the authorized Heuristic experiment in {relative}. Completed {count} of {limit} trials. "
+            f"Continue the authorized Heuristic experiment in {relative}. {progress} "
             "Read status. Resume auto for an interruption. If the generator stays broken and no step is pending, "
             "continue with trial OPTION SOURCE in this lab. Keep all frozen inputs unchanged. "
             "Finish by checking the held-out result and standalone artifact. Respect user limits, any stop or "

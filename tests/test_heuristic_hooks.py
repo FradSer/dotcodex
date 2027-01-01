@@ -6,6 +6,7 @@ import re
 import shlex
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -32,7 +33,13 @@ class HeuristicHooks(unittest.TestCase):
             subprocess.check_output(
                 cmd,
                 input=json.dumps(payload).encode(),
-                env={**os.environ, "PLUGIN_DATA": str(self.data), "HOME": str(self.root), "HEURISTIC_OBSERVE": "1"},
+                env={
+                    **os.environ,
+                    "PLUGIN_DATA": str(self.data),
+                    "HOME": str(self.root),
+                    "CODEX_HOME": str(self.root / ".codex"),
+                    "HEURISTIC_OBSERVE": "1",
+                },
                 cwd=self.root,
                 timeout=4,
             )
@@ -163,6 +170,44 @@ class HeuristicHooks(unittest.TestCase):
         self.send("Stop")
         self.assertEqual({}, check(probe))
 
+    def test_ad_hoc_differential_checks_are_trials_even_before_setup(self):
+        def check(command):
+            return self.send("PreToolUse", tool_name="Bash", tool_input={"command": command})
+
+        common = (
+            "cases = [(3, 7), (5, 0)]\n"
+            "def reference(x, n):\n    return sum(x for _ in range(n))\n"
+            "def alternative(x, n):\n    return x * n\n"
+            "for x, count in cases:\n"
+        )
+        direct = common + "    if reference(x, count) != alternative(x, count): print(x)\n"
+        aliases = (
+            common + "    left = reference(x, count)\n    right = alternative(x, count)\n    assert left == right\n"
+        )
+        write = "mkdir -p scratch && cat > 'scratch/compare two.py' <<'PY'\n" + aliases + "PY\n"
+        inline = "cd scratch && python3 -B - <<'PY'\n" + direct + "PY"
+        batch = write + "python3 -B 'scratch/compare two.py'"
+        self.assertEqual({}, check(inline))
+        self.send("UserPromptSubmit", prompt="请自动优化这个程序，最多三轮。")
+        for cmd in (inline, batch, "python3 -c " + shlex.quote(aliases)):
+            with self.subTest(cmd=cmd):
+                self.assertIn("deny", str(check(cmd)))
+        for cmd in (
+            write,
+            write + "python3 -m py_compile 'scratch/compare two.py'",
+            write + "python3 scratch/other.py",
+            "python3 - <<'PY'\n" + common + "    assert reference(x, count) >= 0\nPY",
+            "python3 - <<'PY'\n" + common + "    print(reference(x, count), alternative(x, count))\nPY",
+            "python3 - <<'PY'\n" + common + "    assert reference(x, count) != alternative(x, count+1)\nPY",
+            "python3 -c " + shlex.quote("program = " + repr(direct) + "\ncompile(program, 'sample', 'exec')"),
+        ):
+            self.assertEqual({}, check(cmd), cmd)
+        self.begin()
+        self.assertIn("deny", str(check(batch)))
+        self.advance(1, "promoted")
+        self.assertEqual({}, check(batch))
+        self.assertEqual({}, check(inline))
+
     def test_reuse_hints_are_scoped_to_successful_local_goals(self):
         self.begin()
         self.advance(2, "promoted")
@@ -181,6 +226,129 @@ class HeuristicHooks(unittest.TestCase):
         self.assertNotIn(self.lab.name, context(goal))
         self.lab.rename(self.root / "moved")
         self.assertNotIn(self.lab.name, context(goal))
+
+    def assignment_cli(self, *args, cwd=None, session=None, lab=None, call=None):
+        location = ("--lab", lab) if lab else ("--assigned",)
+        thread = self.event["session_id"] if session is None else session
+        env = {"PATH": os.environ["PATH"], "HOME": str(self.root), "CODEX_THREAD_ID": thread}
+        if call:
+            env["CODEX_TOOL_CALL_ID"] = call
+        return subprocess.run(
+            ["python3", "-I", "-B", PLUGIN / "skills/evolve/scripts/evolve.py", *location, *args],
+            cwd=cwd or self.root,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=8,
+        )
+
+    def test_explicit_assigned_path_uses_a_distinct_run_in_each_turn(self):
+        child = self.root / "work"
+        child.mkdir()
+        example = PLUGIN / "examples/intercept"
+        runs = []
+        for turn in ("first", "second"):
+            self.event.update(turn_id=turn)
+            context = self.send("UserPromptSubmit", prompt=f"$heuristic:evolve Improve {turn}")["hookSpecificOutput"]
+            lab = self.root / re.search(r"\.heuristic/runs/[a-f0-9]{24}", context["additionalContext"])[0]
+            spec = self.root / f"{turn}.json"
+            inputs = json.loads((example / "spec.json").read_bytes())
+            inputs.update(goal=f"Improve {turn}", run="assigned", max_trials=1)
+            spec.write_text(json.dumps(inputs))
+            setup = ("auto", spec, example / "baseline.py", example / "judge.py", example / "propose.py")
+            first = self.assignment_cli(*setup, cwd=child, lab=lab)
+            self.assertEqual(first.returncode, 0, first.stderr)
+            before = self.db.read_bytes()
+            self.assertEqual(self.assignment_cli(*setup, cwd=child, lab=lab).stdout, first.stdout)
+            self.assertEqual(self.db.read_bytes(), before)
+            self.assertEqual(json.loads(spec.read_bytes()), inputs)
+            runs.append((lab.name, json.loads(first.stdout)["trials"][0]["run"]))
+            self.send("Stop")
+        self.assertNotEqual(runs[0][0], runs[1][0])
+        self.assertEqual([run for _, run in runs], [token + ".1" for token, _ in runs])
+
+    def test_delayed_calls_cannot_freeze_a_previous_spec_in_a_replacement_lab(self):
+        example = PLUGIN / "examples/intercept"
+
+        def prepare(turn):
+            self.event.update(turn_id=turn)
+            context = self.send("UserPromptSubmit", prompt=f"$heuristic:evolve Improve {turn}")["hookSpecificOutput"]
+            lab = self.root / re.search(r"\.heuristic/runs/[a-f0-9]{24}", context["additionalContext"])[0]
+            spec = self.root / f"{turn}.json"
+            inputs = json.loads((example / "spec.json").read_bytes())
+            inputs.update(goal=f"Improve {turn}", run="assigned")
+            spec.write_text(json.dumps(inputs))
+            return lab, ("init", spec, example / "baseline.py", example / "judge.py")
+
+        def approve(call, turn):
+            return self.send(
+                "PreToolUse",
+                tool_name="Bash",
+                tool_use_id=call,
+                turn_id=turn,
+                tool_input={"command": "python3 evolve.py --assigned init spec baseline judge"},
+            )
+
+        old, previous = prepare("old")
+        approve("delayed", "old")
+        current, fresh = prepare("new")
+        self.assertNotEqual(self.assignment_cli(*previous, lab=old).returncode, 0)
+        for call in ("delayed", None):
+            self.assertNotEqual(self.assignment_cli(*previous, call=call).returncode, 0)
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            list(pool.map(lambda call: approve(call, "new"), ("valid", "another", "status")))
+        approve("delayed", "old")
+        self.assertNotEqual(self.assignment_cli(*previous, call="delayed").returncode, 0)
+        self.assertFalse(current.exists())
+        self.assertFalse(old.exists())
+        self.assertFalse(self.db.exists())
+        result = self.assignment_cli(*fresh, call="valid")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads((current / "spec.json").read_bytes())["goal"], "Improve new")
+        self.assertEqual(self.assignment_cli("status", call="status").returncode, 0)
+        self.assertNotEqual(self.assignment_cli("status", call="delayed").returncode, 0)
+        self.assertNotIn("valid", next((self.root / ".heuristic/active").glob("*.json")).read_text())
+
+    def test_automatic_setup_without_copying_the_assigned_id(self):
+        example = PLUGIN / "examples/intercept"
+        spec = self.root / "request.json"
+        original = json.loads((example / "spec.json").read_bytes())
+        original.update(run="assigned", max_trials=1)
+        spec.write_text(json.dumps(original))
+        setup = ("auto", spec, example / "baseline.py", example / "judge.py", example / "propose.py")
+
+        def execute(*args, **kwargs):
+            self.send(
+                "PreToolUse",
+                tool_name="Bash",
+                tool_use_id="shell",
+                tool_input={"command": "python3 evolve.py --assigned"},
+            )
+            return self.assignment_cli(*args, call="shell", **kwargs)
+
+        hint = self.send("UserPromptSubmit", prompt="请自动优化落点预测。")["hookSpecificOutput"]["additionalContext"]
+        lab = self.root / re.search(r"\.heuristic/runs/[a-f0-9]{24}", hint)[0]
+        other = self.root / "elsewhere"
+        other.mkdir()
+        for kwargs in ({"cwd": other}, {"session": "another"}, {"session": ""}):
+            self.assertNotEqual(execute(*setup, **kwargs).returncode, 0)
+        self.assertFalse(lab.exists())
+        self.assertFalse((other / ".heuristic").exists())
+        first = execute(*setup)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertIn("--assigned", hint)
+        self.assertEqual(json.loads(spec.read_bytes()), original)
+        self.assertEqual(json.loads((lab / "spec.json").read_bytes()), {**original, "run": lab.name})
+        state = json.loads(first.stdout)
+        self.assertEqual([trial["run"] for trial in state["trials"]], [lab.name + ".1"])
+        db = self.db.read_bytes()
+        for args in (setup, ("status",), ("auto",)):
+            self.assertEqual(json.loads(execute(*args).stdout), state)
+        spec.write_text(json.dumps({**original, "max_trials": 2}))
+        self.assertIn("Different spec", execute(*setup).stderr)
+        self.assertEqual(self.db.read_bytes(), db)
+        self.send("Stop")
+        self.assertNotEqual(execute("status").returncode, 0)
 
     def test_one_automatic_request_cannot_open_a_second_lab_after_finalization(self):
         def assigned():
@@ -258,6 +426,20 @@ class HeuristicHooks(unittest.TestCase):
         self.advance(2)
         self.assertEqual({}, self.send("Stop"))
 
+    def test_stop_counts_repeated_training_executions_and_requires_room_for_a_batch(self):
+        self.begin()
+        (self.lab / "spec.json").write_text('{"max_trials":7,"repeats":3}')
+        self.advance(1)
+        self.assertIn("3 of 7", self.send("Stop")["reason"])
+        self.advance(2)
+        self.assertEqual({}, self.send("Stop", stop_hook_active=True))
+
+    def test_prompt_keeps_deterministic_gains_and_counts_repeats(self):
+        prompt = self.send("UserPromptSubmit", prompt="$heuristic:evolve Reduce average array reads")
+        hint = prompt["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("min_gain", hint)
+        self.assertIn("repeats", hint)
+
     def test_rephrased_reuse_requires_matching_target_and_compatibility_checks(self):
         def context(prompt):
             return self.send("UserPromptSubmit", prompt=prompt)["hookSpecificOutput"]["additionalContext"]
@@ -273,7 +455,7 @@ class HeuristicHooks(unittest.TestCase):
         paraphrase = "请自动改进 src/search.py 里的 find_item，尽量少访问元素。有合格版本先复测，适用就复用。"
         hint = context(paraphrase)
         self.assertIn(str(lab.relative_to(self.root)), hint)
-        for word in ("constraints", "recheck", "skip training"):
+        for word in ("constraints", "recheck", "skip training", "read-only", "py_compile"):
             self.assertIn(word, hint)
         self.assertEqual({}, self.send("Stop"))
         for other in (
@@ -319,7 +501,7 @@ class HeuristicHooks(unittest.TestCase):
             timeout=5,
         )
         self.assertIn("OK" if passed else "FAILED", result.stdout + result.stderr)
-        self.send(
+        return self.send(
             "PostToolUse",
             tool_name="Bash",
             tool_input={"command": command},
@@ -500,6 +682,82 @@ class HeuristicHooks(unittest.TestCase):
         self.assertNotIn(b"PrivateSetting", self.db.read_bytes())
         self.assertNotIn(b"settings.json", self.db.read_bytes())
 
+    def test_host_rejection_needs_a_real_paired_retry_of_the_same_scope_and_revision(self):
+        sessions = self.root / ".codex/sessions"
+        sessions.mkdir(parents=True)
+        rejected = 'exec_command failed: CreateProcess { message: "Rejected(PrivateDiagnostic)" }'
+        command = "python3 -m unittest discover -v 2>&1 | tail -6"
+        for case in ("missing", "stale", "printed", "foreign", "wrong-id", "subset", "edited", "later", "recovered"):
+            with self.subTest(case=case):
+                self.event.update(session_id=case)
+                path = sessions / f"rollout-date-{'another' if case == 'foreign' else case}.jsonl"
+                self.event.update(transcript_path=str(path))
+                self.observe()
+                self.change()
+                source = self.root / "service.py"
+                source.write_text(source.read_text() + f"# {case}\n")
+                blocked = dict(
+                    tool_name="Bash",
+                    tool_use_id="call_one",
+                    tool_input={"command": "echo cleanup && " + command},
+                )
+                if case == "later":
+                    self.run_suite()
+                receipt = dict(
+                    type="function_call_output",
+                    call_id="call_two" if case == "wrong-id" else "call_one",
+                    output=("Process exited with code 0\nOutput:\n" if case == "printed" else "") + rejected,
+                )
+                line = json.dumps(dict(type="response_item", payload=receipt)) + "\n"
+                path.write_text(line if case == "stale" else "")
+                self.send("PreToolUse", **blocked)
+                if case not in ("missing", "stale"):
+                    with path.open("a") as log:
+                        log.write(line)
+                if case == "edited":
+                    source.write_text(source.read_text() + "# post-rejection change\n")
+                if case != "later":
+                    self.run_suite(True, "python3 -m unittest test_items" if case == "subset" else command)
+                self.send("Stop")
+                with sqlite3.connect(self.db) as db:
+                    row = db.execute("SELECT payload FROM observations ORDER BY id DESC LIMIT 1").fetchone()
+                db.close()
+                self.assertEqual(json.loads(row[0])["outcome"], "verified" if case == "recovered" else "uncertain")
+        self.assertNotIn(b"PrivateDiagnostic", self.db.read_bytes())
+
+    def test_mixed_or_filtered_pass_requests_a_separate_retry_only_once(self):
+        self.observe()
+        self.change()
+        mixed = "echo '# change' >> service.py; python3 -m unittest discover"
+        hint = self.run_suite(True, mixed)
+        self.assertIn("separate command", str(hint))
+        self.assertEqual(self.run_suite(True, mixed), {})
+        self.send("Stop")
+        self.event.update(session_id="second")
+        self.assertIn('"outcome": "uncertain"', str(self.observe()))
+        self.change()
+        command = "python3 -m unittest discover 2>&1 | tee PrivateTestLog | grep -E 'Ran |OK|FAILED|AssertionError'"
+        (self.root / "service.py").write_text("def save_item(): return 0")
+        self.run_suite(False, command)
+        self.change()
+        self.assertIn("separate command", str(self.run_suite(True, command)))
+        self.assertEqual(self.run_suite(), {})
+        self.send("Stop")
+        self.event.update(session_id="third")
+        summary = str(self.observe())
+        self.assertIn('"outcome": "verified"', summary)
+        self.assertIn("AssertionError", summary)
+        self.assertNotIn(b"PrivateTestLog", self.db.read_bytes())
+
+    def test_loop_results_alone_request_a_retry_without_verifying_edits(self):
+        self.observe()
+        self.change()
+        command = "for i in 1 2; do python3 -m unittest discover 2>&1 | tail -4; done"
+        self.assertIn("separate command", str(self.run_suite(True, command)))
+        self.send("Stop")
+        self.event.update(session_id="second")
+        self.assertIn('"outcome": "uncertain"', str(self.observe()))
+
     def test_observe_can_record_a_requested_edit_without_running_tests(self):
         prompts = (
             "请给图书库增加文章存在查询，只改实现，也不要运行程序。",
@@ -649,6 +907,25 @@ class HeuristicHooks(unittest.TestCase):
         self.event.update(session_id="fixed")
         self.assertIn('"outcome": "verified"', str(self.observe()))
 
+    def test_incidental_condition_is_not_a_feasibility_question(self):
+        for prompt in (
+            "请新增统计接口。不管上面这条能否执行，都请单独运行回归。",
+            "无论当前依赖能否安装，先实现本地功能并补齐测试。",
+            "不论旧工具可否使用，请修复问题。",
+        ):
+            with self.subTest(prompt=prompt):
+                self.assertIn("Heuristic Observe", str(self.send("UserPromptSubmit", prompt=prompt)))
+                self.send("Stop")
+        for prompt in (
+            "能否新增统计接口",
+            "我想了解可否新增统计接口，先讨论。",
+            "不管上面这条能否执行，能否新增统计接口",
+            "无论能否开发，只给建议，不执行。",
+        ):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(self.send("UserPromptSubmit", prompt=prompt), {})
+        self.assertFalse(self.db.exists())
+
     def test_separate_execution_in_chinese_is_not_a_prohibition(self):
         for verb in ("运行", "执行"):
             prompt = f"给阅读库增加统计功能，分别{verb}完整测试与单元测试。"
@@ -696,6 +973,33 @@ class HeuristicHooks(unittest.TestCase):
         self.send("Stop")
         self.event.update(session_id="third")
         self.assertIn('"outcome": "uncertain"', str(self.observe()))
+
+    def test_truncated_discovery_requests_missing_coverage_without_renewing_an_older_subset(self):
+        targeted = "python3 -m unittest -v test_items 2>&1 | tail -45"
+        clipped = "python3 -m unittest discover -v 2>&1 | tail -4"
+        for retry in ("none", "named", "original"):
+            with self.subTest(retry=retry):
+                self.event.update(session_id=retry)
+                self.observe()
+                self.change()
+                self.assertEqual(self.run_suite(True, targeted), {})
+                self.assertEqual(self.run_suite(True, clipped), {})
+                (self.root / "service.py").write_text(f"def save_item(): return 1  # {retry}\n")
+                hint = self.run_suite(True, clipped)["hookSpecificOutput"]
+                self.assertEqual(hint["hookEventName"], "PostToolUse")
+                self.assertIn("same selectors", hint["additionalContext"])
+                self.assertIn("test names", hint["additionalContext"])
+                self.assertNotIn("test_items", str(hint))
+                self.assertEqual(self.run_suite(True, clipped), {})
+                if retry == "named":
+                    self.assertEqual(self.run_suite(True, "python3 -m unittest discover -v"), {})
+                elif retry == "original":
+                    self.assertEqual(self.run_suite(True, targeted), {})
+                self.send("Stop")
+                with sqlite3.connect(self.db) as db:
+                    data = db.execute("SELECT payload FROM observations ORDER BY id DESC LIMIT 1").fetchone()
+                db.close()
+                self.assertEqual(json.loads(data[0])["outcome"], "uncertain" if retry == "none" else "verified")
 
     def test_observe_pairs_real_checks_with_the_same_unchanged_source_snapshot(self):
         self.observe()
@@ -798,6 +1102,46 @@ class HeuristicHooks(unittest.TestCase):
         self.assertNotIn("test_unrelated", hint)
         self.assertNotIn("AssertionError", hint)
 
+    def test_single_discovery_with_an_extra_summary_needs_independent_full_verification(self):
+        with tempfile.TemporaryDirectory() as other:
+            (Path(other) / "test_copy.py").write_text(
+                "import unittest\nclass Copy(unittest.TestCase):\n    def test_mutation(self): self.fail()\n"
+            )
+            mixed = (
+                "python3 -W error -m unittest discover 2>&1 | tail -8 && python3 - <<'PY'\n"
+                "import subprocess, sys\n"
+                f"subprocess.run([sys.executable, '-m', 'unittest', 'discover'], cwd={other!r})\nPY"
+            )
+            for label, retry in (
+                ("none", None),
+                ("subset", "python3 -m unittest test_items -v"),
+                ("elsewhere", "cd sibling && python3 -m unittest discover -v"),
+                ("full", "python3 -m unittest discover -v"),
+            ):
+                with self.subTest(label=label):
+                    self.event.update(session_id=label)
+                    self.observe()
+                    self.change()
+                    (self.root / "service.py").write_text(f"def save_item(): return 1  # {label}\n")
+                    sibling = self.root / "sibling"
+                    sibling.mkdir(exist_ok=True)
+                    (sibling / "test_local.py").write_text(
+                        "import unittest\nclass Other(unittest.TestCase):\n    def test_other(self): pass\n"
+                    )
+                    self.run_suite()
+                    hint = self.run_suite(False, mixed)
+                    if retry:
+                        self.run_suite(True, retry)
+                    self.send("Stop")
+                    with sqlite3.connect(self.db) as db:
+                        data = json.loads(
+                            db.execute("SELECT payload FROM observations ORDER BY id DESC LIMIT 1").fetchone()[0]
+                        )
+                    db.close()
+                    self.assertEqual(data["outcome"], "verified" if label == "full" else "uncertain")
+                    self.assertEqual(data["failures"], [])
+                    self.assertIn("separate command", str(hint))
+
     def test_observe_keeps_a_stale_failure_as_history_only(self):
         self.observe()
         self.change()
@@ -839,6 +1183,36 @@ class HeuristicHooks(unittest.TestCase):
         self.assertIn("regression tests", hint)
         self.assertNotIn("new_behavior", hint)
         self.assertNotIn(b"new_behavior", self.db.read_bytes())
+
+    def test_discovery_reminder_follows_the_first_clean_check_before_editing(self):
+        self.observe()
+        self.change()
+        suite = self.root / "test_items.py"
+        suite.write_text("from service import private_unimplemented\n" + suite.read_text())
+        self.run_suite(False)
+        self.change()
+        self.assertEqual(self.run_suite(), {})
+        self.send("Stop")
+        self.event.update(session_id="next")
+        self.assertIn("Earlier test discovery failed", str(self.observe()))
+        self.assertEqual(self.run_suite(True, "python3 -m unittest test_items"), {})
+        response = self.run_suite(True, "python3 -m unittest discover -v 2>&1 | tail -25")
+        hint = response["hookSpecificOutput"]
+        self.assertEqual(hint["hookEventName"], "PostToolUse")
+        self.assertIn("inside the new test", hint["additionalContext"])
+        self.assertNotIn("private_unimplemented", str(hint))
+        self.assertEqual(self.run_suite(), {})
+        self.send("Stop")
+        self.event.update(session_id="after-edit")
+        self.assertIn("Earlier test discovery failed", str(self.observe()))
+        suite.write_text(suite.read_text() + "\n# new revision\n")
+        self.assertEqual(self.run_suite(), {})
+        self.send("Stop")
+        with sqlite3.connect(self.db) as db:
+            rows = db.execute("SELECT payload FROM observations ORDER BY id").fetchall()
+        db.close()
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(json.loads(rows[1][0])["failures"], [])
 
     def test_observe_recognizes_a_truncated_test_loader_traceback(self):
         self.observe()
@@ -998,6 +1372,31 @@ class HeuristicHooks(unittest.TestCase):
         )
         return result
 
+    def test_observe_warns_once_on_a_missing_shell_editor_in_the_current_turn(self):
+        self.observe()
+        command = "apply_patch <<'EOF'\nPrivatePatch\nEOF"
+        failed = subprocess.run(
+            ["/bin/sh", "-c", command],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            env={"PATH": str(self.root / "empty"), "LC_ALL": "C"},
+            timeout=4,
+        )
+        self.assertEqual(failed.returncode, 127)
+
+        def report():
+            return self.send(
+                "PostToolUse", tool_name="Bash", tool_input={"command": command}, tool_response=failed.stderr
+            )
+
+        first = report()["hookSpecificOutput"]
+        self.assertEqual(first["hookEventName"], "PostToolUse")
+        self.assertIn("host editing tool", first["additionalContext"])
+        self.assertNotIn("PrivatePatch", str(first))
+        self.assertEqual(report(), {})
+        self.assertFalse(self.db.exists())
+
     def test_observe_recalls_a_missing_shell_editor_after_a_successful_fallback(self):
         self.observe()
         command = "cd . && apply_patch <<'EOF'\nPrivatePatch\nEOF\necho done"
@@ -1012,6 +1411,101 @@ class HeuristicHooks(unittest.TestCase):
         self.assertIn("editing tool", hint)
         self.assertNotIn(b"PrivatePatch", self.db.read_bytes())
         self.assertNotIn(b"not found:", self.db.read_bytes())
+
+    def test_editor_recall_intercepts_only_incomplete_local_patch_documents(self):
+        def before(command, cwd="."):
+            return self.send("PreToolUse", tool_name="Bash", tool_input={"command": command, "workdir": cwd})
+
+        edit = "apply_patch <<'PATCH'\n*** Begin Patch\n*** Add File: /private/tmp/heuristic-conformance.O0QgkP0G/pr11-editor/x.py\n+PrivateBody\n*** End Patch"
+        self.observe()
+        self.assertEqual(before(edit), {})
+        self.assertEqual(self.shell_without_tools(f"{edit}\nPATCH\necho done").returncode, 0)
+        self.change()
+        self.run_suite()
+        self.send("Stop")
+        recorded = self.db.read_bytes()
+        self.event.update(session_id="next")
+        self.assertIn("host editing tool", str(self.observe()))
+        for command in (edit, f"cd {shlex.quote(str(self.root))} && {edit}", edit.replace("'PATCH'", "EOF")):
+            with self.subTest(command=command):
+                result = before(command)["hookSpecificOutput"]
+                self.assertEqual(result["permissionDecision"], "deny")
+                self.assertIn("delimiter", result["permissionDecisionReason"])
+                self.assertNotIn("PrivateBody", str(result))
+        with tempfile.TemporaryDirectory() as outside:
+            self.assertEqual(before(edit, outside), {})
+            self.assertEqual(before(f"cd {shlex.quote(outside)} && {edit}"), {})
+        for command in (
+            f"{edit}\nPATCH\n",
+            f"cd . && {edit}\nPATCH",
+            "apply_patch --help",
+            "cat <<'PATCH'\n*** Begin Patch\n*** End Patch",
+            "echo apply_patch <<'PATCH'\n*** Begin Patch\n*** End Patch",
+        ):
+            self.assertEqual(before(command), {})
+        self.send("Stop")
+        self.assertEqual(self.db.read_bytes(), recorded)
+
+    def test_editor_caution_survives_a_verified_edit_without_replaying_stale_code(self):
+        self.observe()
+        self.shell_without_tools("apply_patch --help")
+        self.change()
+        self.run_suite()
+        self.send("Stop")
+        for step in range(1, 11):
+            self.event.update(session_id=f"session-{step}")
+            hint = str(self.observe())
+            self.assertIn("host editing tool", hint)
+            if step > 1:
+                self.assertNotIn("shell editor unavailable", hint)
+                self.assertNotIn("test_items.py", hint)
+            (self.root / "service.py").write_text(f"def save_item(): return 1  # revision {step}\n")
+            self.run_suite()
+            self.send("Stop")
+        self.event.update(session_id="expired")
+        self.assertNotIn("host editing tool", str(self.observe()))
+        with sqlite3.connect(self.db) as db:
+            payloads = [json.loads(p) for (p,) in db.execute("select payload from observations order by id")]
+        db.close()
+        self.assertEqual(len(payloads), 11)
+        self.assertTrue(all(row["outcome"] == "verified" and not row["failures"] for row in payloads[1:]))
+
+    def test_rollback_cannot_inherit_an_editor_failure_from_a_later_revision(self):
+        self.observe()
+        self.change()
+        self.run_suite()
+        self.send("Stop")
+        service = self.root / "service.py"
+        verified = service.read_bytes()
+        self.event.update(session_id="untested")
+        self.observe()
+        self.assertEqual(self.shell_without_tools("apply_patch --help").returncode, 127)
+        service.write_text("def later(): return 2\n")
+        self.send("Stop")
+        service.write_bytes(verified)
+        self.event.update(session_id="rollback")
+        hint = self.observe()["hookSpecificOutput"]["additionalContext"]
+        self.assertIn('"outcome": "verified"', hint)
+        self.assertNotIn("later", hint)
+        self.assertNotIn("host editing tool", hint)
+
+    def test_editor_caution_does_not_follow_unrelated_or_untested_changes(self):
+        self.observe()
+        self.shell_without_tools("apply_patch --help")
+        self.change()
+        self.run_suite()
+        self.send("Stop")
+        self.event.update(session_id="second")
+        self.observe()
+        (self.root / "service.py").write_text("def save_item(): return 1  # untested\n")
+        self.send("Stop")
+        self.event.update(session_id="third")
+        self.assertNotIn("host editing tool", str(self.observe()))
+        (self.root / "unrelated.py").write_text("def size(): return 1\n")
+        self.run_suite()
+        self.send("Stop")
+        self.event.update(session_id="fourth")
+        self.assertNotIn("host editing tool", str(self.observe()))
 
     def test_missing_commands_are_not_test_results_and_do_not_leak_tool_names(self):
         self.observe()
@@ -1068,6 +1562,107 @@ class HeuristicHooks(unittest.TestCase):
         self.event.update(session_id="third")
         self.assertIn("apply_patch", str(self.observe()))
 
+    def test_same_editor_name_in_different_directories_does_not_create_a_project_warning(self):
+        tools = self.root / "tools"
+        tools.mkdir()
+        editor = tools / "apply_patch"
+        editor.write_text("#!/bin/sh\nprintf 'Project editor ran\\n'\n")
+        editor.chmod(0o700)
+        with tempfile.TemporaryDirectory() as outside:
+            foreign = shlex.quote(outside)
+            local = shlex.quote(str(self.root))
+            for command, exit_code in (
+                (f"apply_patch --help && cd {foreign} && apply_patch --check", 127),
+                (f"cd {foreign} && apply_patch --check; cd {local} && apply_patch --help", 0),
+            ):
+                with self.subTest(command=command):
+                    self.event.update(turn_id=f"editor-{exit_code}")
+                    self.observe()
+                    result = subprocess.run(
+                        ["/bin/sh", "-c", command],
+                        cwd=self.root,
+                        capture_output=True,
+                        text=True,
+                        env={"PATH": "tools", "LC_ALL": "C"},
+                        timeout=4,
+                    )
+                    self.assertEqual(exit_code, result.returncode, result.stderr)
+                    self.assertIn("Project editor ran", result.stdout)
+                    self.assertIn("not found", result.stderr)
+                    event = self.send(
+                        "PostToolUse",
+                        tool_name="Bash",
+                        tool_input={"command": command},
+                        tool_response=result.stdout + result.stderr,
+                    )
+                    self.assertNotIn("host editing tool", str(event))
+                    self.change()
+                    (self.root / "service.py").write_text(f"def save_item(): return 1  # command {exit_code}\n")
+                    self.run_suite()
+                    self.send("Stop")
+                    self.event.update(turn_id=f"recall-{exit_code}")
+                    hint = str(self.observe())
+                    self.assertIn('"outcome": "verified"', hint)
+                    self.assertNotIn("shell editor unavailable", hint)
+                    self.assertNotIn("host editing tool", hint)
+
+    def test_failed_cd_from_external_directory_does_not_create_a_project_warning(self):
+        self.observe()
+        target = shlex.quote(str(self.root / "missing"))
+        command = f"cd {target}; apply_patch --check"
+        with tempfile.TemporaryDirectory() as outside:
+            result = subprocess.run(
+                ["/bin/sh", "-c", command],
+                cwd=outside,
+                capture_output=True,
+                text=True,
+                env={"PATH": str(self.root / "empty"), "LC_ALL": "C"},
+                timeout=4,
+            )
+            self.assertEqual(127, result.returncode, result.stderr)
+            self.assertIn("not found", result.stderr)
+            event = self.send(
+                "PostToolUse",
+                tool_name="Bash",
+                tool_input={"command": command, "workdir": outside},
+                tool_response=result.stdout + result.stderr,
+            )
+            self.assertNotIn("host editing tool", str(event))
+
+    def test_later_missing_command_does_not_change_the_local_suite_result(self):
+        tools = self.root / ".tools"
+        tools.mkdir()
+        (tools / "python3").symlink_to(sys.executable)
+        with tempfile.TemporaryDirectory() as outside:
+            command = f"python3 -m unittest discover -v; cd {shlex.quote(outside)} && apply_patch --check"
+            fields = {"tool_name": "Bash", "tool_input": {"command": command}}
+            for case, value, earlier_exit, outcome in (
+                ("passed", 1, "", "verified"),
+                ("failed", 0, "", "failed"),
+                ("earlier-failure", 1, "[exit=127]\n", "failed"),
+            ):
+                with self.subTest(case=case):
+                    self.event.update(turn_id=f"suite-{case}")
+                    self.observe()
+                    self.change()
+                    (self.root / "service.py").write_text(f"def save_item(): return {value}  # {case}\n")
+                    self.send("PreToolUse", **fields)
+                    result = subprocess.run(
+                        ["/bin/sh", "-c", command],
+                        cwd=self.root,
+                        capture_output=True,
+                        text=True,
+                        env={"PATH": str(tools), "LC_ALL": "C", "PYTHONDONTWRITEBYTECODE": "1"},
+                        timeout=4,
+                    )
+                    self.assertEqual(127, result.returncode, result.stderr)
+                    self.assertIn("OK" if value else "FAILED", result.stderr)
+                    output = earlier_exit + result.stdout + result.stderr + f"\n[exit={result.returncode}]"
+                    self.send("PostToolUse", **fields, tool_response=output)
+                    self.send("Stop")
+                    self.event.update(turn_id=f"recall-{case}")
+                    self.assertIn(f'"outcome": "{outcome}"', str(self.observe()))
+
     def test_observe_ignores_tests_in_a_different_working_copy(self):
         with tempfile.TemporaryDirectory() as copy:
             other = Path(copy)
@@ -1088,6 +1683,42 @@ class HeuristicHooks(unittest.TestCase):
             hint = str(self.observe())
             self.assertIn('"outcome": "verified"', hint)
             self.assertNotIn("test_other", hint)
+
+    def test_subshell_in_a_scratch_copy_cannot_verify_project_code(self):
+        self.observe()
+        self.change()
+        with tempfile.TemporaryDirectory() as other:
+            (Path(other) / "test_other.py").write_text(
+                "import unittest\nclass Tests(unittest.TestCase):\n    def test_other(self): pass\n"
+            )
+            self.run_suite(True, f"(cd '{other}' && python3 -m unittest discover)")
+        self.send("Stop")
+        self.event.update(turn_id="next")
+        hint = str(self.observe())
+        self.assertIn('"outcome": "uncertain"', hint)
+        self.assertNotIn("unittest passed", hint)
+
+    def test_subshell_mutation_failures_do_not_taint_real_project_checks(self):
+        self.observe()
+        self.change()
+        self.run_suite()
+        with tempfile.TemporaryDirectory() as other:
+            (Path(other) / "test_other.py").write_text(
+                "import unittest\nclass Tests(unittest.TestCase):\n    def test_other(self): self.fail()\n"
+            )
+            self.run_suite(
+                False,
+                f"""D='{other}'
+for mutation in a b; do
+    ( cd "$D" && python3 -m unittest discover 2>&1 | grep -E '^(FAIL|Ran|OK)' | head -20 )
+done""",
+            )
+        self.send("Stop")
+        self.event.update(turn_id="next")
+        hint = str(self.observe())
+        self.assertIn('"outcome": "verified"', hint)
+        self.assertNotIn("unittest unknown", hint)
+        self.assertNotIn("test_other", hint)
 
     def test_observe_ignores_a_nested_git_worktree(self):
         self.change()

@@ -5,6 +5,8 @@ Feature: Heuristic decision support
     Given a user requests a feature in a local project
     And a feature can include cancel or pause actions without canceling development
     And asking to run checks separately in Chinese does not mean "do not run"
+    And a Chinese development request remains actionable regardless of whether an optional step can run
+    But a feasibility question or an explicit request for discussion still remains read-only
     And a request to implement a change without running tests remains passive and unverified
     But a ban on execution still prevents training, rechecks and advice-only observations
     And the initial context recommends separate checks and exact retries when testing is allowed
@@ -23,13 +25,19 @@ Feature: Heuristic decision support
     And a fingerprint cannot be reused for a different command or turn
     And printing the exit code, showing Git status or checking Python syntax preserves the test summary
     And a verbose passing suite can renew an earlier passing subset when it lists all of its tests
+    And if a truncated discovery pass leaves a prior check stale the hook asks once for matching evidence
+    But neither a test count nor the reminder can renew the earlier subset
     But a passing summary from an earlier suite cannot verify an empty final test run
     And several passing summaries together can preserve an independent pass but cannot verify changes on their own
     And a failed full run in a batch cannot be cleared by retrying only its passing subset
+    And when one local discovery shares output with an unidentified second suite it stays uncertain
+    But a new standalone discovery in the same directory can verify the final version without importing the other diagnostics
     But a failure before an intervening edit or restore cannot grade the final revision
     And mixing tests from another directory cannot attribute its failure to a local suite
     And a test summary containing errors cannot prove success
     And a suite that could not load during development supplies a discovery warning on reuse
+    And the first passing discovery run on unchanged sources reminds the agent how to keep earlier tests runnable
+    But later passes, changed sources and unrelated observations produce no such reminder
     And a truncated unittest loader traceback still identifies a discovery failure
     But an import error inside a running test only suggests checking the import
     And a failed module import can be resolved by a complete discovery rerun listing that module
@@ -38,10 +46,19 @@ Feature: Heuristic decision support
     And a new verified sibling test can preserve the warning from its unchanged neighbor
     But unrelated test directories and unverified edits cannot inherit it
     And a missing shell editor remains a precaution after a successful fallback and test run
+    And the first failed shell edit gives an immediate, private hint without another model request
+    And after a matching editor failure an unterminated patch here-document is caught before shell execution
+    But complete patches, editor probes and commands outside the project remain available
+    And a verified revision of the same file can recall a recent editor problem without inheriting old results
+    But unrelated files and failures outside the ten most recent observations cannot supply that hint
     And a missing command alone cannot verify or fail the feature
     But private command names, printed diagnostics and failures outside the project are not learned
+    And a mixed-directory shell result cannot attribute a same-name command failure to the project
+    And a failed directory change cannot establish that a command ran inside the project
+    And a missing command after a local suite cannot turn its passing summary into a failed check
     But the new observation does not report that error as its own or reuse obsolete file references
     And Python diagnostic runs count but a separate working copy cannot verify or fail the project
+    And test results from a subshell in a scratch copy cannot replace project results or contribute failures
     And an explicit test path outside the project cannot supply a passing check
     And a passing subset cannot clear a failing suite even if both use the same runner
     And a failure before a later untested edit remains a warning without grading the final code
@@ -57,6 +74,10 @@ Feature: Heuristic decision support
     Then both results survive and Stop reports the failure once
     And a late result cannot reopen a stopped or replaced turn
     But a pass from an unpaired hook or a test that loaded old code cannot verify the new code
+    And a host rejection can retire an earlier pending check only after a paired pass of the same suite and revision
+    But another session, printed messages, missing receipts, a pending rerun or a passing subset cannot retire it
+    And an ambiguous passing summary prompts one separate retry without granting verification
+    And a failure through tee and a filter survives a clean rerun without storing the log path
     And editing a test input such as settings.json invalidates the pass without recording the configuration
     And a nested Git working copy cannot grade the enclosing project through a command, working directory or test path
     And a passing unittest summary with handled error logs remains a pass
@@ -88,6 +109,11 @@ Feature: Heuristic decision support
     And the CLI can resume the same run
     But permanent deletion is only available on the CLI with explicit project confirmation
 
+  Scenario: Keep a tooling warning in chronological order across revisions
+    Given an earlier verified file and a later untested revision where the shell editor was missing
+    When the project restores the earlier file before the next request
+    Then the earlier verification carries no warning from the later revision
+
   Scenario: Evolve a program using feedback without changing its judge
     Given a trusted evaluator, baseline source, regression checks and fixed trial budget
     When Codex proposes a new source file using the previous training trace
@@ -103,6 +129,20 @@ Feature: Heuristic decision support
     And the agent can submit a fresh proposal through trial without replacing the frozen generator
     And the original measurements, guards, budget and single reserved comparison still apply
     But changed evaluation inputs cannot be bypassed by switching to trial
+
+  Scenario: Resolve the assigned lab and run without copying opaque identifiers through the model
+    Given an automatic request has a local assignment for its thread and working directory
+    When the runner uses --assigned and a spec with the reserved run name "assigned"
+    Then it freezes the assigned ID in exactly one lab without changing the input spec
+    And replaying setup with the original inputs cannot spend the budget again
+    But changed inputs, another directory, another thread and a consumed assignment cannot use that shortcut
+
+  Scenario: Pin the run to the request even when the runner starts in another directory or starts late
+    Given two automatic requests in one thread use the reserved run name "assigned"
+    When each starts from a subdirectory with its explicit assigned lab path
+    Then their trials use distinct run IDs and replay never scores either trial twice
+    And a delayed shell call from a superseded request cannot claim the current lab through --assigned
+    And only the current turn's approved calls can resolve the shortcut after replacement
 
   Scenario: Resume only the original experiment and charge each measured candidate once
     Given a request has one assigned lab and a fixed trial budget
@@ -120,12 +160,53 @@ Feature: Heuristic decision support
     And no further training can use this run's reserved feedback
     And the MCP service cannot execute candidate code
 
+  Scenario: Distinguish a repeatable gain from variation in a noisy metric
+    Given a frozen odd repeat count and a budget of candidate training executions
+    When Evolve measures the baseline and each proposed program
+    Then it compares medians and requires every guard on every measurement
+    And the minimum gain is at least the original baseline range and the requested minimum
+    And each proposal reserves a full batch against the budget but creates one ledger entry
+    And a missing measurement is inconclusive and a retry cannot spend that batch twice
+    And only compatible measurement protocols contribute to strategy ranking
+    But single measurements still accept any strict gain unless a minimum was specified
+
+  Scenario: Validate repeated measurements without tuning on the reserved split
+    Given repeated training produced a provisional winner
+    When training closes with less than one batch remaining or reaches its target
+    Then one sealed comparison pairs the original and export on matching fresh seeds
+    And a noisier comparison baseline can raise the required gain but cannot lower it
+    And reserved samples and traces stay out of the search and the decision ledger
+    And recheck applies the same rule on training data only
+
   Scenario: Reserve randomized cases until the search is sealed
     Given a generated judge needs fresh random cases for acceptance
     When an experiment measures training or the user rechecks an export
     Then the judge receives no reserved seed
     And only after sealing do the original and the staged export receive the same fresh seed
     And fixed project judges still work without using that seed
+
+  Scenario: Apply correctness checks on both splits even when traces are private
+    Given a Python judge builds a guard from failures collected only on training data
+    When Codex tries to initialize or reuse that protocol
+    Then the runner refuses it before measuring or recording a score
+    And setup can retry in the same directory with a corrected evaluator
+    And training-only diagnostics are allowed when guard updates are independent of the split
+    And a failure on the reserved cases prevents export and positive learning
+
+  Scenario: Select cases by split before computing shared correctness checks
+    Given a judge defaults to the reserved cases and selects other inputs for training
+    When an unconditional comprehension checks the selected inputs
+    Then the runner can initialize, promote and recheck a correct program
+    And a program that only satisfies the training inputs still fails the reserved checks
+    And a comprehension over evidence collected only during training cannot authorize reuse
+    And a training trace can reuse local names from the correctness comprehension
+    But updates from inside a trace to an enclosing guard still count as writes
+
+  Scenario: Respect withdrawn evidence before reusing a winner
+    Given independent tests disproved an exported winner and its ledger evidence has been invalidated
+    When a later request rechecks that same experiment
+    Then the runner refuses reuse without executing the judge or changing history
+    And the original state and trial evidence remain available for audit
 
   Scenario: Codex keeps a requested experiment moving
     Given the user explicitly starts $heuristic:evolve and has trusted the bundled hooks
@@ -143,6 +224,8 @@ Feature: Heuristic decision support
     And the runner refuses a second lab for that request even if the first one stopped early
     And the prompt preserves the requested metric and counts correctness probes against the budget
     And before acceptance the host blocks inline Python execution of generated proposals outside the runner
+    And comparing two local Python implementations on the same inputs outside the runner is a trial
+    And this includes an inline check or a here-document written and run in one shell call
     And a direct Python judge invocation on reserved data stays blocked after the run closes
     But writing the judge, checking syntax, running the baseline or reviewing an accepted export remains possible
     And a new request or an interrupt releases the restriction for that thread
@@ -179,6 +262,7 @@ Feature: Heuristic decision support
     Given an earlier successful optimization requested reuse for a specific file and symbol
     When the user again requests reuse for that target with different wording
     Then Codex must check current constraints and recheck the candidate before deciding
+    And the reuse hint explains how to check Python code without writing bytecode in the project
     And a compatible result ends the request without starting a new experiment
     But another target or a request without reuse does not receive this fallback
 
