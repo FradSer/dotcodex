@@ -12,6 +12,12 @@ PYTHON = re.compile(r"\s*(?:uv run (?:--locked )?)?(?:\S*/)?python(?:3(?:\.\d+)?
 
 def statements(command: str) -> Iterator[tuple[str, str]]:
     """Split simple shell lists, keeping quoted text and here-documents with their command."""
+    for line, body, _ in statement_parts(command):
+        yield line, body
+
+
+def statement_parts(command: str) -> Iterator[tuple[str, str, str]]:
+    """Also retain the separator that controls whether the next statement runs."""
     remaining = iter(command.splitlines())
     quote = ""
     chunks, documents = [], []
@@ -31,7 +37,7 @@ def statements(command: str) -> Iterator[tuple[str, str]]:
                 documents.append(match)
             elif token in ("&&", ";"):
                 chunks.append(line[start : match.start()])
-                yield "\n".join(chunks), ""
+                yield "\n".join(chunks), "", token
                 start = match.end()
                 chunks = []
         chunks.append(line[start:])
@@ -43,7 +49,7 @@ def statements(command: str) -> Iterator[tuple[str, str]]:
                 if (data.lstrip("\t") if match[1] else data) == match[3]:
                     break
                 body.append(data)
-        yield "\n".join(chunks), "\n".join(body)
+        yield "\n".join(chunks), "\n".join(body), "\n"
         chunks, documents = [], []
 
 

@@ -130,10 +130,10 @@ def start(payload, root, marker, history, token, relative):
         return {}
     prompt = prompt.strip()
     if ADVICE.search(prompt):
-        # A requested edit may explicitly defer testing. Only passive observation
-        # is eligible. Never turn this into permission to run an experiment.
+        # A requested edit may defer testing or include an exit-status command.
+        # Only passive observation can use these exceptions.
         edit = SKIP_CHECKS.sub("", prompt)
-        if REQUEST.match(prompt) or ADVICE.search(edit):
+        if REQUEST.match(prompt) or ADVICE.search(observe.PROMPT_STATUS.sub("", edit)):
             return {}
         return observe.start(root, marker, token, edit, previous)
     # Normalize only the request prefix. Keep paths, targets and constraints exact.
@@ -217,6 +217,10 @@ def start(payload, root, marker, history, token, relative):
                 "Inspect generated source statically without invoking it. During setup test only "
                 "the baseline on train. Only the runner may evaluate holdout, even for the baseline. "
                 "For new judges use disjoint scored inputs for train and holdout, including boundary cases. "
+                "Define a top-level def heuristic_validate_inputs(): in new judges. Return True without printing "
+                "only after checking every constructed input against the original task preconditions, including "
+                "fixed reserved data after all transformations. The runner calls it without a program before "
+                "measurement. Guard scoring with if __name__ == '__main__'. Check seeded inputs when generated. "
                 "Keep shared regression fixtures in unscored checks. Vary input structure within the same workload. "
                 "Changing only an offset, label or seed is insufficient. Check for overlap and unintended duplicates. "
                 "Compute every guard on both splits. Keep correctness independent of training-only traces. "

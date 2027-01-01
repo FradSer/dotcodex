@@ -42,7 +42,8 @@ DISPERSION_RULE = "median-independent-v2"
 CONFIRMATION_RULE = "median-independent-v3"
 BALANCED_RULE = "median-independent-v4"
 TAIL_RULE = "median-independent-v5"
-INDEPENDENT_RULES = (INDEPENDENT_RULE, DISPERSION_RULE, CONFIRMATION_RULE, BALANCED_RULE, TAIL_RULE)
+RANGE_CREDIT_RULE = "median-independent-v6"
+INDEPENDENT_RULES = (INDEPENDENT_RULE, DISPERSION_RULE, CONFIRMATION_RULE, BALANCED_RULE, TAIL_RULE, RANGE_CREDIT_RULE)
 SPEC = obj(
     {
         **{k: v for k, v in PLAN.items() if k not in ("options", "limit", "weights")},
@@ -120,11 +121,46 @@ def verify(lab, state):
         raise ValueError("Exported winner changed. Do not reuse it.")
 
 
-def reading(lab: Path, spec: dict, source: Path, split: str, index: int, seed: str | None) -> dict:
-    """A broken judge or missing result cannot be attributed to the proposed edit."""
+def judge_environment() -> dict[str, str]:
     env = os.environ.copy()
     env.pop("HEURISTIC_HOLDOUT_SEED", None)
     env.pop("HEURISTIC_REPEAT_INDEX", None)
+    return env
+
+
+def validate_inputs(judge: bytes, timeout: int) -> None:
+    """Check the final input data before staging any program. Keep judge diagnostics private."""
+    code = """
+import runpy, sys
+try:
+    valid = runpy.run_path("judge.py")["heuristic_validate_inputs"]()
+except SystemExit:
+    sys.exit(1)
+sys.stdout.write("checked" if valid is True else "invalid")
+"""
+    with TemporaryDirectory(prefix="heuristic-inputs-") as directory:
+        write_snapshot(Path(directory) / "judge.py", judge)
+        try:
+            reply = subprocess.run(
+                [sys.executable, "-I", "-B", "-c", code],
+                cwd=directory,
+                env=judge_environment(),
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired:
+            raise ValueError("judge.py: heuristic_validate_inputs timed out before measurement.") from None
+    if reply.returncode or reply.stdout != b"checked" or reply.stderr:
+        raise ValueError(
+            "judge.py: heuristic_validate_inputs must return True without output. "
+            "Check the final inputs against the task preconditions and retry setup in the same lab."
+        )
+
+
+def reading(lab: Path, spec: dict, source: Path, split: str, index: int, seed: str | None) -> dict:
+    """A broken judge or missing result cannot be attributed to the proposed edit."""
+    env = judge_environment()
     if seed is not None:
         env["HEURISTIC_HOLDOUT_SEED"] = seed
     if spec.get("repeats", 1) > 1:
@@ -250,6 +286,18 @@ def independent_range_floor(rule: str, a: list[Decimal], b: list[Decimal], selec
     return cutoff
 
 
+def range_credit(values: list[Decimal], span: Decimal, other: Decimal) -> Decimal:
+    """Limit the discount from the narrower program in two batches of three."""
+    # Keep the full discount for comparable ranges. Phase it out continuously
+    # between ratios of 3:2 and 2:1, only as far as the measured risk warrants.
+    limit = max(Decimal(0), 2 * other - 3 * span)
+    # A change in level across splits can inflate the pooled range even when
+    # each batch is quiet. Use the totals to avoid rounding recurring means.
+    drift = abs(sum(values[:3]) - sum(values[3:]))
+    risk = (drift + max(Decimal(0), other - 2 * span)) / 2
+    return span - min(span, limit, risk)
+
+
 def small_batch_floor(rule: str, a: list[Decimal], b: list[Decimal], sign: int, selected: bool) -> Decimal:
     """A veto for the six readings per program in a three-repeat comparison."""
     low, high = min(b), max(b)
@@ -258,17 +306,22 @@ def small_batch_floor(rule: str, a: list[Decimal], b: list[Decimal], sign: int, 
     # As its range grows, shift the guard toward its own dispersion.
     excess = max(Decimal(0), candidate - reference)
     # Work in thirds so a recurring range discount cannot tip an exact tie.
-    if rule == TAIL_RULE:
+    candidate_credit = candidate
+    if rule in (TAIL_RULE, RANGE_CREDIT_RULE):
         # Comparable ranges need more evidence than a consistently quieter
         # candidate. Limit credit for baseline variability as the candidate
         # grows noisier, including when the baseline is perfectly stable.
         shared = min(reference, candidate)
         middle = reference / 2 + Decimal("0.375") * shared - Decimal("1.25") * excess
-        wide = Decimal("0.6") * (candidate - reference / 4)
+        reference_credit = reference
+        if rule == RANGE_CREDIT_RULE:
+            candidate_credit = range_credit(b, candidate, reference)
+            reference_credit = range_credit(a, reference, candidate)
+        wide = Decimal("0.6") * (candidate - reference_credit / 4)
     else:
         middle = Decimal("0.8") * reference - Decimal("0.75") * excess
         wide = Decimal("0.52") * candidate
-    scaled_width = max(3 * reference - candidate, 3 * middle, 3 * wide)
+    scaled_width = max(3 * reference - candidate_credit, 3 * middle, 3 * wide)
     if selected:
         scaled_width *= Decimal("1.2")
     # Weight the candidate mean three parts and each endpoint one part.
@@ -297,7 +350,7 @@ def independent_gate(
     rule = state["measurement_rule"]
     if validation:
         floor = max(floor, 3 * left.sqrt())
-        if rule in (CONFIRMATION_RULE, BALANCED_RULE, TAIL_RULE):
+        if rule in (CONFIRMATION_RULE, BALANCED_RULE, TAIL_RULE, RANGE_CREDIT_RULE):
             # A gain exactly at the user's minimum can pass when the error
             # is small relative to it. Avoid counting it as a noise margin too.
             floor = max(floor, error + requested / 2)
@@ -318,7 +371,7 @@ def independent_gate(
         b = independent_values(selected) + candidate
         combined = sign * (sum(b) - sum(a)) / (2 * n)
         multiple = len(state["trials"]) > 1
-        if n == 3 and rule in (BALANCED_RULE, TAIL_RULE):
+        if n == 3 and rule in (BALANCED_RULE, TAIL_RULE, RANGE_CREDIT_RULE):
             cutoff = small_batch_floor(rule, a, b, sign, multiple)
         else:
             cutoff = independent_range_floor(rule, a, b, multiple)
@@ -412,7 +465,7 @@ def measurement_rule(spec: dict) -> str:
     """Fix the comparison design before evaluating either program."""
     if spec.get("sampling") != "independent":
         return PAIRED_RULE
-    return TAIL_RULE
+    return RANGE_CREDIT_RULE if spec["repeats"] == 3 else TAIL_RULE
 
 
 def reads_stdin(expr: ast.expr) -> bool:
@@ -500,13 +553,16 @@ def initialize(args):
         "judge.py": args.judge.read_bytes(),
         "baseline" + args.source.suffix: args.source.read_bytes(),
     }
-    check_judge(contents["judge.py"])
+    has_input_check = check_judge(contents["judge.py"])
     if args.action == "auto":
         contents["propose.py"] = args.proposer.read_bytes()
         check_proposer(contents["propose.py"])
     fingerprints = {name: hashlib.sha256(data).hexdigest() for name, data in contents.items()}
     check_requested_source(record, args.source, fingerprints["baseline" + args.source.suffix])
     state = {"spec": fingerprints["spec.json"], "judge": fingerprints["judge.py"], "db": str(args.db), "trials": []}
+    if has_input_check:
+        validate_inputs(contents["judge.py"], spec["timeout"])
+        state["inputs_validated"] = True
     if submitted != raw:
         state["submitted_spec"] = hashlib.sha256(submitted).hexdigest()
     if "propose.py" in fingerprints:
@@ -924,7 +980,7 @@ def main():
             previous = spec.get("sampling") == "independent" and (
                 rule in (INDEPENDENT_RULE, CONFIRMATION_RULE)
                 or (rule == DISPERSION_RULE and spec["repeats"] >= 5)
-                or (rule == BALANCED_RULE and spec["repeats"] == 3)
+                or (rule in (BALANCED_RULE, TAIL_RULE) and spec["repeats"] == 3)
             )
             if not previous and rule != measurement_rule(spec):
                 raise ValueError("Checkpoint does not match the frozen sampling method.")

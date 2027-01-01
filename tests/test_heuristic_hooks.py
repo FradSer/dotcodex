@@ -133,6 +133,8 @@ class HeuristicHooks(unittest.TestCase):
         self.assertIn("structure", context)
         self.assertIn("offset", context)
         self.assertIn("duplicates", context)
+        self.assertIn("heuristic_validate_inputs", context)
+        self.assertIn("preconditions", context)
 
     def test_automated_budget_includes_correctness_probes_before_setup(self):
         context = self.send("UserPromptSubmit", prompt="请自动优化这个程序，最多三轮。")["hookSpecificOutput"][
@@ -1077,6 +1079,184 @@ class HeuristicHooks(unittest.TestCase):
                 self.assertEqual(self.send("UserPromptSubmit", prompt=prompt), {})
         self.assertFalse(self.db.exists())
 
+    def test_observe_separates_verification_purpose_from_the_requested_edit(self):
+        for prompt in (
+            "给阅读库增加两条回归用例。\n为确认结果能否归到正确的用例，请事先仔细核对现有接口和测试写法。",
+            "为了验证关闭后记录能否保留，请增加重启测试。",
+            "请修复计数接口。为检查旧版数据可否加载，运行全量测试。",
+        ):
+            with self.subTest(prompt=prompt):
+                self.assertIn("Heuristic Observe", str(self.send("UserPromptSubmit", prompt=prompt)))
+                self.send("Stop")
+        for prompt in (
+            "为确认能否新增统计接口，请检查项目。",
+            "为了验证能否修复这个问题，请列出已有测试。",
+            "为确认结果能否保留，能否增加重启测试",
+            "为确认结果能否保留，请不要增加测试。",
+            "为确认结果能否保留，请新增测试，只给方案。",
+            "为验证结果能否保留，如何增加测试",
+            "为验证结果能否保留，请新增测试？",
+        ):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(self.send("UserPromptSubmit", prompt=prompt), {})
+        self.assertFalse(self.db.exists())
+
+    def test_observe_preserves_edit_intent_with_status_and_compatibility_constraints(self):
+        for prompt in (
+            "请给阅读库增加查询接口，不改变原有功能。",
+            "增加查询接口，不要修改现有行为。",
+            "Add an article query. Do not change existing behavior.",
+            '请给阅读库增加查询接口。\npython3 -m unittest > log 2>&1; echo "exit=$?"; cat log',
+            "Add a new query.\npython3 -m unittest > log 2>&1; echo exit=$?; cat log",
+        ):
+            with self.subTest(prompt=prompt):
+                self.assertIn("Heuristic Observe", str(self.send("UserPromptSubmit", prompt=prompt)))
+                self.send("Stop")
+        self.assertFalse(self.db.exists())
+
+    def test_status_output_does_not_turn_questions_or_no_edit_requests_into_permission(self):
+        command = 'python3 -m unittest > log 2>&1; echo "exit=$?"; cat log'
+        for prompt in (
+            "",
+            "不要修改现有行为。",
+            "可以增加文章查询吗？",
+            "Add this feature without changing behavior?",
+            "请评估新增接口，不改代码。",
+            "不要修改现有文件，先解释怎么增加接口。",
+            "不改现有功能代码，分析新增接口的影响。",
+            "Do not change existing files. Review only.",
+            "请自动优化当前程序。",
+        ):
+            with self.subTest(prompt=prompt):
+                self.assertEqual({}, self.send("UserPromptSubmit", prompt=prompt + "\n" + command))
+        self.assertEqual({}, self.send("UserPromptSubmit", prompt="给查询接口增加测试。", permission_mode="plan"))
+        self.assertFalse(self.db.exists())
+
+    def test_status_in_user_request_can_verify_the_redirected_revision(self):
+        with tempfile.TemporaryDirectory() as external:
+            log = shlex.quote(str(Path(external) / "results.log"))
+            command = (
+                f'python3 -B -m unittest discover -v > {log} 2>&1; echo "exit=$?"; '
+                f"grep -cE '\\.\\.\\. ok$' {log}; grep -E '^(Ran|OK|FAILED)' {log}; grep -E 'test_save' {log}"
+            )
+            prompt = f"请给阅读库增加接口，不改变原有功能。最后执行以下命令验证并报告。\n{command}"
+            self.assertIn("Heuristic Observe", str(self.send("UserPromptSubmit", prompt=prompt)))
+            self.change()
+            self.run_suite(True, command)
+            self.send("Stop")
+            self.event.update(session_id="next")
+            self.assertIn('"outcome": "verified"', str(self.observe()))
+            self.assertNotIn(log.encode(), self.db.read_bytes())
+
+    def check_recall(self, *, excluded: tuple[str, ...], included: tuple[str, ...]) -> None:
+        self.observe()
+        self.change()
+        self.run_suite()
+        self.send("Stop")
+        saved = self.db.read_bytes()
+        for i, prompt in enumerate(excluded + included):
+            with self.subTest(prompt=prompt):
+                self.event.update(session_id=f"recall-{i}")
+                result = self.send("UserPromptSubmit", prompt=prompt)
+                if i < len(excluded):
+                    self.assertEqual({}, result)
+                else:
+                    self.assertIn("save_item", str(result))
+                self.send("Stop")
+                self.assertEqual(saved, self.db.read_bytes())
+
+    def test_compatibility_and_status_cannot_disclose_project_history_without_a_requested_edit(self):
+        self.check_recall(
+            excluded=(
+                "不要修改原有功能，不要添加任何接口。",
+                "请勿新增接口，不改变原有功能。",
+                "不要修改现有行为，不新增接口。",
+                "不改变已有功能，别添加任何依赖。",
+                "Do not change existing behavior. You must not add an endpoint.",
+                "不要修改原有功能，只回复我新增接口可能影响的范围。",
+                "仅回答新增接口可能影响的范围，不改变现有功能。",
+                "Do not change existing behavior. Do not add any features.",
+                "Do not change existing behavior. Add a sentence to your answer about the current lookup.",
+                "Do not change existing behavior. Add a sentence to the reply.",
+                "Do not change existing behavior. Add a test summary in your response.",
+                "For support, describe how to add a check using echo exit=$? in your response.",
+                'Please do not add any tests.\npython3 -m unittest > log 2>&1; echo "exit=$?"; cat log',
+                '只需说明新增测试的影响。\npython3 -m unittest > log 2>&1; echo "exit=$?"; cat log',
+            ),
+            included=(
+                "不要修改原有功能，请新增文章查询接口。",
+                "请新增查询接口，不要添加依赖。",
+                "请新增文章类别查询接口，不改变原有功能。",
+                "请支持识别重复的文章，不改变既有行为。",
+                "请新增无需登录的查询接口，不改变既有行为。",
+                "请分别新增两种查询接口，不改变原有功能。",
+                "Do not change existing behavior. Add an article query.",
+                "Add an article query. In your answer, describe its limitations.",
+                "Fix JSON decoding in the response handler.",
+                "Add caching to the response parser.",
+                "Add a regression test to the reply queue.",
+                "Fix case folding in the answer validator.",
+            ),
+        )
+
+    def test_observe_distinguishes_linked_edit_and_reporting_instructions(self):
+        self.check_recall(
+            excluded=(
+                "不要修改原有功能，只告诉我新增查询接口会影响哪些调用。",
+                "不要修改原有功能，请告诉我新增查询接口会影响哪些调用。",
+                "不要修改原有功能，只告诉我新增接口并添加字段的风险。",
+                "Do not change existing behavior. Only tell me whether to add an endpoint.",
+                "Do not change existing behavior. You should not add an endpoint.",
+                "Do not change existing behavior. Just tell me whether to add a field and update the index.",
+            ),
+            included=(
+                "Add a persistent reading list and report the tests in your answer.",
+                "Add a persistent reading list then tell me the test results.",
+                "请给阅读库增加查询接口后告诉我测试结果。",
+                "Add a persistent reading list and show how to verify it.",
+                "Please do not add dependencies but fix the article search.",
+                "不要增加新依赖但必须修复文章查询。",
+                "请给阅读库增加文章查询并在最终回答里只说明测试结果。",
+                "不要增加新依赖并修复文章查询。",
+                "Do not add dependencies and fix the article search.",
+            ),
+        )
+
+    def test_observe_distinguishes_a_report_then_repair_from_an_advice_list(self):
+        self.check_recall(
+            excluded=(
+                "Tell me which tests fail and what to fix.",
+                "Tell me only which tests to run and update.",
+                "Tell me the risks if we add an endpoint and update the index.",
+                "Tell me why we need a fix and what the change will cost.",
+                "Only tell me what is wrong with service.py and how to fix the bug.",
+                "Tell me whether to run the tests and update the index.",
+                "Tell me which tests to run and update.",
+                "Tell me how to run the tests and fix the bug.",
+                "Tell me whether we should run the tests and update the index.",
+                "Tell me if we can run the tests and fix the bug.",
+                "Tell me which tests I should run and update.",
+                "Tell me which checks fail and add the results to your response.",
+                "Tell me the steps to run the tests and fix the bug.",
+                "告诉我是否应该执行测试并修复它们。",
+                "告诉我新增接口并添加字段的风险。",
+                "请告诉我修改接口并更新调用方的成本。",
+                "Tell me which tests fail and do not fix them.",
+                "告诉我哪些测试失败并告诉我修复步骤。",
+                "只告诉我哪些测试失败并说明修复方案。",
+            ),
+            included=(
+                "Tell me which tests fail and fix them.",
+                "Tell me what is wrong with service.py and fix the bug.",
+                "Please tell me why the tests fail and then fix them.",
+                "Tell me why the build failed and fix it.",
+                "Tell me if the tests failed and fix them.",
+                "Tell me what happened to service.py and fix it.",
+                "Tell me the test results and please add a regression test.",
+                "告诉我哪些测试失败并修复它们。",
+            ),
+        )
+
     def test_separate_execution_in_chinese_is_not_a_prohibition(self):
         for verb in ("运行", "执行"):
             prompt = f"给阅读库增加统计功能，分别{verb}完整测试与单元测试。"
@@ -1169,6 +1349,75 @@ class HeuristicHooks(unittest.TestCase):
                 db.close()
                 self.assertEqual(json.loads(payload[0])["outcome"], "verified" if retry else "uncertain")
 
+    def test_explicit_grouped_retry_can_verify_an_earlier_class_run_in_the_edit_command(self):
+        for selector in ("test_items.Tests", "test_items.Tests.test_first", "test_items"):
+            with self.subTest(selector=selector):
+                self.event.update(session_id=selector)
+                self.observe()
+                self.change()
+                (self.root / "test_more.py").write_text(
+                    "import unittest\nclass Other(unittest.TestCase):\n    def test_more(self): pass\n"
+                )
+                mixed = (
+                    "cat >> test_items.py <<'END'\n"
+                    "    def test_first(self): self.assertEqual(service.save_item(), 1)\n"
+                    f"# {selector}\n"
+                    f"END\npython3 -m unittest -v {selector} 2>&1 | tail -25"
+                )
+                self.assertIn("separate command", str(self.run_suite(True, mixed)))
+                self.run_suite(True, 'python3 -m unittest discover -v 2>&1; echo "EXIT=$?"')
+                self.run_suite(True, f'python3 -m unittest -v test_more.Other {selector} 2>&1; echo "EXIT=$?"')
+                self.send("Stop")
+                with sqlite3.connect(self.db) as db:
+                    record = json.loads(
+                        db.execute("SELECT payload FROM observations ORDER BY id DESC LIMIT 1").fetchone()[0]
+                    )
+                db.close()
+                self.assertEqual(record["outcome"], "verified")
+
+    def test_grouped_retry_needs_unfiltered_explicit_selectors_and_complete_local_names(self):
+        target = "test_items.Tests"
+        both = f"python3 -m unittest -v {target} test_more.Other"
+        for i, retry in enumerate(
+            (
+                "python3 -m unittest discover -v",
+                "python3 -m unittest -v test_items.Tests.test_save test_more.Other",
+                both + " 2>&1 | tail -4",
+                both + " -k test_more",
+                both + " 2>&1 | grep -E '.*'",
+                "cd copy && " + both,
+            )
+        ):
+            with self.subTest(retry=retry):
+                self.event.update(session_id=f"partial-retry-{i}")
+                self.observe()
+                self.change()
+                (self.root / "test_more.py").write_text(
+                    "import unittest\nclass Other(unittest.TestCase):\n    def test_more(self): pass\n"
+                )
+                copy = self.root / "copy"
+                copy.mkdir(exist_ok=True)
+                for name in ("service.py", "test_more.py", "test_items.py"):
+                    (copy / name).write_bytes((self.root / name).read_bytes())
+                self.run_suite(True, f"echo '# {i}' >> test_items.py; python3 -m unittest -v {target}")
+                self.run_suite(True, retry)
+                self.send("Stop")
+                with sqlite3.connect(self.db) as db:
+                    record = json.loads(
+                        db.execute("SELECT payload FROM observations ORDER BY id DESC LIMIT 1").fetchone()[0]
+                    )
+                db.close()
+                self.assertEqual(record["outcome"], "uncertain")
+
+    def test_discovery_start_module_is_not_an_explicit_grouped_retry(self):
+        self.observe()
+        self.change()
+        self.run_suite(True, "echo '# edit' >> test_items.py; python3 -m unittest -v test_items")
+        self.run_suite(True, "python3 -m unittest discover -v test_items")
+        self.send("Stop")
+        self.event.update(session_id="following")
+        self.assertIn('"outcome": "uncertain"', str(self.observe()))
+
     def test_truncated_discovery_requests_missing_coverage_without_renewing_an_older_subset(self):
         targeted = "python3 -m unittest -v test_items 2>&1 | tail -45"
         clipped = "python3 -m unittest discover -v 2>&1 | tail -4"
@@ -1252,6 +1501,193 @@ class HeuristicHooks(unittest.TestCase):
         self.send("Stop")
         self.event.update(session_id="third")
         self.assertIn('"outcome": "uncertain"', str(self.observe()))
+
+    def test_independent_discovery_resolves_incomplete_repetitions_of_the_same_scope(self):
+        discovery = "python3 -B -m unittest discover -v"
+        for retry, outcome in (("none", "uncertain"), ("subset", "uncertain"), ("same", "verified")):
+            with self.subTest(retry=retry), tempfile.TemporaryDirectory() as external:
+                log = shlex.quote(str(Path(external) / "suite.log"))
+                self.event.update(session_id=retry)
+                self.observe()
+                self.change()
+                (self.root / "service.py").write_text(f"def save_item(): return 1  # {retry}\n")
+                self.run_suite(True, discovery)
+                self.run_suite(
+                    True,
+                    f"{discovery} 2>&1 | grep '^test_'; echo 'summary'; {discovery} 2>&1 | tail -4",
+                )
+                self.run_suite(True, f"{discovery} 2>&1 > {log} 2>&1; {discovery} > {log} 2>&1; tail -3 {log}")
+                if retry == "same":
+                    self.run_suite(True, discovery + " 2>&1 | tail -6")
+                elif retry == "subset":
+                    self.run_suite(True, "python3 -m unittest test_items -v")
+                self.send("Stop")
+                with sqlite3.connect(self.db) as db:
+                    record = db.execute("SELECT payload FROM observations ORDER BY id DESC LIMIT 1").fetchone()[0]
+                db.close()
+                self.assertEqual(json.loads(record)["outcome"], outcome)
+
+    def test_redirected_unittest_status_and_same_log_verify_the_final_revision(self):
+        with tempfile.TemporaryDirectory() as external:
+            self.observe()
+            self.change()
+            self.run_suite()
+            path = Path(external) / "suite log.txt"
+            log = shlex.quote(str(path))
+            discovery = "python3 -B -m unittest discover -v"
+            (self.root / "service.py").write_text("def save_item(): return 1  # first edit\n")
+            self.run_suite(True, f'{discovery} > {log} 2>&1; echo "exit=$?"; cat {log}')
+            (self.root / "service.py").write_text("def save_item(): return 1  # final edit\n")
+            self.run_suite(
+                True,
+                f'{discovery} > {log} 2>&1; echo "exit=$?"; '
+                f"grep -cE '\\.\\.\\. ok$' {log}; grep -E '^(Ran|OK|FAILED)' {log}; grep -E 'test_save' {log}",
+            )
+            self.send("Stop")
+            self.event.update(session_id="next")
+            hint = str(self.observe())
+            self.assertIn('"outcome": "verified"', hint)
+            self.assertIn("unittest passed", hint)
+            self.assertNotIn("suite log", hint)
+            self.assertNotIn(str(path).encode(), self.db.read_bytes())
+
+    def test_redirected_test_status_does_not_validate_an_unrelated_summary(self):
+        with tempfile.TemporaryDirectory() as external:
+            self.observe()
+            self.change()
+            log = shlex.quote(str(Path(external) / "suite.log"))
+            old = shlex.quote(str(Path(external) / "old.log"))
+            discovery = "python3 -B -m unittest discover -v"
+            self.run_suite(True, f"{discovery} 2>&1 | tee {old}")
+            (self.root / "service.py").write_text("def save_item(): return 0  # broken\n")
+            self.run_suite(True, f'{discovery} > {log} 2>&1; echo "exit=$?"; cat {old}')
+            self.send("Stop")
+            self.event.update(session_id="next")
+            hint = str(self.observe())
+            self.assertIn('"outcome": "uncertain"', hint)
+            self.assertNotIn("unittest passed", hint)
+
+    def test_redirected_unittest_filters_preserve_each_kind_of_summary_line(self):
+        with tempfile.TemporaryDirectory() as external:
+            log = shlex.quote(str(Path(external) / "suite.log"))
+            discovery = "python3 -B -m unittest discover -v"
+            for selector, outcome in (
+                ('grep  -E  "^(OK|FAILED|Ran)"', "verified"),
+                ("grep -E -- '^FAILED|^OK|^Ran'", "verified"),
+                ("grep -E '^(Ran|OK)'", "uncertain"),
+                ("grep -E \"^(Ran|OK|FAILED)$(printf '')\"", "uncertain"),
+            ):
+                with self.subTest(selector=selector):
+                    self.event.update(session_id=selector)
+                    self.observe()
+                    self.change()
+                    (self.root / "service.py").write_text(f"def save_item(): return 1  # {selector}\n")
+                    self.run_suite(True, f'{discovery} > {log} 2>&1; echo "exit=$?"; {selector} {log}')
+                    self.send("Stop")
+                    with sqlite3.connect(self.db) as db:
+                        record = db.execute("SELECT payload FROM observations ORDER BY id DESC LIMIT 1").fetchone()[0]
+                    db.close()
+                    self.assertEqual(json.loads(record)["outcome"], outcome)
+
+    def test_redirected_discovery_retains_failure_and_rejects_an_unwritten_log(self):
+        with tempfile.TemporaryDirectory() as external:
+            log = Path(external) / "suite.log"
+            discovery = "python3 -B -m unittest discover -v"
+            command = f'{discovery} > {shlex.quote(str(log))} 2>&1; echo "exit=$?"; cat {shlex.quote(str(log))}'
+            for scenario, outcome in (("failed suite", "failed"), ("failed file write", "uncertain")):
+                with self.subTest(scenario=scenario):
+                    self.event.update(session_id=scenario)
+                    self.observe()
+                    self.change()
+                    (self.root / "service.py").write_text(f"def save_item(): return 0  # {scenario}\n")
+                    fields = {"tool_name": "Bash", "tool_input": {"command": command}}
+                    self.send("PreToolUse", **fields)
+                    options = ["-C"] if scenario == "failed file write" else []
+                    run = subprocess.run(
+                        ["/bin/sh", *options, "-c", command], cwd=self.root, text=True, capture_output=True, timeout=5
+                    )
+                    self.assertIn("FAILED (failures=1)", log.read_text())
+                    self.assertRegex(run.stdout, r"^exit=[1-9]")
+                    self.assertEqual(bool(run.stderr), bool(options))
+                    self.send("PostToolUse", **fields, tool_response=run.stdout + run.stderr)
+                    self.send("Stop")
+                    with sqlite3.connect(self.db) as db:
+                        record = db.execute("SELECT payload FROM observations ORDER BY id DESC LIMIT 1").fetchone()[0]
+                    db.close()
+                    self.assertEqual(json.loads(record)["outcome"], outcome)
+
+    def test_conditional_cd_does_not_assign_an_external_success_to_the_project(self):
+        self.observe()
+        self.change()
+        (self.root / "service.py").write_text("def save_item(): return 0\n")
+        with tempfile.TemporaryDirectory() as outside:
+            (Path(outside) / "test_other.py").write_text(
+                "import unittest\nclass Outside(unittest.TestCase):\n    def test_other(self): pass\n"
+            )
+            command = f"false && cd {shlex.quote(str(self.root))}; python3 -m unittest discover -v"
+            fields = {"tool_name": "Bash", "tool_input": {"command": command, "workdir": outside}}
+            self.send("PreToolUse", **fields)
+            run = subprocess.run(
+                ["/bin/sh", "-c", command], cwd=outside, text=True, capture_output=True, timeout=5, check=True
+            )
+            self.assertIn("test_other", run.stderr)
+            self.send("PostToolUse", **fields, tool_response=run.stdout + run.stderr)
+        self.send("Stop")
+        self.event.update(session_id="outside")
+        self.assertIn('"outcome": "uncertain"', str(self.observe()))
+
+    def test_single_suite_on_transient_source_does_not_verify_the_restored_files(self):
+        self.observe()
+        self.change()
+        service = self.root / "service.py"
+        service.write_text("def save_item(): return 0\n")
+        command = (
+            "cp service.py .backup; echo 'def save_item(): return 1' > service.py; "
+            "python3 -m unittest discover -v; cp .backup service.py"
+        )
+        hint = self.run_suite(True, command)
+        self.assertIn("separate command", str(hint))
+        self.assertEqual(service.read_text(), "def save_item(): return 0\n")
+        self.send("Stop")
+        self.event.update(session_id="restored")
+        self.assertIn('"outcome": "uncertain"', str(self.observe()))
+
+    def test_unprefixed_search_results_cannot_supply_missing_unittest_output(self):
+        self.observe()
+        self.change()
+        (self.root / "service.py").write_text("def save_item(): return 0\n")
+        (self.root / ".transcript").write_text("Ran 1 test in 0.001s\n\nOK\n")
+        tools = self.root / ".tools"
+        tools.mkdir()
+        grep = tools / "rg"
+        # Simulate the unprefixed output of a search that selects every nonempty line.
+        grep.write_text('#!/bin/sh\ncat "$2"\n')
+        grep.chmod(0o700)
+        command = "rg . .transcript; python3 -m unittest discover 2>&1 | tail -0"
+        args = {"tool_name": "Bash", "tool_input": {"command": command}}
+        self.send("PreToolUse", **args)
+        run = subprocess.run(
+            ["/bin/sh", "-c", command],
+            cwd=self.root,
+            text=True,
+            capture_output=True,
+            timeout=5,
+            check=True,
+            env={**os.environ, "PATH": str(tools) + os.pathsep + os.environ["PATH"]},
+        )
+        self.assertEqual(run.stdout, "Ran 1 test in 0.001s\n\nOK\n")
+        self.send("PostToolUse", **args, tool_response=run.stdout + run.stderr)
+        self.send("Stop")
+        self.event.update(session_id="forged summary")
+        self.assertIn('"outcome": "uncertain"', str(self.observe()))
+
+    def test_read_only_shell_options_preserve_a_local_unittest_run(self):
+        self.observe()
+        self.change()
+        self.run_suite(True, "set -eu; python3 -m unittest discover -v")
+        self.send("Stop")
+        self.event.update(session_id="checked")
+        self.assertIn('"outcome": "verified"', str(self.observe()))
 
     def test_subset_cannot_clear_the_failed_full_suite_in_an_earlier_batch(self):
         self.observe()

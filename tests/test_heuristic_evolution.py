@@ -374,6 +374,67 @@ print(json.dumps([edit("advance", score + 1, 80)]))
         self.assertEqual(state["trials"][0]["trace"], "check bounds")
         self.assertEqual(state["status"], "promoted")
 
+    def test_input_preflight_rejects_a_transformed_reserved_case_before_measurement(self):
+        self.write("spec.json", self.spec)
+        judge = """
+import json, os, sys
+from pathlib import Path
+train = [(1, 2, 2)]
+holdout = [(0, 0, 1, 2, 2, 3) * 3]
+
+def heuristic_validate_inputs():
+    assert "HEURISTIC_HOLDOUT_SEED" not in os.environ
+    assert "HEURISTIC_REPEAT_INDEX" not in os.environ
+    assert len(sys.argv) == 1
+    assert not Path("baseline.py").exists()
+    with open(AUDIT, "a") as audit:
+        audit.write("inputs\\n")
+    return all(tuple(sorted(row)) == row for row in train + holdout)
+
+if __name__ == "__main__":
+    with open(AUDIT, "a") as audit:
+        audit.write(sys.argv[2] + "\\n")
+    print(json.dumps({"value": 1, "checks": {"bounds": True}}))
+"""
+        log = self.root / "calls"
+        judge = judge.replace("AUDIT", repr(str(log)))
+        self.write("judge.py", judge)
+        self.write("propose.py", PROPOSER + 'print(json.dumps([edit("improve", 3, 80)]))')
+        env = {**os.environ, "HEURISTIC_HOLDOUT_SEED": "hidden", "HEURISTIC_REPEAT_INDEX": "3"}
+        error = self.command("auto", "spec.json", "baseline.py", "judge.py", "propose.py", success=False, env=env)
+        self.assertIn("heuristic_validate_inputs", error)
+        self.assertEqual(log.read_text(), "inputs\n")
+        self.assertFalse(self.lab.exists())
+        self.assertFalse(self.db.exists())
+        self.write("judge.py", judge.replace("(0, 0, 1, 2, 2, 3) * 3", "(0, 0, 1, 2, 2, 3)"))
+        state = self.init()
+        self.assertIs(state["inputs_validated"], True)
+        self.assertEqual(state["trials"], [])
+        self.assertEqual(self.command("status"), state)
+        self.assertEqual(log.read_text(), "inputs\ninputs\ntrain\n")
+
+    def test_input_preflight_requires_explicit_success_without_disclosing_diagnostics(self):
+        self.write("spec.json", self.spec)
+        for body in (
+            "return 1",
+            "return None",
+            "raise ValueError('reserved_case_detail')",
+            "raise SystemExit(0)",
+            "print(True); raise SystemExit(0)",
+            "print(); return True",
+            "print('reserved_case_detail'); return True",
+        ):
+            with self.subTest(body=body):
+                self.write(
+                    "judge.py", f"def heuristic_validate_inputs(): {body}\nif __name__ == '__main__':\n    print(1)\n"
+                )
+                error = self.command("init", "spec.json", "baseline.py", "judge.py", success=False)
+                self.assertIn("heuristic_validate_inputs", error)
+                self.assertNotIn("reserved_case_detail", error)
+                self.assertFalse(self.lab.exists())
+        self.write("judge.py", JUDGE)
+        self.assertNotIn("inputs_validated", self.init())
+
     def test_failed_baseline_can_be_retried_in_the_assigned_lab(self):
         self.write("spec.json", self.spec)
         self.write("propose.py", PROPOSER + 'print(json.dumps([edit("improve", 3, 80)]))')
@@ -789,6 +850,91 @@ print(json""",
                 else:
                     self.assertEqual(state["holdout"]["reasons"], ["uncertain_gain"])
                     self.assertFalse((self.lab / "winner.py").exists())
+
+    def test_independent_confirmation_limits_credit_from_a_much_smaller_range(self):
+        # The old combined floors were 0.366... and 0.33 respectively.
+        for name, baseline, readings in (
+            ("quiet", [0.8, 1, 1.2], [1.32, 1.37, 1.42]),
+            ("wide", [0.9, 1, 1.1], [1.635, 1.035, 1.335]),
+        ):
+            for direction in ("max", "min"):
+                with self.subTest(name=name, direction=direction):
+                    label = f"{name}-{direction}"
+                    self.lab = self.root / label
+                    self.repeated_setup(sampling="independent", run=label, max_trials=3, direction=direction)
+                    self.write("baseline.py", f"def score(split): return {baseline}")
+                    self.init()
+                    samples = readings if direction == "max" else [round(2 - x, 3) for x in reversed(readings)]
+                    state = self.trial("borderline", f"def score(split): return {samples}")
+                    self.assertEqual(state["trials"][0]["status"], "keep")
+                    self.assertEqual(state["budget"]["charged"], 3)
+                    self.assertEqual(state["status"], "rejected")
+                    self.assertEqual(state["holdout"]["reasons"], ["uncertain_gain"])
+                    support = state["holdout"]["support"]
+                    self.assertGreater(support["combined_floor"], support["combined_gain"])
+                    self.assertNotIn("samples", json.dumps(state["holdout"]))
+                    self.assertFalse((self.lab / "winner.py").exists())
+                    self.assertEqual(self.command("finalize"), state)
+        self.assertEqual(len((self.root / "calls").read_text().splitlines()), 4 * 12)
+
+    def test_independent_confirmation_distinguishes_drift_from_repeatable_spread(self):
+        # Same pooled endpoints and mean. A shift between batches is not repeatable variation.
+        for label, train, fresh, expected in (
+            ("stable", [1.45, 1.33, 1.21], [1.21, 1.45, 1.33], "promoted"),
+            ("shift", [1.21, 1.27, 1.33], [1.33, 1.39, 1.45], "rejected"),
+        ):
+            with self.subTest(label=label):
+                self.lab = self.root / label
+                self.repeated_setup(sampling="independent", max_trials=3, run=label)
+                self.write(
+                    "baseline.py", "def score(split): return [0.8, 1, 1.2] if split == 'train' else [0.9, 1, 1.1]"
+                )
+                self.init()
+                state = self.trial("shift", f"def score(split): return {train} if split == 'train' else {fresh}")
+                self.assertEqual(state["trials"][0]["status"], "keep")
+                self.assertEqual(state["holdout"]["support"]["combined_gain"], 0.33)
+                self.assertEqual(state["status"], expected)
+
+    def test_independent_clear_gain_and_recheck_use_the_frozen_range_credit(self):
+        # A changed fresh batch can remove support for the same provisional winner.
+        code = (
+            "from pathlib import Path\ndef score(split):\n"
+            "    if split == 'holdout' or Path('replay').exists():\n"
+            "        return [1.50, 1.55, 1.60]\n"
+            "    return [1.32, 1.37, 1.42]\n"
+        )
+        self.repeated_setup(sampling="independent", max_trials=3)
+        self.write("baseline.py", "def score(split): return [0.8, 1, 1.2]")
+        self.init()
+        state = self.trial("quick", code)
+        self.assertEqual(state["status"], "promoted")
+        saved = self.db.read_bytes()
+        self.write("replay", "")
+        self.assertTrue(self.command("recheck", "baseline.py")["reusable"])
+        (self.root / "replay").unlink()
+        self.assertFalse(self.command("recheck", "baseline.py")["reusable"])
+        self.assertEqual(self.command("status"), state)
+        self.assertEqual(self.db.read_bytes(), saved)
+        self.assertEqual((self.root / "calls").read_text().count(" holdout "), 6)
+
+    def test_independent_three_reading_history_and_recheck_keep_the_prior_rule(self):
+        self.repeated_setup(sampling="independent", max_trials=3)
+        self.write("baseline.py", "def score(split): return [0.9, 1, 1.1]")
+        old = self.init()
+        old["measurement_rule"] = "median-independent-v5"
+        self.write("run/state.json", old)
+        state = self.trial("wide", "def score(split): return [1.035, 1.335, 1.635]")
+        self.assertEqual(state["status"], "promoted")
+        self.assertEqual(state["holdout"]["support"]["combined_floor"], 0.33)
+        saved = self.db.read_bytes()
+        self.assertTrue(self.command("recheck", "baseline.py")["reusable"])
+        self.assertEqual(self.db.read_bytes(), saved)
+        self.write("options.json", [json.loads((self.root / "option.json").read_text())])
+        self.lab = self.root / "fresh"
+        self.spec.update(run="fresh")
+        fresh = self.init()
+        self.assertNotEqual(fresh["measurement_rule"], old["measurement_rule"])
+        self.assertEqual(self.command("rank", "options.json")["ranking"][0]["memory"]["trials"], 0)
 
     def test_longer_independent_measurements_check_the_unfavorable_tail(self):
         for direction in ("min", "max"):

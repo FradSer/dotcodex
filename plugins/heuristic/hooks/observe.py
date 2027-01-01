@@ -23,6 +23,37 @@ DISCUSSION = re.compile(
 )
 # In a concessive clause 能否 or 可否 does not ask the agent for advice.
 CONCESSION = re.compile(r"((?:不管|无论|不论)[^，。！？；,!?;\n]{0,40}?)(?:能否|可否)")
+# A verification goal can describe a possible change without requesting it.
+VERIFICATION_PURPOSE = re.compile(
+    r"(?:^|(?<=[，。；,;\n]))([ \t]*为(?:了)?(?:确认|检查|验证|核实)[^，。！？；,!?;\n]{0,40}?)"
+    r"(?:能否|可否)([^，。！？；,!?;\n]{1,80})(?=[，。；,;\n]|$)"
+)
+# Preserving behavior neither requests an edit nor prohibits a separate one.
+PRESERVE = re.compile(
+    r"(?:不(?:要)?(?:改[变动]?|修改)(?:原有|现有|已有|既有)的?(?:功能|行为|语义|接口)|"
+    r"\b(?:don't|do not) change (?:the )?existing (?:behaviou?r|functionality|semantics|apis?))"
+    r"(?=$|[，。；、,.;!！\s])",
+    re.I,
+)
+NEGATED = re.compile(
+    r"不要|不必|不用|无需|禁止|请勿|不得|不允许|不需要|不能|(?:不|勿|(?<!分)别)\s*(?:再|去|直接)?\s*$|"
+    r"\b(?:not|don't|never|no need to)\b",
+    re.I,
+)
+REPLY_ONLY = re.compile(
+    r"(?:仅|只)(?:需|要|需要)?(?:回复|回答|说明|告诉)|\bhow to\b",
+    re.I,
+)
+REPORT = re.compile(r"告诉我|\btell me\b", re.I)
+DESCRIBED_ACTIONS = re.compile(
+    r"是否|应该|可以|\b(?:only|just|whether|should|could|would|can|to\s+[a-z]+(?=\s|$))\b", re.I
+)
+NOUN_PREFIX = re.compile(r"\b(?:a|the|this|our|my)\s+$", re.I)
+IMPERATIVE_PREFIX = re.compile(r"(?:请|然后|直接|then\b|please\b|\s)*", re.I)
+# "The response" can modify a component name, as in "the response parser".
+REPLY_TARGET = re.compile(
+    r"\b(?:in|to) (?:your|the) (?:response|answer|reply)(?=\s*(?:$|[.!?:]|(?:about|regarding|explaining)\b))", re.I
+)
 FEEDBACK = re.compile(
     r"^(验收通过|确认有效|验收失败|确认有回归|verified working|verified regression)(?:[，。！,.!\s]|$)", re.I
 )
@@ -41,6 +72,16 @@ TEST = re.compile(
     r"(?:\|\s*tee +(?:-a +)?[\w./-]+\s*)?"
     r"(?:\|\s*(?:tail(?: +-n)? +-?\d+|(?P<filter>(?:grep|rg|head)\b[^\n]*)))?$"
 )
+SHELL_PATH = r"""(?:[\w./-]+|"[\w./ -]+"|'[\w./ -]+')"""
+TEST_LOG = re.compile(rf"(?P<suite>.+?)(?:\s+2>&1)?\s+>\s*(?P<path>{SHELL_PATH})\s+2>&1")
+LOG_PATTERN = r"""(?:'(?!-)[^'\n]+'|"(?!-)[^"$\x60\\\n]+")"""
+LOG_READER = re.compile(
+    rf"(?:cat|grep\s+-(?P<count>c)?E\s+(?:--\s+)?(?P<pattern>{LOG_PATTERN}))\s+(?P<path>{SHELL_PATH})"
+)
+LOG_STATUS = re.compile(r'echo\s+(?:exit=\$\?|"exit=\$\?")')
+PROMPT_STATUS = re.compile(rf"(?:^|;)[ \t]*{LOG_STATUS.pattern}(?=[ \t]*(?:;|$))", re.M)
+LOG_DIAGNOSTIC = re.compile(r"(?m)^(?:(?:/[^:\n]*/)?(?:sh|zsh|bash|dash)|cat|grep):")
+UNIT_COUNT = re.compile(r"(?m)^Ran \d+ tests? in ")
 UNIT_OK = re.compile(r"(?m)^Ran ([1-9]\d*) tests? in [^\n]+\s+OK[ \t]*(?:\[exit=0\])?[ \t]*$")
 TEST_FAILURE = re.compile(
     r"(?m)^(?:FAILED\b|FAIL(?:[ \t]|$)|error: test failed|(?i:exit|status|rc)[=: ]+[1-9])|"
@@ -64,6 +105,11 @@ DIAGNOSTIC = re.compile(
     r"""echo +["']?(?:[a-zA-Z _=.:/-]{1,80}|(?:exit|status|rc)[=: ]+\$\?)["']?""",
     re.I,
 )
+TEST_PRELUDE = re.compile(
+    rf"cd\s+{SHELL_PATH}|cat\s+<<-?\s*(?:'\w+'|\"\w+\")|set\s+-(?:[eu]+|[eu]*o\s+pipefail)|"
+    r"""python3? -c ['"]print\(\d+\)['"]|rg\s+-n(?:\s+(?:[\w./][\w./-]*|'[\w .][\w .-]*'))+"""
+)
+TEST_TRANSCRIPT = re.compile(r"""^(?:echo\s+['"]?)?(?:Ran \d+ tests? in |OK\b|FAILED\b)""", re.M)
 ERROR = re.compile(
     r"\b(AssertionError|ImportError|ModuleNotFoundError|AttributeError|ValueError|KeyError|TypeError|"
     r"IntegrityError|OperationalError|NameError|SyntaxError|IndexError|FileNotFoundError|RuntimeError)\b"
@@ -212,6 +258,28 @@ def recall(root, prompt, files, active):
     }
 
 
+def requests_edit(intent: str) -> bool:
+    """Distinguish an edit from instructions about dependencies and the final answer."""
+    for clause in re.split(r"[,，。；;\n]|\.\s|但(?:是)?|\bbut\b", intent, flags=re.I):
+        after_report = False
+        for part in re.split(r"(?<!合)并(?:且)?(?!发|行)|\band\b", clause, flags=re.I):
+            verb = DEVELOPMENT.search(part)
+            prefix = part[: verb.start()] if verb else part
+            if REPLY_ONLY.search(prefix) or REPLY_TARGET.search(part):
+                break
+            if REPORT.search(prefix):
+                # "Tell me whether to run and fix" describes a list. A diagnosis
+                # can instead be followed by a separate imperative, "and fix it".
+                # A word such as "build" in "the build failed" is a noun.
+                if DESCRIBED_ACTIONS.search(part) or (verb and not NOUN_PREFIX.search(prefix)):
+                    break
+                after_report = True
+                continue
+            if verb and not NEGATED.search(prefix) and (not after_report or IMPERATIVE_PREFIX.fullmatch(prefix)):
+                return True
+    return False
+
+
 def start(root, marker, token, prompt, previous):
     if os.environ.get("HEURISTIC_OBSERVE") == "0" or (root / ".heuristic/observe.off").exists():
         return {}
@@ -219,9 +287,12 @@ def start(root, marker, token, prompt, previous):
     if feedback and previous:
         negative = feedback[1].lower() in ("验收失败", "确认有回归", "verified regression")
         set_feedback(DEFAULT_DB, project_key(root), previous, "regressed" if negative else "confirmed")
+    intent = PRESERVE.sub("", prompt)
+    # Require an edit outside the purpose. Keep other opt-outs and questions in it.
+    discussion = VERIFICATION_PURPOSE.sub(r"\1\2", intent)
     if (
-        not DEVELOPMENT.search(prompt)
-        or DISCUSSION.search(CONCESSION.sub(r"\1", prompt))
+        not requests_edit(VERIFICATION_PURPOSE.sub("", intent))
+        or DISCUSSION.search(CONCESSION.sub(r"\1", discussion))
         or prompt.startswith("$")
         or re.search(r"heuristic[:\s]+decide(?![a-z])", prompt, re.I)
     ):
@@ -255,17 +326,25 @@ def project_path(root: Path, path: Path) -> Path | None:
     return resolved
 
 
-def local_directory(root: Path, workdir: str, preceding: list[str]) -> Path | None:
+def local_directory(root: Path, workdir: str, preceding: list[str], separators: list[str] | None = None) -> Path | None:
     cwd = root / workdir
     if not cwd.is_dir():
         return None
-    for part in preceding:
+    for index, part in enumerate(preceding):
         move = re.match(r"\s*((?:[({!]\s*|(?:then|do|else|if|builtin|command)\s+)*)(cd|pushd|popd)(?=\s|$)", part)
         if not move:
             continue
         # A grouped or conditional change can apply to only part of the shell list.
         # Attribute tests only when simple, unconditional cd commands locate them.
         if move[1] or move[2] != "cd":
+            return None
+        if (
+            separators
+            and index
+            and separators[index - 1] == "&&"
+            and any(separator != "&&" for separator in separators[index:])
+        ):
+            # The suite may have run after an earlier command skipped this cd.
             return None
         args = shlex.split(part)
         if len(args) != 2 or args[1] == "-" or any(ch in args[1] for ch in "$~`*?"):
@@ -292,14 +371,19 @@ def incomplete_patch(root: Path, active: dict, tool: dict) -> bool:
     return local_directory(root, tool.get("workdir") or ".", parts[:-1]) is not None
 
 
-def test_scope(root: Path, workdir: str, preceding: list[str], match: re.Match) -> tuple[Path, str] | None:
+def test_scope(
+    root: Path, workdir: str, preceding: list[str], match: re.Match, separators: list[str] | None = None
+) -> tuple[Path, str, list[str]] | None:
     """Identify the local suite without executing or persisting a shell command."""
-    cwd = local_directory(root, workdir, preceding)
+    cwd = local_directory(root, workdir, preceding, separators)
     if cwd is None:
         return None
     runner = match[1] or match[2]
     suffix = match[0][match.end(1 if match[1] else 2) :]
-    args = shlex.split(re.split(r"2>&1|\|", suffix)[0])
+    selectors = re.split(r"2>&1|\|", suffix)[0]
+    if "<" in selectors or ">" in selectors:
+        return None
+    args = shlex.split(selectors)
     targets = []
     for arg in args:
         if arg in ("-v", "-q", "--verbose", "--quiet"):
@@ -312,14 +396,66 @@ def test_scope(root: Path, workdir: str, preceding: list[str], match: re.Match) 
         targets.append(arg)
     if runner == "unittest" and not targets:
         targets = ["discover"]
-    return cwd, scope_key(cwd, runner, targets)
+    return cwd, scope_key(cwd, runner, targets), targets
 
 
-def covered_tests(active: dict, cwd: Path, scope: str, output: str, count: int) -> None:
+def checked_log(command: str, parts: list[str], index: int, path: str) -> str | None:
+    """Recognize one suite, its immediate exit status, and literal readback of its overwritten log."""
+    if index > 1 or len(parts) < index + 3 or path.startswith("-"):
+        return None
+    suite = re.escape(parts[index].strip())
+    if index == 1:
+        prefix = parts[0].strip()
+        if not re.fullmatch(rf"cd\s+{SHELL_PATH}", prefix):
+            return None
+        suite = re.escape(prefix) + r"\s*&&\s*" + suite
+    status = parts[index + 1].strip()
+    if not LOG_STATUS.fullmatch(status) or not re.match(
+        suite + r"\s*;\s*" + re.escape(status) + r"(?=\s|;|$)", command
+    ):
+        return None
+    readers = []
+    markers = {"Ran", "OK", "FAILED"}
+    for part in parts[index + 2 :]:
+        if not part.strip():
+            continue
+        read = LOG_READER.fullmatch(part.strip())
+        if not read or shlex.split(read["path"])[0] != path:
+            return None
+        if not read["pattern"]:
+            readers.append("full")
+            continue
+        pattern = shlex.split(read["pattern"])[0]
+        if pattern.startswith("^(") and pattern.endswith(")"):
+            selects_summary = set(pattern[2:-1].split("|")) == markers
+        else:
+            selects_summary = set(pattern.split("|")) == {"^" + label for label in markers}
+        readers.append("summary" if selects_summary and not read["count"] else "other")
+    if readers == ["full"]:
+        return "full"
+    if readers.count("summary") == 1 and "full" not in readers:
+        return "summary"
+    return None
+
+
+def covered_tests(active: dict, cwd: Path, scope: str, targets: list[str], output: str, count: int) -> None:
     """Resolve earlier checks only with complete, named evidence from the same directory."""
     cases = re.findall(r"(?m)^(\w+ \([\w.]+\)) \.\.\. ok[ \t]*$", output)
-    if not 0 < count <= 256 or len(set(cases)) != count:
+    if not 0 < count <= 256 or len(cases) != count or len(set(cases)) != count:
         return
+    # A test run in the same command as an edit has no trusted revision.
+    # A later grouped retry must both request and execute that exact selector.
+    if len(targets) > 1 and targets[0] != "discover" and all(re.fullmatch(r"\w+(?:\.\w+)*", t) for t in targets):
+        executed = set()
+        for case in cases:
+            name, path = case[:-1].split(" (")
+            parts = path.rsplit(".", 2)
+            if len(parts) == 3 and parts[-1] == name:
+                executed.update((parts[0], path.rsplit(".", 1)[0], path))
+        for target in executed.intersection(targets):
+            key = scope_key(cwd, "unittest", [target])
+            if active["checks"].get(key) == ["unittest", "unknown", None]:
+                del active["checks"][key]
     if scope == scope_key(cwd, "unittest", ["discover"]) and active.get("unloaded"):
         for case in cases:
             module = case.split(" (")[1].rsplit(".", 2)[0]
@@ -336,7 +472,9 @@ def covered_tests(active: dict, cwd: Path, scope: str, output: str, count: int) 
         groups[scope] = sorted(ids)
 
 
-def missing_commands(root: Path, workdir: str, parts: list[str], output: str) -> tuple[dict[int, str], dict[int, str]]:
+def missing_commands(
+    root: Path, workdir: str, parts: list[str], separators: list[str], output: str
+) -> tuple[dict[int, str], dict[int, str]]:
     """Match shell diagnostics to local invocations. Only fixed categories may enter memory."""
     names = {a or b for a, b in MISSING.findall(output)}
     candidates = {}
@@ -346,7 +484,7 @@ def missing_commands(root: Path, workdir: str, parts: list[str], output: str) ->
         if program and program[1] in names:
             candidates[index] = program[1]
             # An aggregate shell diagnostic cannot distinguish equal names across directories.
-            if local_directory(root, workdir, parts[:index]) is None:
+            if local_directory(root, workdir, parts[:index], separators[:index]) is None:
                 ambiguous.add(program[1])
     missing = {
         index: "shell editor unavailable" if name == "apply_patch" else "shell command unavailable"
@@ -466,18 +604,28 @@ def retry_hint(active: dict, hints: list[str], *, stale: list[str] | None = None
 def tested(payload, root, active, hints: list[str]):
     command = payload.get("tool_input", {}).get("command", "").strip()
     # Require the suite's summary even if the shell reports a successful tail.
-    parts = [line for line, _ in commands.statements(command)]
+    statements = list(commands.statement_parts(command))
+    parts = [line for line, _, _ in statements]
+    separators = [separator for _, _, separator in statements]
     workdir = payload["tool_input"].get("workdir") or "."
     output = payload.get("tool_response")
     missing, missing_candidates = {}, {}
     if payload["hook_event_name"] == "PostToolUse" and isinstance(output, str) and "not found" in output:
-        missing, missing_candidates = missing_commands(root, workdir, parts, output)
+        missing, missing_candidates = missing_commands(root, workdir, parts, separators, output)
         if missing:
             if "shell editor unavailable" in missing.values() and "shell editor unavailable" not in active["failures"]:
                 hints.append(EDITOR_HINT)
             active["failures"] = sorted(set(active["failures"]).union(missing.values()))[:16]
     # Earlier failures remain informative, but later edits might invalidate a pass.
-    suites = [(i, m) for i, part in enumerate(parts) if (m := TEST.fullmatch(part.strip()))]
+    suites, logs = [], {}
+    for i, part in enumerate(parts):
+        part = part.strip()
+        log = TEST_LOG.fullmatch(part)
+        match = TEST.fullmatch(log["suite"] if log else part)
+        if match:
+            suites.append((i, match))
+            if log:
+                logs[i] = shlex.split(log["path"])[0]
     if not suites:
         if (
             isinstance(output, str)
@@ -488,11 +636,11 @@ def tested(payload, root, active, hints: list[str]):
             return True
         return bool(missing)
     index, match = suites[-1]
-    local = test_scope(root, workdir, parts[:index], match)
+    local = test_scope(root, workdir, parts[:index], match, separators[:index])
     if not local:
         return bool(missing)
     # Even a standalone suite can load a module before another tool changes it.
-    cwd, scope = local
+    cwd, scope, targets = local
     tool_id = payload.get("tool_use_id")
     call = digest(json.dumps([tool_id, workdir, command]).encode())
     pending = active.setdefault("pending", {})
@@ -501,7 +649,15 @@ def tested(payload, root, active, hints: list[str]):
             active["overflow"] = True
             return True
         receipt = receipt_position(payload) if len(suites) == 1 else None
-        pending[call] = [revision(snapshot(root)), scope, receipt]
+        # Equal snapshots cannot identify the tested bytes if earlier commands
+        # could have changed the code and later commands restored it.
+        safe = all(
+            (not line.strip() or DIAGNOSTIC.fullmatch(line.strip()) or TEST_PRELUDE.fullmatch(line.strip()))
+            and not TEST_TRANSCRIPT.search(line.strip())
+            and not TEST_TRANSCRIPT.search(body)
+            for line, body, _ in statements[: suites[0][0]]
+        )
+        pending[call] = [revision(snapshot(root)) if safe else None, scope, receipt]
         return True
     earlier = []
     for key in pending:
@@ -513,6 +669,16 @@ def tested(payload, root, active, hints: list[str]):
     if not isinstance(output, str):
         return True
     runner = match[1] or match[2]
+    log_evidence = None
+    if len(suites) == 1 and index in logs:
+        if runner == "unittest" and not any(op in match[0] for op in ("|", "<", ">")):
+            log_evidence = checked_log(command, parts, index, logs[index])
+        status = re.match(r"exit=(\d+)\r?\n", output)
+        test_failure = re.search(r"(?m)^Ran \d+ tests? in [^\n]+\s+FAILED(?:\s|\()", output)
+        if not log_evidence or not status or LOG_DIAGNOSTIC.search(output) or (status[1] != "0" and not test_failure):
+            if UNIT_OK.search(output):
+                retry_hint(active, hints)
+            return True
     if len(missing_candidates) == 1 and len(suites) == 1 and runner == "unittest":
         tail = max(i for i, part in enumerate(parts) if part.strip())
         if tail > index and tail in missing_candidates:
@@ -524,7 +690,7 @@ def tested(payload, root, active, hints: list[str]):
         if UNIT_OK.search(output):
             retry_hint(active, hints)
         return True
-    summaries = len(re.findall(r"(?m)^Ran \d+ tests? in ", output))
+    summaries = len(UNIT_COUNT.findall(output))
     batch = len(suites) > 1 or summaries > 1
     if not batch and index in missing:
         # The test runner did not start. A shell exit of 127 is not a regression.
@@ -539,13 +705,21 @@ def tested(payload, root, active, hints: list[str]):
         ):
             return True
         passed = None
-        if len(suites) == 1 and runner == "unittest" and scope == scope_key(cwd, runner, ["discover"]):
+        local_batch = same_batch(root, cwd, runner, parts, suites)
+        repeat = (
+            not failed
+            and runner == "unittest"
+            and local_batch
+            and len(suites) > 1
+            and all(test_scope(root, workdir, parts[:i], test, separators[:i]) == local for i, test in suites)
+        )
+        if repeat or (len(suites) == 1 and runner == "unittest" and scope == scope_key(cwd, runner, ["discover"])):
             # Extra summaries may come from a nested process or mutation copy.
-            # Keep discovery unknown until a separate full run replaces it.
+            # A separate retry can also replace incomplete repetitions of one selector.
             retry_hint(active, hints)
         else:
             scope = digest(json.dumps(["batch", workdir, command]).encode())
-        if summaries > len(suites) or not same_batch(root, cwd, runner, parts, suites):
+        if summaries > len(suites) or not local_batch:
             # A failure may belong to a different tree. Do not retain its diagnostics.
             failed = None
     elif runner == "unittest":
@@ -581,7 +755,8 @@ def tested(payload, root, active, hints: list[str]):
     active.get("passed_tests", {}).pop(scope, None)
     active.get("unloaded", {}).pop(scope, None)
     if runner == "unittest" and passed and tested and state == "passed":
-        covered_tests(active, cwd, scope, output, int(passed[1]))
+        if log_evidence != "summary":
+            covered_tests(active, cwd, scope, targets, output, int(passed[1]))
         if scope == scope_key(cwd, runner, ["discover"]):
             stale = [
                 other
