@@ -1222,6 +1222,41 @@ class HeuristicHooks(unittest.TestCase):
             ),
         )
 
+    def test_observe_distinguishes_a_report_then_repair_from_an_advice_list(self):
+        self.check_recall(
+            excluded=(
+                "Tell me which tests fail and what to fix.",
+                "Tell me only which tests to run and update.",
+                "Tell me the risks if we add an endpoint and update the index.",
+                "Tell me why we need a fix and what the change will cost.",
+                "Only tell me what is wrong with service.py and how to fix the bug.",
+                "Tell me whether to run the tests and update the index.",
+                "Tell me which tests to run and update.",
+                "Tell me how to run the tests and fix the bug.",
+                "Tell me whether we should run the tests and update the index.",
+                "Tell me if we can run the tests and fix the bug.",
+                "Tell me which tests I should run and update.",
+                "Tell me which checks fail and add the results to your response.",
+                "Tell me the steps to run the tests and fix the bug.",
+                "告诉我是否应该执行测试并修复它们。",
+                "告诉我新增接口并添加字段的风险。",
+                "请告诉我修改接口并更新调用方的成本。",
+                "Tell me which tests fail and do not fix them.",
+                "告诉我哪些测试失败并告诉我修复步骤。",
+                "只告诉我哪些测试失败并说明修复方案。",
+            ),
+            included=(
+                "Tell me which tests fail and fix them.",
+                "Tell me what is wrong with service.py and fix the bug.",
+                "Please tell me why the tests fail and then fix them.",
+                "Tell me why the build failed and fix it.",
+                "Tell me if the tests failed and fix them.",
+                "Tell me what happened to service.py and fix it.",
+                "Tell me the test results and please add a regression test.",
+                "告诉我哪些测试失败并修复它们。",
+            ),
+        )
+
     def test_separate_execution_in_chinese_is_not_a_prohibition(self):
         for verb in ("运行", "执行"):
             prompt = f"给阅读库增加统计功能，分别{verb}完整测试与单元测试。"

@@ -452,3 +452,9 @@ Feature: Heuristic decision support
     When another clause explains that the tests will verify whether the result can be attributed
     Then Observe starts for the explicit edit
     But a possible edit mentioned only inside the purpose, a question, or a refusal to edit cannot start Observe
+
+  Scenario: Report a diagnosis and make a separate repair
+    Given a project has verified development history
+    When a developer asks which checks fail and requests a fix in the same sentence
+    Then Observe retrieves matching history before the edit
+    But a request only to describe a list of possible actions does not retrieve history

@@ -41,9 +41,15 @@ NEGATED = re.compile(
     re.I,
 )
 REPLY_ONLY = re.compile(
-    r"(?:仅|只)(?:需|要|需要)?(?:回复|回答|说明|告诉)|告诉我|\b(?:how to|tell me)\b",
+    r"(?:仅|只)(?:需|要|需要)?(?:回复|回答|说明|告诉)|\bhow to\b",
     re.I,
 )
+REPORT = re.compile(r"告诉我|\btell me\b", re.I)
+DESCRIBED_ACTIONS = re.compile(
+    r"是否|应该|可以|\b(?:only|just|whether|should|could|would|can|to\s+[a-z]+(?=\s|$))\b", re.I
+)
+NOUN_PREFIX = re.compile(r"\b(?:a|the|this|our|my)\s+$", re.I)
+IMPERATIVE_PREFIX = re.compile(r"(?:请|然后|直接|then\b|please\b|\s)*", re.I)
 # "The response" can modify a component name, as in "the response parser".
 REPLY_TARGET = re.compile(
     r"\b(?:in|to) (?:your|the) (?:response|answer|reply)(?=\s*(?:$|[.!?:]|(?:about|regarding|explaining)\b))", re.I
@@ -255,13 +261,21 @@ def recall(root, prompt, files, active):
 def requests_edit(intent: str) -> bool:
     """Distinguish an edit from instructions about dependencies and the final answer."""
     for clause in re.split(r"[,，。；;\n]|\.\s|但(?:是)?|\bbut\b", intent, flags=re.I):
+        after_report = False
         for part in re.split(r"(?<!合)并(?:且)?(?!发|行)|\band\b", clause, flags=re.I):
-            # A request to describe several changes covers the rest of that list.
             verb = DEVELOPMENT.search(part)
             prefix = part[: verb.start()] if verb else part
             if REPLY_ONLY.search(prefix) or REPLY_TARGET.search(part):
                 break
-            if verb and not NEGATED.search(prefix):
+            if REPORT.search(prefix):
+                # "Tell me whether to run and fix" describes a list. A diagnosis
+                # can instead be followed by a separate imperative, "and fix it".
+                # A word such as "build" in "the build failed" is a noun.
+                if DESCRIBED_ACTIONS.search(part) or (verb and not NOUN_PREFIX.search(prefix)):
+                    break
+                after_report = True
+                continue
+            if verb and not NEGATED.search(prefix) and (not after_report or IMPERATIVE_PREFIX.fullmatch(prefix)):
                 return True
     return False
 
