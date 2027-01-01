@@ -1253,6 +1253,193 @@ class HeuristicHooks(unittest.TestCase):
         self.event.update(session_id="third")
         self.assertIn('"outcome": "uncertain"', str(self.observe()))
 
+    def test_independent_discovery_resolves_incomplete_repetitions_of_the_same_scope(self):
+        discovery = "python3 -B -m unittest discover -v"
+        for retry, outcome in (("none", "uncertain"), ("subset", "uncertain"), ("same", "verified")):
+            with self.subTest(retry=retry), tempfile.TemporaryDirectory() as external:
+                log = shlex.quote(str(Path(external) / "suite.log"))
+                self.event.update(session_id=retry)
+                self.observe()
+                self.change()
+                (self.root / "service.py").write_text(f"def save_item(): return 1  # {retry}\n")
+                self.run_suite(True, discovery)
+                self.run_suite(
+                    True,
+                    f"{discovery} 2>&1 | grep '^test_'; echo 'summary'; {discovery} 2>&1 | tail -4",
+                )
+                self.run_suite(True, f"{discovery} 2>&1 > {log} 2>&1; {discovery} > {log} 2>&1; tail -3 {log}")
+                if retry == "same":
+                    self.run_suite(True, discovery + " 2>&1 | tail -6")
+                elif retry == "subset":
+                    self.run_suite(True, "python3 -m unittest test_items -v")
+                self.send("Stop")
+                with sqlite3.connect(self.db) as db:
+                    record = db.execute("SELECT payload FROM observations ORDER BY id DESC LIMIT 1").fetchone()[0]
+                db.close()
+                self.assertEqual(json.loads(record)["outcome"], outcome)
+
+    def test_redirected_unittest_status_and_same_log_verify_the_final_revision(self):
+        with tempfile.TemporaryDirectory() as external:
+            self.observe()
+            self.change()
+            self.run_suite()
+            path = Path(external) / "suite log.txt"
+            log = shlex.quote(str(path))
+            discovery = "python3 -B -m unittest discover -v"
+            (self.root / "service.py").write_text("def save_item(): return 1  # first edit\n")
+            self.run_suite(True, f'{discovery} > {log} 2>&1; echo "exit=$?"; cat {log}')
+            (self.root / "service.py").write_text("def save_item(): return 1  # final edit\n")
+            self.run_suite(
+                True,
+                f'{discovery} > {log} 2>&1; echo "exit=$?"; '
+                f"grep -cE '\\.\\.\\. ok$' {log}; grep -E '^(Ran|OK|FAILED)' {log}; grep -E 'test_save' {log}",
+            )
+            self.send("Stop")
+            self.event.update(session_id="next")
+            hint = str(self.observe())
+            self.assertIn('"outcome": "verified"', hint)
+            self.assertIn("unittest passed", hint)
+            self.assertNotIn("suite log", hint)
+            self.assertNotIn(str(path).encode(), self.db.read_bytes())
+
+    def test_redirected_test_status_does_not_validate_an_unrelated_summary(self):
+        with tempfile.TemporaryDirectory() as external:
+            self.observe()
+            self.change()
+            log = shlex.quote(str(Path(external) / "suite.log"))
+            old = shlex.quote(str(Path(external) / "old.log"))
+            discovery = "python3 -B -m unittest discover -v"
+            self.run_suite(True, f"{discovery} 2>&1 | tee {old}")
+            (self.root / "service.py").write_text("def save_item(): return 0  # broken\n")
+            self.run_suite(True, f'{discovery} > {log} 2>&1; echo "exit=$?"; cat {old}')
+            self.send("Stop")
+            self.event.update(session_id="next")
+            hint = str(self.observe())
+            self.assertIn('"outcome": "uncertain"', hint)
+            self.assertNotIn("unittest passed", hint)
+
+    def test_redirected_unittest_filters_preserve_each_kind_of_summary_line(self):
+        with tempfile.TemporaryDirectory() as external:
+            log = shlex.quote(str(Path(external) / "suite.log"))
+            discovery = "python3 -B -m unittest discover -v"
+            for selector, outcome in (
+                ('grep  -E  "^(OK|FAILED|Ran)"', "verified"),
+                ("grep -E -- '^FAILED|^OK|^Ran'", "verified"),
+                ("grep -E '^(Ran|OK)'", "uncertain"),
+                ("grep -E \"^(Ran|OK|FAILED)$(printf '')\"", "uncertain"),
+            ):
+                with self.subTest(selector=selector):
+                    self.event.update(session_id=selector)
+                    self.observe()
+                    self.change()
+                    (self.root / "service.py").write_text(f"def save_item(): return 1  # {selector}\n")
+                    self.run_suite(True, f'{discovery} > {log} 2>&1; echo "exit=$?"; {selector} {log}')
+                    self.send("Stop")
+                    with sqlite3.connect(self.db) as db:
+                        record = db.execute("SELECT payload FROM observations ORDER BY id DESC LIMIT 1").fetchone()[0]
+                    db.close()
+                    self.assertEqual(json.loads(record)["outcome"], outcome)
+
+    def test_redirected_discovery_retains_failure_and_rejects_an_unwritten_log(self):
+        with tempfile.TemporaryDirectory() as external:
+            log = Path(external) / "suite.log"
+            discovery = "python3 -B -m unittest discover -v"
+            command = f'{discovery} > {shlex.quote(str(log))} 2>&1; echo "exit=$?"; cat {shlex.quote(str(log))}'
+            for scenario, outcome in (("failed suite", "failed"), ("failed file write", "uncertain")):
+                with self.subTest(scenario=scenario):
+                    self.event.update(session_id=scenario)
+                    self.observe()
+                    self.change()
+                    (self.root / "service.py").write_text(f"def save_item(): return 0  # {scenario}\n")
+                    fields = {"tool_name": "Bash", "tool_input": {"command": command}}
+                    self.send("PreToolUse", **fields)
+                    options = ["-C"] if scenario == "failed file write" else []
+                    run = subprocess.run(
+                        ["/bin/sh", *options, "-c", command], cwd=self.root, text=True, capture_output=True, timeout=5
+                    )
+                    self.assertIn("FAILED (failures=1)", log.read_text())
+                    self.assertRegex(run.stdout, r"^exit=[1-9]")
+                    self.assertEqual(bool(run.stderr), bool(options))
+                    self.send("PostToolUse", **fields, tool_response=run.stdout + run.stderr)
+                    self.send("Stop")
+                    with sqlite3.connect(self.db) as db:
+                        record = db.execute("SELECT payload FROM observations ORDER BY id DESC LIMIT 1").fetchone()[0]
+                    db.close()
+                    self.assertEqual(json.loads(record)["outcome"], outcome)
+
+    def test_conditional_cd_does_not_assign_an_external_success_to_the_project(self):
+        self.observe()
+        self.change()
+        (self.root / "service.py").write_text("def save_item(): return 0\n")
+        with tempfile.TemporaryDirectory() as outside:
+            (Path(outside) / "test_other.py").write_text(
+                "import unittest\nclass Outside(unittest.TestCase):\n    def test_other(self): pass\n"
+            )
+            command = f"false && cd {shlex.quote(str(self.root))}; python3 -m unittest discover -v"
+            fields = {"tool_name": "Bash", "tool_input": {"command": command, "workdir": outside}}
+            self.send("PreToolUse", **fields)
+            run = subprocess.run(
+                ["/bin/sh", "-c", command], cwd=outside, text=True, capture_output=True, timeout=5, check=True
+            )
+            self.assertIn("test_other", run.stderr)
+            self.send("PostToolUse", **fields, tool_response=run.stdout + run.stderr)
+        self.send("Stop")
+        self.event.update(session_id="outside")
+        self.assertIn('"outcome": "uncertain"', str(self.observe()))
+
+    def test_single_suite_on_transient_source_does_not_verify_the_restored_files(self):
+        self.observe()
+        self.change()
+        service = self.root / "service.py"
+        service.write_text("def save_item(): return 0\n")
+        command = (
+            "cp service.py .backup; echo 'def save_item(): return 1' > service.py; "
+            "python3 -m unittest discover -v; cp .backup service.py"
+        )
+        hint = self.run_suite(True, command)
+        self.assertIn("separate command", str(hint))
+        self.assertEqual(service.read_text(), "def save_item(): return 0\n")
+        self.send("Stop")
+        self.event.update(session_id="restored")
+        self.assertIn('"outcome": "uncertain"', str(self.observe()))
+
+    def test_unprefixed_search_results_cannot_supply_missing_unittest_output(self):
+        self.observe()
+        self.change()
+        (self.root / "service.py").write_text("def save_item(): return 0\n")
+        (self.root / ".transcript").write_text("Ran 1 test in 0.001s\n\nOK\n")
+        tools = self.root / ".tools"
+        tools.mkdir()
+        grep = tools / "rg"
+        # Simulate the unprefixed output of a search that selects every nonempty line.
+        grep.write_text('#!/bin/sh\ncat "$2"\n')
+        grep.chmod(0o700)
+        command = "rg . .transcript; python3 -m unittest discover 2>&1 | tail -0"
+        args = {"tool_name": "Bash", "tool_input": {"command": command}}
+        self.send("PreToolUse", **args)
+        run = subprocess.run(
+            ["/bin/sh", "-c", command],
+            cwd=self.root,
+            text=True,
+            capture_output=True,
+            timeout=5,
+            check=True,
+            env={**os.environ, "PATH": str(tools) + os.pathsep + os.environ["PATH"]},
+        )
+        self.assertEqual(run.stdout, "Ran 1 test in 0.001s\n\nOK\n")
+        self.send("PostToolUse", **args, tool_response=run.stdout + run.stderr)
+        self.send("Stop")
+        self.event.update(session_id="forged summary")
+        self.assertIn('"outcome": "uncertain"', str(self.observe()))
+
+    def test_read_only_shell_options_preserve_a_local_unittest_run(self):
+        self.observe()
+        self.change()
+        self.run_suite(True, "set -eu; python3 -m unittest discover -v")
+        self.send("Stop")
+        self.event.update(session_id="checked")
+        self.assertIn('"outcome": "verified"', str(self.observe()))
+
     def test_subset_cannot_clear_the_failed_full_suite_in_an_earlier_batch(self):
         self.observe()
         self.change()

@@ -236,6 +236,14 @@ Feature: Heuristic decision support
     And strong training cannot hide an unstable candidate on the fresh batch
     And the same rule applies to recheck without changing previous results
 
+  Scenario: Limit the credit from a much smaller independent range
+    Given three independent measurements per program on each split
+    When either program varies much more than the other
+    Then an apparent gain that relies on the smaller range can fail confirmation in either direction
+    And a clear improvement can still be exported without another measurement
+    And recheck uses the same rule without changing the ledger
+    But existing experiments keep their original decisions, rechecks and ranking history
+
   Scenario: More readings must corroborate an independent gain
     Given an independent batch has a wide persistent spread in both programs
     When more repetitions improve precision but the distributions still overlap heavily
@@ -401,3 +409,16 @@ Feature: Heuristic decision support
     When the user confirms the result or identifies a regression
     Then the matching observation gains a feedback label without a new entry
     And a missing observation or another project's record cannot receive that feedback
+
+  Scenario: Resolve an incomplete batch with an independent retry
+    Given a command repeats the same local unittest selector with incomplete summaries
+    And the batch exposes no test failure
+    When that selector passes in a separate tool invocation on the final source
+    Then Observe resolves the batch uncertainty
+    But a different selector or evidence of failure needs its own resolution
+
+  Scenario: Attribute a redirected unittest suite to the tested checkout
+    Given one local unittest suite overwrites a literal log path
+    When the command immediately reports the suite status and prints evidence from that same log
+    Then Observe checks the suite against the source revision
+    But output from a different log, an untrusted command, or a different checkout cannot verify the project
