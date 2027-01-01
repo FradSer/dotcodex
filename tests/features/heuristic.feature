@@ -25,7 +25,10 @@ Feature: Heuristic decision support
     And a fingerprint cannot be reused for a different command or turn
     And printing the exit code, showing Git status or checking Python syntax preserves the test summary
     And a verbose passing suite can renew an earlier passing subset when it lists all of its tests
+    And when the earlier subset lacks test names the hint asks only for the original selectors
     And if a truncated discovery pass leaves a prior check stale the hook asks once for matching evidence
+    And after a generic retry, a clean discovery run can request the missing subset evidence once
+    But repeated discovery cannot renew that request or clear an unidentified subset
     But neither a test count nor the reminder can renew the earlier subset
     But a passing summary from an earlier suite cannot verify an empty final test run
     And several passing summaries together can preserve an independent pass but cannot verify changes on their own
@@ -144,6 +147,29 @@ Feature: Heuristic decision support
     And a delayed shell call from a superseded request cannot claim the current lab through --assigned
     And only the current turn's approved calls can resolve the shortcut after replacement
 
+  Scenario: Keep a long measurement attached to its host shell
+    Given a turn has an active optimization assignment
+    When a shell command would detach the runner before the sealed comparison finishes
+    Then the hook requests a foreground run before the command can reserve a trial
+    And normal foreground redirects, unrelated commands and passive observation still work
+    And recovery never restarts an interrupted holdout
+
+  Scenario: Keep a named source reusable across sessions
+    Given an optimization request directly names one project file and function
+    When the agent adds a demo or rewrites the baseline before setup
+    Then the assignment refuses the changed source before opening the lab or measuring
+    And the same assignment accepts the original bytes and extension
+    And a later session can recheck against the unchanged project file
+    But an archived copy cannot stand in for a different named source
+    And incidental references and unnamed experiments can use synthetic controls
+
+  Scenario: Keep a broken proposal entry point out of a new lab
+    Given a Python proposal script has a syntax error or reads sys.stdin without binding sys
+    When automatic setup would freeze the script
+    Then the runner requests a correction before running either program or writing an experiment
+    And the corrected script can start normally at the same path with its full budget
+    But failures while proposing edits still recover in the original lab
+
   Scenario: Resume only the original experiment and charge each measured candidate once
     Given a request has one assigned lab and a fixed trial budget
     When baseline setup fails and the missing prerequisite is restored
@@ -164,19 +190,81 @@ Feature: Heuristic decision support
     Given a frozen odd repeat count and a budget of candidate training executions
     When Evolve measures the baseline and each proposed program
     Then it compares medians and requires every guard on every measurement
-    And the minimum gain is at least the original baseline range and the requested minimum
+    And every matched reading must improve and the median must meet the requested minimum
     And each proposal reserves a full batch against the budget but creates one ledger entry
     And a missing measurement is inconclusive and a retry cannot spend that batch twice
     And only compatible measurement protocols contribute to strategy ranking
     But single measurements still accept any strict gain unless a minimum was specified
 
+  Scenario: Preserve a small repeatable change across varied cases
+    Given every case becomes cheaper by the same amount below the original range
+    When the same gain repeats on fresh paired cases
+    Then the gain can pass without more measurements or a lower user minimum
+    But a tie or reversal at any index blocks the change even if the median improves
+    And labs created with the original range rule keep that rule and separate history
+
+  Scenario: Compare independent repetitions without treating their positions as paired cases
+    Given an exchangeable workload and independent sampling declared before measurement
+    When the order of its repeated readings changes
+    Then both the training decision and independent confirmation are unchanged
+    And candidate variance as well as baseline variance can block a lucky improvement
+    And both splits must clear the requested median gain and all guards
+    And an exact low-noise gain at the minimum qualifies even if both means are recurring decimals
+    And matched cases still require every pair to improve
+    And the sampling rule separates memory without increasing the number of evaluations
+    And a conflicting checkpoint cannot switch the sampling method
+    And two quiet batches on incompatible scales cannot confirm an independent gain
+
+  Scenario: Check a marginal independent gain against a volatile reference
+    Given fresh readings can make an unusually quiet candidate appear to win
+    When the reference still varies substantially across both batches
+    Then a narrower candidate alone cannot justify lowering the reference guard
+    And the runner compares an exact range boundary without rounding away a gain
+    And a modest reduction in the spread of the candidate still requires a clear gain against that reference
+    And a run of favorable readings cannot conceal a large downside in one tail
+    And gains with comparable spread can still pass even if one independent reading is worse
+    And a noisy confirmation that only just meets the requested gain can block promotion
+    But a reproducible gain at the minimum with little variation is sufficient
+    And earlier independent labs retain their original rules on resume and recheck
+
+  Scenario: Compare an independent candidate across a change in variability
+    Given training and validation each supply three readings per program
+    When the two programs have nearly equal ranges a borderline gain can still be noise
+    Then a stable smaller range can support a gain without waiving the reference check
+    And a much wider candidate must cover its own variation
+    And for longer batches a modest gain must also improve the unfavorable tail
+    And strong training cannot hide an unstable candidate on the fresh batch
+    And the same rule applies to recheck without changing previous results
+
+  Scenario: More readings must corroborate an independent gain
+    Given an independent batch has a wide persistent spread in both programs
+    When more repetitions improve precision but the distributions still overlap heavily
+    Then the estimated uncertainty of the mean alone is insufficient for export
+    And a clear shift on both splits can pass without another evaluation
+    And all measurements still count toward the frozen budget
+
+  Scenario: Account for selecting the best of several noisy edits
+    Given a repeated experiment has tried several candidates
+    When the finalist obtains some barely positive paired gains
+    Then the single sealed comparison requires stronger evidence before promotion
+    And recheck applies the same selection rule
+    But existing experiments keep the rule and history with which they were started
+
   Scenario: Validate repeated measurements without tuning on the reserved split
-    Given repeated training produced a provisional winner
+    Given paired training produced a provisional winner
     When training closes with less than one batch remaining or reaches its target
     Then one sealed comparison pairs the original and export on matching fresh seeds
-    And a noisier comparison baseline can raise the required gain but cannot lower it
+    And variable gains must clear the noise threshold and cover paired variation on both splits or the widest baseline range on one
+    And a large drop in candidate variation preserves both original range thresholds
+    But one unusually large win cannot veto an otherwise unanimous gain that clears the original thresholds
     And reserved samples and traces stay out of the search and the decision ledger
     And recheck applies the same rule on training data only
+
+  Scenario: Recommend structurally independent scored inputs
+    Given a new optimization request needs a generated evaluator
+    When the prompt hook explains how to prepare the scored splits
+    Then it calls for variation in input structure beyond offsets and relabeling
+    And it asks for unintended duplicates to be checked before search
 
   Scenario: Reserve randomized cases until the search is sealed
     Given a generated judge needs fresh random cases for acceptance
@@ -184,6 +272,13 @@ Feature: Heuristic decision support
     Then the judge receives no reserved seed
     And only after sealing do the original and the staged export receive the same fresh seed
     And fixed project judges still work without using that seed
+
+  Scenario: Keep repeated regression fixtures out of measured averages
+    Given a judge copies the same fixed cases before appending split-specific inputs
+    When that mixed batch supplies the denominator of the reported average
+    Then setup fails before execution and explains how to separate the scored inputs
+    But independent unscored regression checks on both splits remain valid
+    And validation reports the actual length limit for an oversized protocol ID
 
   Scenario: Apply correctness checks on both splits even when traces are private
     Given a Python judge builds a guard from failures collected only on training data
@@ -201,6 +296,13 @@ Feature: Heuristic decision support
     And a comprehension over evidence collected only during training cannot authorize reuse
     And a training trace can reuse local names from the correctness comprehension
     But updates from inside a trace to an enclosing guard still count as writes
+
+  Scenario: Generate reserved inputs before scoring and checking the same batch
+    Given a judge replaces its training batch with generated cases only for holdout
+    When both the metric and correctness check iterate over the selected batch
+    Then the runner can promote a correct program and recheck it without rewriting memory
+    And failure on a generated case prevents export
+    But a helper that collects guard evidence on only one split still blocks setup
 
   Scenario: Respect withdrawn evidence before reusing a winner
     Given independent tests disproved an exported winner and its ledger evidence has been invalidated
@@ -265,6 +367,17 @@ Feature: Heuristic decision support
     And the reuse hint explains how to check Python code without writing bytecode in the project
     And a compatible result ends the request without starting a new experiment
     But another target or a request without reuse does not receive this fallback
+
+  Scenario: Recover only comparable repeated measurements
+    Given Evolve has opened a trial and reserved its batch
+    Then unfinished measurements stay outside recall
+    And a scalar Decide record cannot complete that trial
+    But quoting its evidence in a separate Decide plan does not transfer ownership
+    And replay requires a saved batch consistent with the committed decision
+    And pending batches from the first paired format resume without a second measurement
+    And equivalent numeric minimums share ranking history
+    When paired validation compares the finalist to the original
+    Then the finalist runs first so a first-batch penalty alone cannot earn a promotion
 
   Scenario: Learn from approved improvements and retain training failures
     Given a code experiment with a frozen evaluation protocol and measured training trials

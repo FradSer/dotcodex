@@ -224,7 +224,7 @@ def start(db, plan, row, now):
     return {"state": state, "replayed": False}
 
 
-def record(db, request, row, state, now, *, defer_keep=False):
+def record(db, request, row, state, now, *, defer_keep=False, repeats=None):
     identity = (state["space"], state["run"], request["step"])
     old = db.execute("SELECT observation FROM trials WHERE space=? AND run=? AND step=?", identity).fetchone()
     if old:
@@ -241,7 +241,7 @@ def record(db, request, row, state, now, *, defer_keep=False):
     if strategy != state["recommended"] and not request.get("override"):
         raise ValueError("Give an override reason to try a different strategy")
     plan = json.loads(row["plan"])
-    status, reasons, gain = policy.evaluate(plan, state["best"], request)
+    status, reasons, gain = policy.evaluate(plan, state["best"], request, repeats=repeats)
     event = {
         "input": request,
         "strategy": strategy,
@@ -255,6 +255,10 @@ def record(db, request, row, state, now, *, defer_keep=False):
         "recommendation": state["recommended"],
         "prediction": prediction,
     }
+    if repeats is not None:
+        event["effective_min_gain"] = float(repeats.minimum)
+        if repeats.support is not None:
+            event["support"] = repeats.support
     if "lesson" in request:
         event["lesson"] = request["lesson"]
     db.execute(
@@ -287,7 +291,9 @@ def finish(db, request, state, now):
     return {"state": state}
 
 
-def execute(name, request, path=DEFAULT_DB, clock=time.time, *, defer_keep=False, expected_baseline_evidence=None):
+def execute(
+    name, request, path=DEFAULT_DB, clock=time.time, *, defer_keep=False, expected_baseline_evidence=None, repeats=None
+):
     check_request(name, request)
     with connection(path, name not in READ_ONLY) as db:
         now = clock()
@@ -299,7 +305,11 @@ def execute(name, request, path=DEFAULT_DB, clock=time.time, *, defer_keep=False
             return score(db, request, now)
         row = lookup(db, (request["space"], request["run"]))
         if name == "start":
-            return start(db, request, row, now)
+            opened = start(db, request, row, now)
+            if defer_keep and opened["state"]["status"] == "active":
+                # Reserve the row before launching the judge, including on legacy retries.
+                save(db, opened["state"], now, exclusion=PENDING_HOLDOUT)
+            return opened
         if row is None:
             raise ValueError("Unknown run in this space")
         if (
@@ -311,13 +321,22 @@ def execute(name, request, path=DEFAULT_DB, clock=time.time, *, defer_keep=False
             return details(db, row)
         state = json.loads(row["state"])
         if name == "record":
-            return record(db, request, row, state, now, defer_keep=defer_keep)
+            if row["excluded"] == PENDING_HOLDOUT and (not defer_keep or expected_baseline_evidence is None):
+                raise ValueError("Resume this trial through Evolve to record its measurements.")
+            return record(db, request, row, state, now, defer_keep=defer_keep, repeats=repeats)
         return finish(db, request, state, now)
 
 
 def training_evidence(parent, candidate, lab_id=None):
     evidence = f"parent={parent} candidate={candidate}"
     return evidence if lab_id is None else f"{evidence} lab={lab_id}"
+
+
+def training_protocol(path: Path, identity: dict) -> str | None:
+    """Look up a pending trial's frozen protocol. Start still checks its entire plan."""
+    with connection(path, False) as db:
+        row = lookup(db, (identity["space"], identity["run"]))
+        return json.loads(row["plan"])["protocol"] if row else None
 
 
 def training_invalidated(path: Path, trial: dict) -> bool:

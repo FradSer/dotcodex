@@ -1,6 +1,7 @@
 """Bounded, single-file program search. Only the explicit CLI runs a trusted judge."""
 
 import argparse
+import ast
 import fcntl
 import hashlib
 import json
@@ -9,16 +10,18 @@ import re
 import secrets
 import sqlite3
 import subprocess
+import symtable
 import sys
 from decimal import Decimal
 from pathlib import Path
 from statistics import median
 from tempfile import NamedTemporaryFile, TemporaryDirectory
+from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "decide/scripts"))
 import policy
-from contract import OPTION, PLAN, RUN, TOOLS, array, number, obj, string, validate
+from contract import OPTION, PLAN, RUN, TOOLS, array, choice, number, obj, string, validate
 from judge_guard import check_judge
 from memory import (
     DEFAULT_DB,
@@ -28,9 +31,18 @@ from memory import (
     set_training_visibility,
     training_evidence,
     training_invalidated,
+    training_protocol,
 )
 
 START = TOOLS["start"][1]["properties"]
+PREVIOUS_PAIRED_RULE = "median-paired-v2"
+PAIRED_RULE = "median-paired-v3"
+INDEPENDENT_RULE = "median-independent-v1"
+DISPERSION_RULE = "median-independent-v2"
+CONFIRMATION_RULE = "median-independent-v3"
+BALANCED_RULE = "median-independent-v4"
+TAIL_RULE = "median-independent-v5"
+INDEPENDENT_RULES = (INDEPENDENT_RULE, DISPERSION_RULE, CONFIRMATION_RULE, BALANCED_RULE, TAIL_RULE)
 SPEC = obj(
     {
         **{k: v for k, v in PLAN.items() if k not in ("options", "limit", "weights")},
@@ -38,6 +50,7 @@ SPEC = obj(
         "target": START["target"],
         "max_trials": START["max_trials"],
         "repeats": {"type": "integer", "minimum": 1, "maximum": 31},
+        "sampling": choice("paired", "independent"),
         "timeout": {"type": "integer", "minimum": 1, "maximum": 3600},
     },
     *RUN,
@@ -88,6 +101,12 @@ def path_hash(lab):
 
 
 def verify(lab, state):
+    if "measurement_rule" in state and state["measurement_rule"] not in (
+        PREVIOUS_PAIRED_RULE,
+        PAIRED_RULE,
+        *INDEPENDENT_RULES,
+    ):
+        raise ValueError("Unknown repeated measurement rule. Use the original runner.")
     if "lab" in state and state["lab"] != path_hash(lab):
         raise ValueError("Use the original lab directory for this experiment.")
     if digest(lab / "judge.py") != state["judge"] or digest(lab / "spec.json") != state["spec"]:
@@ -170,6 +189,196 @@ def noise_floor(minimum: float, baseline: dict) -> float:
     return max(minimum, float(spread))
 
 
+class PairedBatch(NamedTuple):
+    reference: Decimal
+    shared: Decimal
+    changes: list[Decimal]
+
+    @property
+    def floor(self) -> Decimal:
+        # Variation beyond the reference range earns no additional credit.
+        return self.reference - self.shared / 2
+
+    @property
+    def variation(self) -> Decimal:
+        return max(self.changes) - min(self.changes)
+
+
+def paired_batch(before: dict, after: dict, sign: int) -> PairedBatch:
+    a = [Decimal(str(v)) for v in before["samples"]]
+    b = [Decimal(str(v)) for v in after["samples"]]
+    changes = [sign * (y - x) for x, y in zip(a, b, strict=True)]
+    reference = max(a) - min(a)
+    return PairedBatch(reference, min(reference, max(b) - min(b)), changes)
+
+
+def independent_values(batch: dict) -> list[Decimal]:
+    """Use a canonical order for exchangeable readings."""
+    return sorted(Decimal(str(v)) for v in batch["samples"])
+
+
+def mean_variance(values: list[Decimal]) -> Decimal:
+    """Estimate the variance of a sample mean."""
+    n = len(values)
+    center = sum(values) / n
+    return sum((v - center) ** 2 for v in values) / (n * (n - 1))
+
+
+def independent_range_floor(rule: str, a: list[Decimal], b: list[Decimal], selected: bool) -> Decimal:
+    """Preserve the dispersion check for longer batches and the earlier comparison rules."""
+    n = len(a) // 2
+    reference_span, candidate_span = max(a) - min(a), max(b) - min(b)
+    if rule == CONFIRMATION_RULE and n == 3:
+        # When the candidate is unusually quiet, retain more of the
+        # reference range. A wide candidate must cover its own noise.
+        width = max(reference_span - Decimal("0.275") * candidate_span, Decimal("0.56") * candidate_span)
+    else:
+        width = max(Decimal("0.75") * reference_span, Decimal("0.55") * candidate_span)
+    cutoff = width * (Decimal(3) / n).sqrt()
+    if rule != INDEPENDENT_RULE and n >= 5:
+        # Extra repetitions improve the precision of a mean. They do not
+        # reduce the dispersion of an individual workload. For m readings,
+        # (m - 1) * mean_variance is their population variance.
+        ref = (len(a) - 1) * mean_variance(a)
+        trial = (len(b) - 1) * mean_variance(b)
+        # New labs check the adverse end of the candidate directly. Earlier
+        # labs used a larger joint multiplier without that separate veto.
+        weight = Decimal("1.5" if rule == TAIL_RULE else "1.6")
+        cutoff = max(cutoff, Decimal("2.5") * ref.sqrt(), weight * (ref + trial).sqrt())
+    if selected:
+        cutoff *= Decimal("1.1")
+    return cutoff
+
+
+def small_batch_floor(rule: str, a: list[Decimal], b: list[Decimal], sign: int, selected: bool) -> Decimal:
+    """A veto for the six readings per program in a three-repeat comparison."""
+    low, high = min(b), max(b)
+    reference, candidate = max(a) - min(a), high - low
+    # A quieter candidate still needs to clear most of the reference range.
+    # As its range grows, shift the guard toward its own dispersion.
+    excess = max(Decimal(0), candidate - reference)
+    # Work in thirds so a recurring range discount cannot tip an exact tie.
+    if rule == TAIL_RULE:
+        # Comparable ranges need more evidence than a consistently quieter
+        # candidate. Limit credit for baseline variability as the candidate
+        # grows noisier, including when the baseline is perfectly stable.
+        shared = min(reference, candidate)
+        middle = reference / 2 + Decimal("0.375") * shared - Decimal("1.25") * excess
+        wide = Decimal("0.6") * (candidate - reference / 4)
+    else:
+        middle = Decimal("0.8") * reference - Decimal("0.75") * excess
+        wide = Decimal("0.52") * candidate
+    scaled_width = max(3 * reference - candidate, 3 * middle, 3 * wide)
+    if selected:
+        scaled_width *= Decimal("1.2")
+    # Weight the candidate mean three parts and each endpoint one part.
+    # Express this as a correction to the floor so the reported gain stays
+    # the actual mean difference. Divide once to preserve exact boundaries.
+    n = len(b)
+    correction = sign * (2 * sum(b) - n * (low + high))
+    return (5 * n * scaled_width + 3 * correction) / (15 * n)
+
+
+def independent_gate(
+    state: dict, before: dict, after: dict, sign: int, requested: Decimal, validation: bool
+) -> policy.RepeatGate:
+    """Independent repetitions have no meaningful per-index differences."""
+    reference, candidate = independent_values(before), independent_values(after)
+    # Subtract equal-size totals before rounding a potentially recurring mean.
+    n = len(reference)
+    gain = sign * (sum(candidate) - sum(reference)) / n
+    left = mean_variance(reference)
+    right = mean_variance(candidate)
+    error = (left + right).sqrt()
+    minimum = max(requested, error / 2)
+    # The median guards against a lucky tail. Require the average to agree,
+    # with stronger evidence from the fresh reference after selection.
+    floor = max(requested, error)
+    rule = state["measurement_rule"]
+    if validation:
+        floor = max(floor, 3 * left.sqrt())
+        if rule in (CONFIRMATION_RULE, BALANCED_RULE, TAIL_RULE):
+            # A gain exactly at the user's minimum can pass when the error
+            # is small relative to it. Avoid counting it as a noise margin too.
+            floor = max(floor, error + requested / 2)
+        if rule == TAIL_RULE and n >= 5:
+            # A quiet training batch must not dilute new candidate noise.
+            floor = max(floor, Decimal("1.5") * ((n - 1) * right).sqrt())
+    confirmed = gain > 0 and gain >= floor
+    support: dict[str, float | bool] = {"mean_gain": float(gain), "mean_floor": float(floor)}
+    if validation:
+        original, selected = state["baseline"], state["best"]
+        training = independent_gate(state, original, selected, sign, requested, False)
+        trained = sign * (Decimal(str(selected["value"])) - Decimal(str(original["value"])))
+        confirmed = confirmed and training.consistent and trained > 0 and trained >= training.minimum
+
+        # Only use the combined readings to veto. Two individually quiet
+        # batches can still conceal a shift or a highly variable candidate.
+        a = independent_values(original) + reference
+        b = independent_values(selected) + candidate
+        combined = sign * (sum(b) - sum(a)) / (2 * n)
+        multiple = len(state["trials"]) > 1
+        if n == 3 and rule in (BALANCED_RULE, TAIL_RULE):
+            cutoff = small_batch_floor(rule, a, b, sign, multiple)
+        else:
+            cutoff = independent_range_floor(rule, a, b, multiple)
+            if rule == TAIL_RULE:
+                # Compare the two worst readings without pairing their positions.
+                # Record the verdict only, never an individual reserved reading.
+                worst = min if sign == 1 else max
+                tail_passed = sign * (worst(b) - worst(a)) >= (max(b) - min(b)) / 8
+                support["tail_passed"] = tail_passed
+                confirmed = confirmed and tail_passed
+        support.update(combined_gain=float(combined), combined_floor=float(cutoff))
+        confirmed = confirmed and combined >= cutoff
+    return policy.RepeatGate(minimum, confirmed, support)
+
+
+def repeat_gate(spec: dict, state: dict, before: dict, after: dict, *, validation: bool = False) -> policy.RepeatGate:
+    """Apply the rule frozen at setup before removing the reserved samples."""
+    sign = 1 if spec["direction"] == "max" else -1
+    requested = Decimal(str(spec.get("min_gain", 0)))
+    if state["measurement_rule"] in INDEPENDENT_RULES:
+        return independent_gate(state, before, after, sign, requested, validation)
+    batch = paired_batch(before, after, sign)
+    changes = batch.changes
+    confirmed = True
+    full = Decimal(str(state["effective_min_gain"]))
+    floor = max(batch.floor, full / 2)
+    if validation:
+        # The finalist may be several edits away from the original program.
+        original, selected = state["baseline"], state["best"]
+        training = paired_batch(original, selected, sign)
+        changes = training.changes + changes
+        floor = max(floor, training.floor)
+        full = max(training.reference, batch.reference)
+        gain = sign * (Decimal(str(selected["value"])) - Decimal(str(original["value"])))
+        # Extra variation in one split cannot make up for missing variation in
+        # the other. Discount the full ranges only with enough shared spread.
+        quieter = 4 * (training.shared + batch.shared) < 3 * (training.reference + batch.reference)
+        confirmed = gain >= training.floor and (not quieter or gain >= training.reference)
+        # Both gains must cover their own paired variation or one must cover
+        # the widest baseline range.
+        if quieter or (gain < full and gain < training.variation):
+            floor = max(floor, full)
+        elif gain < full:
+            floor = max(floor, min(full, batch.variation))
+    # Stable paired changes cancel case variation. Check the entire set of
+    # gains again at validation, including the training pairs.
+    weakest = min(changes)
+    margin = 4 * (max(changes) - weakest)
+    if weakest <= 0:
+        return policy.RepeatGate(max(requested, full), False)
+    if weakest >= margin:
+        floor = min(floor, margin)
+        confirmed = True
+    if validation and state["measurement_rule"] == PAIRED_RULE and len(state["trials"]) > 1:
+        # Selecting among several candidates makes a marginal win less convincing.
+        fresh = sign * (Decimal(str(after["value"])) - Decimal(str(before["value"])))
+        confirmed = confirmed and 2 * min(training.changes) >= gain and 2 * min(batch.changes) >= fresh
+    return policy.RepeatGate(max(requested, floor), confirmed)
+
+
 def assignment() -> dict | None:
     session = os.environ.get("CODEX_THREAD_ID")
     if session and (marker := active_experiment(session)).is_file():
@@ -199,9 +408,69 @@ def assigned_lab() -> Path:
     return lab
 
 
+def measurement_rule(spec: dict) -> str:
+    """Fix the comparison design before evaluating either program."""
+    if spec.get("sampling") != "independent":
+        return PAIRED_RULE
+    return TAIL_RULE
+
+
+def reads_stdin(expr: ast.expr) -> bool:
+    """Check eager call arguments only, skipping nested scopes and conditional expressions."""
+    if isinstance(expr, ast.Attribute):
+        return (expr.attr == "stdin" and isinstance(expr.value, ast.Name) and expr.value.id == "sys") or reads_stdin(
+            expr.value
+        )
+    if isinstance(expr, ast.Call):
+        return (
+            reads_stdin(expr.func)
+            or any(reads_stdin(arg) for arg in expr.args)
+            or any(reads_stdin(k.value) for k in expr.keywords)
+        )
+    return False
+
+
+def check_proposer(source: bytes) -> None:
+    """Catch an invalid entry point before freezing the lab, without executing the generator."""
+    try:
+        compile(source, "propose.py", "exec")
+        table = symtable.symtable(source, "propose.py", "exec")
+        if "sys" not in table.get_identifiers():
+            return
+        symbol = table.lookup("sys")
+        if symbol.is_imported() or symbol.is_assigned() or not symbol.is_referenced():
+            return
+        tree = ast.parse(source, filename="propose.py")
+        # Dynamic bindings are inconclusive. Leave those to normal execution.
+        if any(isinstance(node, ast.alias) and node.name == "*" for node in ast.walk(tree)):
+            return
+        if {"globals", "exec", "locals", "vars"}.intersection(table.get_identifiers()):
+            return
+        for node in tree.body:
+            statements = [node]
+            if isinstance(node, ast.If) and ast.unparse(node.test) == "__name__ == '__main__'":
+                statements = node.body
+            for item in statements:
+                if isinstance(item, (ast.Expr, ast.Assign)) and reads_stdin(item.value):
+                    raise ValueError("Unbound sys.stdin in propose.py. Add import sys and retry setup in the same lab.")
+    except (SyntaxError, RecursionError) as exc:
+        raise ValueError("Check propose.py syntax and retry setup in the same lab.") from exc
+
+
+def check_requested_source(record: dict | None, path: Path, fingerprint: str) -> None:
+    """Keep a named target usable for strict recheck in subsequent sessions."""
+    if record and record.get("source") and record["source"] != [path.suffix, fingerprint]:
+        raise ValueError(
+            "Different baseline. Use the original project file with its exact bytes and extension. "
+            "Keep demonstrations separate. Never substitute an archived copy after the source changes."
+        )
+
+
 def initialize(args):
     lab = args.lab
     record = assignment()
+    if args.assigned and record is None:
+        raise ValueError("No active assignment.")
     if record and record.get("lab") != path_hash(lab):
         raise ValueError(
             "Use only the assigned lab for this request. Run --assigned from the original project directory."
@@ -212,6 +481,8 @@ def initialize(args):
     spec = json.loads(raw)
     validate(SPEC, spec)
     repeats = spec.get("repeats", 1)
+    if "sampling" in spec and repeats == 1:
+        raise ValueError("sampling requires at least three repeats")
     if repeats % 2 == 0 or repeats > spec["max_trials"]:
         raise ValueError("repeats must be odd and fit within max_trials")
     if len(spec["run"]) > 76:
@@ -232,7 +503,9 @@ def initialize(args):
     check_judge(contents["judge.py"])
     if args.action == "auto":
         contents["propose.py"] = args.proposer.read_bytes()
+        check_proposer(contents["propose.py"])
     fingerprints = {name: hashlib.sha256(data).hexdigest() for name, data in contents.items()}
+    check_requested_source(record, args.source, fingerprints["baseline" + args.source.suffix])
     state = {"spec": fingerprints["spec.json"], "judge": fingerprints["judge.py"], "db": str(args.db), "trials": []}
     if submitted != raw:
         state["submitted_spec"] = hashlib.sha256(submitted).hexdigest()
@@ -250,7 +523,10 @@ def initialize(args):
         state.update(baseline=result, best=result)
         if repeats > 1:
             state["budget"] = {"limit": spec["max_trials"], "repeats": repeats, "charged": 0}
-            state["effective_min_gain"] = noise_floor(spec.get("min_gain", 0), result)
+            rule = measurement_rule(spec)
+            minimum = spec.get("min_gain", 0)
+            state["measurement_rule"] = rule
+            state["effective_min_gain"] = minimum if rule in INDEPENDENT_RULES else noise_floor(minimum, result)
             validate(PLAN["min_gain"], state["effective_min_gain"], "baseline noise floor")
         verify(stage, state)
         state.update(
@@ -265,14 +541,57 @@ def initialize(args):
     return state
 
 
-def training_plan(spec, state, options):
+def training_plan(spec, state, options, *, numeric_floor=False):
     # Preserve existing single-measurement cohorts exactly.
     protocol = [spec["protocol"], state["judge"], spec["timeout"]]
     plan = {k: v for k, v in spec.items() if k in PLAN}
     if spec.get("repeats", 1) > 1:
-        protocol.extend(["median-range-v1", spec["repeats"]])
-        plan["min_gain"] = state["effective_min_gain"]
+        if "measurement_rule" in state:
+            floor = state["effective_min_gain"]
+            protocol.extend(
+                [state["measurement_rule"], spec["repeats"], floor if numeric_floor else policy.numeric_key(floor)]
+            )
+        else:
+            protocol.extend(["median-range-v1", spec["repeats"]])
+            plan["min_gain"] = state["effective_min_gain"]
     return {**plan, "protocol": hashlib.sha256(encode(protocol).encode()).hexdigest(), "options": options}
+
+
+def trial_evidence(state: dict, fingerprint: str) -> str:
+    evidence = f"train sha256={fingerprint}"
+    if "measurement_rule" in state:
+        # A scalar median alone cannot identify the original ordering or paired decision.
+        feedback = state["pending"].get("feedback", {})
+        evidence += " batch=" + hashlib.sha256(encode(feedback).encode()).hexdigest()
+    return evidence
+
+
+def training_gate(spec: dict, state: dict, result: dict) -> policy.RepeatGate | None:
+    if "measurement_rule" in state and "error" not in result and all(result["checks"].values()):
+        return repeat_gate(spec, state, state["best"], result)
+    return None
+
+
+def matches_early_batch(spec: dict, state: dict, event: dict, feedback: dict, fingerprint: str) -> bool:
+    """The first paired format had no digest. Recompute its decision from local readings."""
+    if event["evidence"] != f"train sha256={fingerprint}":
+        return False
+    request = event["input"]
+    if "error" in feedback:
+        return event["status"] == "inconclusive" and request.get("lesson") == feedback["error"]
+    samples = feedback.get("samples", [])
+    if not isinstance(samples, list) or len(samples) != spec["repeats"] or feedback.get("measurements") != len(samples):
+        return False
+    if median(samples) != feedback.get("value") or any(feedback.get(k) != request.get(k) for k in ("value", "checks")):
+        return False
+    gate = training_gate(spec, state, feedback)
+    status, reasons, _ = policy.evaluate(spec, state["best"]["value"], request, repeats=gate)
+    threshold = float(gate.minimum) if gate else None
+    return (
+        status == event["status"]
+        and set(reasons) == set(event["reasons"])
+        and threshold == event.get("effective_min_gain")
+    )
 
 
 def remaining(spec: dict, state: dict) -> int:
@@ -326,7 +645,14 @@ def trial(args, spec, state, option, code):
         "baseline": best["value"],
         "baseline_evidence": evidence,
     }
-    opened = execute("start", plan, args.db)
+    early_batch = False
+    if pending is not None and state.get("measurement_rule") == PREVIOUS_PAIRED_RULE:
+        # Only retry a numeric-floor plan if this exact ledger row already used it.
+        old_protocol = training_plan(spec, state, [option], numeric_floor=True)["protocol"]
+        if training_protocol(args.db, identity) == old_protocol:
+            plan["protocol"] = old_protocol
+            early_batch = True
+    opened = execute("start", plan, args.db, defer_keep=True)
     feedback = state.get("pending", {}).get("feedback", {})
     if opened["replayed"] and opened["state"]["status"] != "active":
         # SQLite may have committed just before the process stopped. Recover only
@@ -334,6 +660,10 @@ def trial(args, spec, state, option, code):
         if opened["state"]["status"] != "budget_spent":
             raise ValueError("Run ID already used. Inspect the run with resume.")
         event = execute("resume", identity, args.db, expected_baseline_evidence=evidence)["trials"][0]
+        if "measurement_rule" in state:
+            matches = bool(feedback) and event["evidence"] == trial_evidence(state, fingerprint)
+            if not matches and not (early_batch and matches_early_batch(spec, state, event, feedback, fingerprint)):
+                raise ValueError("Restore the matching training checkpoint before resuming this lab.")
         result = {"file": source.name, "sha256": fingerprint}
         result.update({k: v for k, v in event["input"].items() if k in ("value", "checks")})
         result.update({k: v for k, v in feedback.items() if k in ("trace", "error", "measurements", "samples")})
@@ -351,7 +681,7 @@ def trial(args, spec, state, option, code):
             "step": 1,
             "strategy": option["id"],
             "source": "measurement",
-            "evidence": f"train sha256={fingerprint}",
+            "evidence": trial_evidence(state, fingerprint),
         }
         if "error" in result:
             request.update(outcome="inconclusive", lesson=result["error"])
@@ -362,7 +692,14 @@ def trial(args, spec, state, option, code):
                 checks=result["checks"],
                 lesson=f"Training {best['value']} -> {result['value']}. {option['plan']}"[:240],
             )
-        event = execute("record", request, args.db, defer_keep=True, expected_baseline_evidence=evidence)["trial"]
+        gate = training_gate(spec, state, result)
+        recorded = execute(
+            "record", request, args.db, defer_keep=True, expected_baseline_evidence=evidence, repeats=gate
+        )
+        event = recorded["trial"]
+    for field in ("effective_min_gain", "support"):
+        if field in event:
+            result[field] = event[field]
     state.pop("pending", None)
     state["trials"].append(
         {
@@ -410,6 +747,8 @@ def propose(args, spec, state):
     }
     if repeats > 1:
         context.update(repeats=repeats, effective_min_gain=state["effective_min_gain"])
+        if "measurement_rule" in state:
+            context.update(measurement_rule=state["measurement_rule"], min_gain=spec.get("min_gain", 0))
     try:
         reply = subprocess.run(
             [sys.executable, "-I", "-B", str(lab / "propose.py")],
@@ -464,10 +803,23 @@ def compare(lab, spec, state, winner, split):
     # Draw only after sealing. Both programs face the same fresh randomized cases.
     repeats = spec.get("repeats", 1)
     seeds = [str(secrets.randbits(64)) for _ in range(repeats)] if split == "holdout" else None
-    before = measure(lab, spec, lab / state["baseline"]["file"], split, seeds)
-    after = measure(lab, spec, winner, split, seeds)
+    baseline = lab / state["baseline"]["file"]
+    if "measurement_rule" in state:
+        # Reverse the training order so a first-batch penalty cannot favor the same program twice.
+        after = measure(lab, spec, winner, split, seeds)
+        before = measure(lab, spec, baseline, split, seeds)
+    else:
+        before = measure(lab, spec, baseline, split, seeds)
+        after = measure(lab, spec, winner, split, seeds)
     result = {"baseline": before, "candidate": after}
-    if repeats > 1 and "error" not in before:
+    gate = None
+    if "measurement_rule" in state:
+        if all("error" not in item and all(item["checks"].values()) for item in (before, after)):
+            gate = repeat_gate(spec, state, before, after, validation=True)
+            result["effective_min_gain"] = float(gate.minimum)
+            if gate.support is not None:
+                result["support"] = gate.support
+    elif repeats > 1 and "error" not in before:
         floor = noise_floor(state["effective_min_gain"], before)
         spec = {**spec, "min_gain": floor}
         result["effective_min_gain"] = floor
@@ -480,7 +832,7 @@ def compare(lab, spec, state, winner, split):
         raise ValueError("Winner changed during validation.")
     if "error" in before or "error" in after or not all(before["checks"].values()):
         return False, result
-    status, reasons, _ = policy.evaluate(spec, before["value"], {**after, "outcome": "measured"})
+    status, reasons, _ = policy.evaluate(spec, before["value"], {**after, "outcome": "measured"}, repeats=gate)
     return status == "keep", {**result, "reasons": reasons}
 
 
@@ -566,6 +918,16 @@ def main():
         if str(args.db) != state["db"]:
             raise ValueError("Resume with the original --db path")
         spec = json.loads((args.lab / "spec.json").read_bytes())
+        rule = state.get("measurement_rule")
+        # Unmarked specs predate independent sampling and may still use v1 or v2.
+        if "sampling" in spec or rule in INDEPENDENT_RULES:
+            previous = spec.get("sampling") == "independent" and (
+                rule in (INDEPENDENT_RULE, CONFIRMATION_RULE)
+                or (rule == DISPERSION_RULE and spec["repeats"] >= 5)
+                or (rule == BALANCED_RULE and spec["repeats"] == 3)
+            )
+            if not previous and rule != measurement_rule(spec):
+                raise ValueError("Checkpoint does not match the frozen sampling method.")
         if args.action == "auto":
             if args.spec is not None:
                 for path, field in ((args.spec, "spec"), (args.judge, "judge"), (args.proposer, "proposer")):
@@ -580,6 +942,7 @@ def main():
             if state["status"] != "promoted":
                 raise ValueError("No verified export to recheck.")
             check_baseline(args.source, state)
+            check_requested_source(assignment(), args.source, state["baseline"]["sha256"])
             if any(
                 step["file"] == state["best"]["file"] and training_invalidated(args.db, step)
                 for step in state["trials"]

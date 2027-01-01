@@ -171,7 +171,7 @@ def recall(root, prompt, files, active):
     context = (
         "Heuristic Observe is passive. Continue ordinary development. If testing is allowed, run one suite per command, "
         "separate it from edits and cleanup, and keep its full summary. After the final edit, retry prior checks "
-        "with the same selectors or show every test name in a complete verbose run. "
+        "with the same selectors. Use complete verbose output to show which tests ran. A count alone cannot establish coverage. "
         "Stop saves project evidence automatically. Never call Heuristic tools (including start, record or finish), "
         "write memory, score the work, read plugin code or run an experiment for this observation. "
     )
@@ -439,15 +439,25 @@ def was_rejected(payload: dict, position: list) -> bool:
     return False
 
 
-def retry_hint(active: dict, hints: list[str], *, stale: bool = False) -> None:
-    if not active.get("retry_hint"):
-        active["retry_hint"] = True
+def retry_hint(active: dict, hints: list[str], *, stale: list[str] | None = None) -> None:
+    # A clean retry can reveal a separate coverage gap. Explain that gap once,
+    # even if the earlier ambiguous summary already prompted a rerun.
+    if active.get("retry_hint") and (not stale or active.get("coverage_hint")):
+        return
+    active["retry_hint"] = True
+    if stale:
+        active["coverage_hint"] = True
+        # Discovery can only supersede a subset that named its tests or
+        # identified a module that failed to load.
+        named = active.get("passed_tests", {}).keys() | active.get("unloaded", {}).keys()
+        option = ", or run verbose discovery showing all test names without filters" if named.issuperset(stale) else ""
         hints.append(
             "Discovery passed but an earlier unittest check is stale. If allowed and within budget, rerun that "
-            "check once with the same selectors, or run verbose discovery showing all test names without filters. "
-            "Do not infer coverage from the test count."
-            if stale
-            else "This output cannot verify the final files. If testing is allowed and within budget, "
+            f"check once with the same selectors{option}. Do not infer coverage from the test count."
+        )
+    else:
+        hints.append(
+            "This output cannot verify the final files. If testing is allowed and within budget, "
             "rerun the same suite once in a separate command after edits, without filters or cleanup. "
             "Keep the full summary. Do not repeat an already verified run."
         )
@@ -572,11 +582,14 @@ def tested(payload, root, active, hints: list[str]):
     active.get("unloaded", {}).pop(scope, None)
     if runner == "unittest" and passed and tested and state == "passed":
         covered_tests(active, cwd, scope, output, int(passed[1]))
-        if scope == scope_key(cwd, runner, ["discover"]) and any(
-            other != scope and name == runner and checked != tested
-            for other, (name, _, checked) in active["checks"].items()
-        ):
-            retry_hint(active, hints, stale=True)
+        if scope == scope_key(cwd, runner, ["discover"]):
+            stale = [
+                other
+                for other, (name, _, checked) in active["checks"].items()
+                if other != scope and name == runner and checked != tested
+            ]
+            if stale:
+                retry_hint(active, hints, stale=stale)
         if (
             active.get("discovery")
             and not active.get("reminded")

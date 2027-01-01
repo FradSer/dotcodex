@@ -125,12 +125,73 @@ class HeuristicHooks(unittest.TestCase):
         self.send("UserPromptSubmit", prompt="自动优化排序函数")
         self.assertEqual({}, self.send("Stop", last_assistant_message="Heuristic paused — missing fixture"))
 
+    def test_score_setup_requires_separate_scored_inputs(self):
+        result = self.send("UserPromptSubmit", prompt="Automatically optimize the parser and stop after three trials.")
+        context = result["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("disjoint", context)
+        self.assertIn("unscored", context)
+        self.assertIn("structure", context)
+        self.assertIn("offset", context)
+        self.assertIn("duplicates", context)
+
     def test_automated_budget_includes_correctness_probes_before_setup(self):
         context = self.send("UserPromptSubmit", prompt="请自动优化这个程序，最多三轮。")["hookSpecificOutput"][
             "additionalContext"
         ]
         self.assertIn("repeated events", context)
         self.assertIn("correctness", context)
+
+    def test_evolve_keeps_measurements_in_the_foreground(self):
+        self.send("UserPromptSubmit", prompt="自动优化 lookup.py 中的 first_index")
+        for command in (
+            "python3 evolve.py --assigned auto spec.json lookup.py judge.py propose.py > results 2>&1 &",
+            'cd work && python3 -B "$R" --lab "$LAB" trial option.json edit.py & sleep 2',
+            'python3 "$runner" --lab original --db state.db finalize&',
+            'python3 -B "/a b/evolve.py" --assigned auto &',
+            'RUNNER=evolve.py; python3 "$RUNNER" --lab "a b" auto 2>err &',
+            'nohup python3 -B "$RUNNER" --assigned auto >out 2>&1 &',
+            'R=path/evolve.py; nohup sh -c "python3 -B $R $LOC auto spec base judge propose; echo done" '
+            ">/dev/null 2>&1 &\nsleep 20",
+        ):
+            with self.subTest(command=command):
+                result = self.send("PreToolUse", tool_name="Bash", tool_input={"command": command})
+                gate = result.get("hookSpecificOutput", {})
+                self.assertEqual(gate.get("permissionDecision"), "deny")
+                self.assertIn("foreground", gate["permissionDecisionReason"])
+                self.assertIn("holdout", gate["permissionDecisionReason"])
+
+    def test_evolve_allows_foreground_and_unrelated_shell_work(self):
+        def run(command):
+            return self.send("PreToolUse", tool_name="Bash", tool_input={"command": command})
+
+        background = "python3 evolve.py --assigned auto &"
+        self.assertEqual(run(background), {})
+        self.send("UserPromptSubmit", prompt="自动优化 lookup.py 中的 first_index")
+        for cmd in (
+            "python3 evolve.py --assigned auto >output 2>&1 && echo done",
+            'cd work && python3 "$R" --lab "$LAB" auto spec source judge propose &>log',
+            'python3 evolve.py --assigned auto "a & b" src judge propose # &',
+            "cat > example.sh <<'SH'\npython3 evolve.py --assigned auto &\nSH",
+            "echo 'python3 evolve.py --assigned auto &'",
+            "python3 evolve.py --lab '&' auto",
+            "python3 evolve.py --assigned auto '&' src judge propose",
+            "printf '%s' 'python3 evolve.py --assigned auto' &",
+            "python3 -c 'print(\"evolve.py --assigned auto\")' &",
+            "python3 evolve.py --assigned auto && python3 log.py &>file",
+            "python3 evolve.py --lab original status; sleep 5 &",
+            "python3 evolve.py --assigned auto; echo done &",
+            "nohup python3 run_queue.py --mode auto >/dev/null 2>&1 &",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(run(cmd), {})
+        self.send("Stop")
+        self.send("UserPromptSubmit", prompt="给阅读库增加按作者统计已发表文章数的功能，补测试。")
+        self.assertEqual(run(background), {})
+
+    def test_evolve_mentions_the_lifetime_of_the_sealed_comparison(self):
+        ctx = self.send("UserPromptSubmit", prompt="请自动优化这个程序")["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("foreground", ctx)
+        self.assertIn("foreground", (PLUGIN / "skills/evolve/SKILL.md").read_text())
 
     def test_prevent_unmeasured_candidate_execution_during_search(self):
         def check(command):
@@ -241,6 +302,89 @@ class HeuristicHooks(unittest.TestCase):
             text=True,
             timeout=8,
         )
+
+    def test_named_source_binds_new_labs_before_measurement_and_recheck(self):
+        example = PLUGIN / "examples/intercept"
+        source = self.root / "src/aim.py"
+        source.parent.mkdir()
+        source.write_bytes((example / "baseline.py").read_bytes())
+        spec = self.root / "request.json"
+        spec.write_text(json.dumps({**json.loads((example / "spec.json").read_bytes()), "run": "assigned"}))
+        prompt = "请帮我自动优化 `src/aim.py` 中的 `predict` 函数。保留原件，交付独立程序。有通过验收的版本就复用。"
+
+        def request(thread):
+            self.event.update(session_id=thread)
+            hint = self.send("UserPromptSubmit", prompt=prompt)["hookSpecificOutput"]["additionalContext"]
+            self.send("PreToolUse", tool_name="Bash", tool_use_id="command", tool_input={"command": "python3 runner"})
+            return self.root / re.search(r"\.heuristic/runs/[a-f0-9]{24}", hint)[0]
+
+        lab = request("first")
+        judge = self.root / "judge.py"
+        judge.write_text("open('meter-ran', 'a').close()\n" + (example / "judge.py").read_text())
+        wrapped = self.root / "demo.py"
+        wrapped.write_bytes(source.read_bytes() + b"\nif __name__ == '__main__': print(predict(1, 0, 0, 2))\n")
+        different = self.root / "demo.txt"
+        different.write_bytes(source.read_bytes())
+        for export in (wrapped, different):
+            for action in ("init", "auto"):
+                with self.subTest(export=export.name, action=action):
+                    setup = [action, spec, export, judge]
+                    if action == "auto":
+                        setup.append(example / "propose.py")
+                    opts = {"call": "command"} if action == "init" else {"cwd": source.parent, "lab": lab}
+                    rejected = self.assignment_cli(*setup, **opts)
+                    self.assertNotEqual(rejected.returncode, 0)
+                    self.assertIn("original project file", rejected.stderr)
+                    self.assertFalse(lab.exists())
+                    self.assertFalse(self.db.exists())
+                    self.assertFalse(list(self.root.rglob("meter-ran")))
+        result = self.assignment_cli(
+            "auto", spec, example / "baseline.py", example / "judge.py", example / "propose.py", call="command"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["status"], "promoted")
+        self.assertEqual((lab / "baseline.py").read_bytes(), source.read_bytes())
+        self.send("Stop")
+        before = self.db.read_bytes()
+        request("unchanged")
+        self.assertTrue(json.loads(self.assignment_cli("recheck", source, lab=lab).stdout)["reusable"])
+        self.send("Stop")
+        source.write_bytes(wrapped.read_bytes())
+        request("changed")
+        for path in (source, lab / "baseline.py"):
+            result = self.assignment_cli("recheck", path, lab=lab)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Different baseline", result.stderr)
+        self.assertEqual(before, self.db.read_bytes())
+
+    def test_only_clear_local_optimization_targets_bind_the_baseline(self):
+        root = self.root
+        (root / "nested/.git").mkdir(parents=True)
+        (root / "src").mkdir()
+        body = "def calc(): return 354697"
+        for name in ("target.py", "src/target.py", "secret.py", "nested/target.py"):
+            (root / name).write_text(body)
+        (root / "alias").symlink_to(root / "src", target_is_directory=True)
+        for request, bound in (
+            ("请帮我自动优化 target.py 中的 calc 函数。保持所有结果正确，尽可能减少平均元素读取次数。", True),
+            ("请自动优化 target.py 中的 calc，不要改 judge.py 中的 observe", True),
+            ("Automatically improve `src/target.py` function calc", True),
+            ("请自动改进 ./target.py 里的 calc", True),
+            ("请自动优化检索，参考 target.py 中的 calc", False),
+            ("请自动优化 target.py 中的 calc 和 src/target.py 中的 calc", False),
+            ("请自动优化 missing.py 中的 calc", False),
+            ("请自动优化 ../target.py 中的 calc", False),
+            ("请自动优化 alias/target.py 中的 calc", False),
+            ("请自动优化 nested/target.py 中的 calc", False),
+            ("请自动优化 secret.py 中的 calc", False),
+            ("$heuristic:evolve Create a new prediction program", False),
+        ):
+            with self.subTest(request=request):
+                self.send("UserPromptSubmit", prompt=request)
+                marker = next((root / ".heuristic/active").glob("*.json")).read_text()
+                self.assertNotIn("target.py", marker)
+                self.assertNotIn(body, marker)
+                self.assertEqual(bool(json.loads(marker).get("source")), bound)
 
     def test_explicit_assigned_path_uses_a_distinct_run_in_each_turn(self):
         child = self.root / "work"
@@ -439,6 +583,13 @@ class HeuristicHooks(unittest.TestCase):
         hint = prompt["hookSpecificOutput"]["additionalContext"]
         self.assertIn("min_gain", hint)
         self.assertIn("repeats", hint)
+
+    def test_independent_sampling_requires_a_design_choice_before_readings(self):
+        hint = self.send("UserPromptSubmit", prompt="$heuristic:evolve Reduce mean process time")
+        guidance = hint["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("independent", guidance)
+        self.assertIn("paired", guidance)
+        self.assertIn("sampling", guidance)
 
     def test_rephrased_reuse_requires_matching_target_and_compatibility_checks(self):
         def context(prompt):
@@ -973,6 +1124,50 @@ class HeuristicHooks(unittest.TestCase):
         self.send("Stop")
         self.event.update(session_id="third")
         self.assertIn('"outcome": "uncertain"', str(self.observe()))
+
+    def test_observe_requests_the_original_selectors_when_the_subset_lacked_test_names(self):
+        self.observe()
+        self.change()
+        subset = "python3 -m unittest test_items 2>&1 | tail -4"
+        self.run_suite(True, subset)
+        (self.root / "service.py").write_text("def save_item(): return 1  # revised\n")
+        discovery = "python3 -m unittest discover -v"
+        hint = self.run_suite(True, discovery)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("same selectors", hint)
+        self.assertNotIn("or run verbose discovery", hint)
+        self.assertNotIn("test_items", hint)
+        self.assertEqual(self.run_suite(True, discovery), {})
+        self.assertEqual(self.run_suite(True, subset), {})
+        self.send("Stop")
+        self.event.update(session_id="later")
+        self.assertIn('"outcome": "verified"', str(self.observe()))
+
+    def test_discovery_identifies_missing_subset_after_a_generic_retry(self):
+        subset = "python3 -m unittest -v test_items.Tests"
+        discovery = "python3 -m unittest discover -v"
+        for retry in (False, True):
+            with self.subTest(retry=retry):
+                self.event.update(session_id=f"coverage-{retry}")
+                self.observe()
+                self.change()
+                (self.root / "service.py").write_text("def save_item(): return 0\n")
+                self.run_suite(False, "echo '# tests' >> test_items.py; " + subset + " 2>&1 | tail -4")
+                mixed = "echo 'def save_item(): return 1' > service.py; " + discovery + " 2>&1 | tail -4"
+                self.assertIn("separate command", str(self.run_suite(True, mixed)))
+                (self.root / "service.py").write_text(f"def save_item(): return 1  # {retry}\n")
+                hint = str(self.run_suite(True, discovery))
+                self.assertIn("same selectors", hint)
+                self.assertNotIn("or run verbose discovery", hint)
+                self.assertNotIn("test_items", hint)
+                self.assertEqual(self.run_suite(True, discovery), {})
+                self.assertEqual(self.run_suite(True, discovery + " 2>&1 | head -10"), {})
+                if retry:
+                    self.assertEqual(self.run_suite(True, subset), {})
+                self.send("Stop")
+                with sqlite3.connect(self.db) as db:
+                    payload = db.execute("SELECT payload FROM observations ORDER BY id DESC LIMIT 1").fetchone()
+                db.close()
+                self.assertEqual(json.loads(payload[0])["outcome"], "verified" if retry else "uncertain")
 
     def test_truncated_discovery_requests_missing_coverage_without_renewing_an_older_subset(self):
         targeted = "python3 -m unittest -v test_items 2>&1 | tail -45"

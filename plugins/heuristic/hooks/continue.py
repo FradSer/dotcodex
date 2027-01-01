@@ -56,6 +56,31 @@ TARGET = re.compile(
 )
 
 
+def requested_source(root: Path, prompt: str) -> list[str] | None:
+    """Bind only a direct file/function request. Incidental references are hints at most."""
+    prefix = OPTIMIZE.match(prompt)
+    if not prefix:
+        return None
+    clause = re.split(r"[，,。；;\n]", prompt[prefix.end() :], maxsplit=1)[0].removeprefix("`").removeprefix("./")
+    target = TARGET.match(clause)
+    if not target or len(set(TARGET.findall(clause))) != 1:
+        return None
+    name = target[1]
+    if (
+        not observe.SOURCE.fullmatch(name)
+        or observe.SENSITIVE.search(name)
+        or any(part in observe.SKIP for part in Path(name).parts)
+    ):
+        return None
+    path = root / name
+    try:
+        if observe.project_path(root, path) != path or not path.is_file() or path.stat().st_size > 512_000:
+            return None
+        return [path.suffix, observe.digest(path.read_bytes())]
+    except (OSError, RuntimeError):
+        return None
+
+
 def reuse_key(root: Path, prompt: str) -> str | None:
     """A same-target hint is only for explicit reuse requests. It never establishes task fit."""
     if not OPTIMIZE.match(prompt) or not re.search(r"复用|\breuse\b", prompt, re.I):
@@ -148,9 +173,14 @@ def start(payload, root, marker, history, token, relative):
         )
     scope = active_experiment(payload["session_id"])
     assigned = hashlib.sha256(str(root / relative).encode()).hexdigest()
-    record = json.dumps(
-        {"token": token, "goal": goal, "target": target, "last": -1, "setup": not previous, "lab": assigned}
-    )
+    active = {"token": token, "goal": goal, "target": target, "last": -1, "setup": not previous, "lab": assigned}
+    if source := requested_source(root, prompt):
+        active["source"] = source
+        hint += (
+            "Use the original project file as the source for setup and recheck. Its bytes and extension must match. "
+            "Put demos and wrappers in separate files. Never substitute the archived baseline after a mismatch. "
+        )
+    record = json.dumps(active)
     try:
         scope.parent.parent.mkdir(mode=0o700, exist_ok=True)
         scope.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -174,14 +204,21 @@ def start(payload, root, marker, history, token, relative):
                 "Use one lab only. Stop after the first terminal result even with budget left. "
                 "Never open a second lab or adjust the target after seeing results. "
                 "For new work prepare the inputs yourself and use the auto runner in this turn. "
+                "Run it in the foreground. Wait on the same tool session until it exits. "
+                "A detached job can lose the only holdout when the shell ends. "
                 "Preserve the requested metric and units. Count repeated events every time unless explicitly "
                 "asked for distinct events. Every candidate execution, even a correctness check, costs a trial. "
                 "For deterministic counts omit min_gain unless requested. For noisy metrics use repeats only "
-                "within budget and count every repeated training execution. "
+                "within budget and count every repeated training execution. Choose sampling before measurements. "
+                "Use paired by default for matching cases, independent only for unrelated repetitions of the "
+                "same workload on a comparable scale across splits. "
                 "Use only auto or trial. No separate pilot runs, grid search, parameter sweeps or candidate "
                 "benchmarks. Do not compare a prototype to a reference on sample inputs, even in scratch code. "
                 "Inspect generated source statically without invoking it. During setup test only "
                 "the baseline on train. Only the runner may evaluate holdout, even for the baseline. "
+                "For new judges use disjoint scored inputs for train and holdout, including boundary cases. "
+                "Keep shared regression fixtures in unscored checks. Vary input structure within the same workload. "
+                "Changing only an offset, label or seed is insufficient. Check for overlap and unintended duplicates. "
                 "Compute every guard on both splits. Keep correctness independent of training-only traces. "
                 "Respect the user's intent, permissions, budget and stop requests. "
                 "For advice, missing prerequisites or a blocker, skip execution and include 'Heuristic paused' in the reply."
@@ -246,9 +283,13 @@ def dispatch(payload, root, marker, scope, history, token):
         if event == "PreToolUse" and "before" not in active and payload.get("tool_name") == "Bash":
             lab = root / relative
             state = safe_data(lab / "state.json") if lab.resolve() == lab else {}
-            if commands.outside_trial(
-                payload.get("tool_input", {}).get("command", ""), state.get("status") == "promoted"
-            ):
+            command = payload.get("tool_input", {}).get("command", "")
+            if commands.detached_runner(command):
+                return deny(
+                    "Run the measurement in the foreground without a background job. Wait on the same tool "
+                    "session until it exits. Ending the shell can interrupt the only holdout."
+                )
+            if commands.outside_trial(command, state.get("status") == "promoted"):
                 return deny(
                     "Use auto or trial for every candidate execution, including comparisons with a reference. "
                     "Only the runner may evaluate holdout. Review proposals as text or check syntax without running them."
